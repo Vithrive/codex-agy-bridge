@@ -11,7 +11,7 @@ description: >-
   across Antigravity and Codex.
 ---
 
-# Antigravity ↔ Codex Shared Session & Memory Workflow (v4.0.0)
+# Antigravity ↔ Codex Shared Session & Memory Workflow (v4.1.0)
 
 Antigravity is the **primary interface** for conversation, planning, research,
 and writing/drafting, while local **Codex (ChatGPT subscription)** handles
@@ -35,10 +35,13 @@ node "$HOME/.gemini/config/plugins/codex-agy-bridge/bin/launch.mjs" --sync-lifec
 ```
 
 - **Silent Context-First Sync**: New Codex→Antigravity mirrors default to `--seed-mode silent` (empty idle conversations created instantaneously via `ConversationService/CreateConversation` without wasting an LLM turn). Full history & Codex delta turns are injected silently into model context (`systemMessage`) via `SessionStart` / `PreInvocation` hooks and transcripts archived at `~/.gemini/antigravity/codex-agy-bridge/transcripts/<thread_id>.md` (pass `--sync-to-agy "<cwd>" --seed-mode handoff` only if an explicit visible summary turn is desired).
-- **Bidirectional Session Lifecycle & Pure Undo Rollback Sync (`sync_session_lifecycle` / `⇄ 同步会话`)**:
+- **Bidirectional Session Lifecycle, Branching, Cross-Workspace Move & Pure Undo Sync (`sync_session_lifecycle` / `⇄ 同步会话`, v4.1.0)**:
   - **Create**: New active Codex session → creates 1:1 silent Antigravity conversation; new non-mirror Antigravity conversation → creates 1:1 persistent Codex session via `codex app-server --stdio` (`thread/start`).
+  - **Antigravity `Side question` → `Continue in a new conversation` (`v4.1.0`)**: Inline side-question popups (`trajectory_type == 22` / `side_question_cascade_ids`) are strictly excluded from hooks and mirroring; once promoted to a top-level conversation, inherited `metadata.tags` are disambiguated, pre-fork `.db` steps + side-question turns are unified, and a persistent 1:1 Codex fork (`thread/fork` `ephemeral=False, threadSource="user"`) is created at the exact fork turn with post-fork turns appended.
+  - **ChatGPT Desktop `"分支到新聊天"` (`Branch in new chat`, `v4.1.0`)**: Cross-thread `forked_from_id` + multi-hop `history_base` ancestor segments are sliced at `end_ordinal_exclusive` / `end_byte_offset` without false revert flags and materialized disk-first into a 1:1 Antigravity session.
+  - **Cross-Workspace Session Move & `"Remove from project"` (`v4.1.0`)**: Resolves idle two-phase (`pending.cwd` / `thread-project-assignments` / `projectless-thread-ids`) workspace moves from `.codex-global-state.json` (`local-projects[*].rootPaths[0]`), flushes unprojected Antigravity turns before detaching under Antigravity-Primary safety (never deleting/archiving the source Antigravity session), and materializes a fresh 1:1 mirror in the target shared workspace.
   - **Rename**: Renaming a conversation on either Antigravity or Codex Desktop propagates to the other client (`UpdateConversation` / `thread/name/set`).
-  - **Archive / Delete**: Archiving, unarchiving, or deleting on either client mirrors cleanly (`codex archive`/`unarchive`/`delete` ↔ `UpdateConversation`/`DeleteConversation`).
+  - **Archive / Delete**: Archiving, unarchiving, or deleting in Antigravity propagates to Codex; deleting in secondary ChatGPT detaches cleanly without deleting the primary Antigravity session.
   - **Pure `"Undo to this point"` / `thread/revert` Sync**: Clicking `"Undo to this point"` in Antigravity or reverting turns in ChatGPT (even without sending a replacement message yet) immediately truncates/reverts the 1:1 partner session, `.db`, `transcript.jsonl`, `thread_history_1.sqlite`, and turn ledger in-place with zero UUID rotation.
 - **One-Click Switch & Sync Panel**: Open the `ChatGPT 开关` MCP App (`chatgpt_router_panel`) in the right pane or top toolbar to toggle a session between ChatGPT (Codex + original preset model) and Gemini, or click `⇄ 同步会话`.
 

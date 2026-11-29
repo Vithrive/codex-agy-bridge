@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Zero-dependency installer, environment doctor, and clean uninstaller for codex-agy-bridge (v4.0.0).
+"""Zero-dependency installer, environment doctor, and clean uninstaller for codex-agy-bridge (v4.1.0).
 
 Usage:
   python install.py               # Install plugin to ~/.gemini/config/plugins/codex-agy-bridge + pair ~/.codex
@@ -167,7 +167,7 @@ def run_doctor() -> int:
     report: dict[str, Any] = {
         "ok": bool(py_ok and not missing_files),
         "plugin": PLUGIN_NAME,
-        "version": "4.0.0",
+        "version": "4.1.0",
         "checks": {
             "python": {
                 "ok": py_ok,
@@ -267,7 +267,7 @@ def run_install(target_dir_override: str = "", skip_codex_bootstrap: bool = Fals
 
     dir_slug = install_dir.name
     sys.stdout.write(
-        f"✅ Installed {PLUGIN_NAME} v4.0.0 to: {install_dir}\n"
+        f"✅ Installed {PLUGIN_NAME} v4.1.0 to: {install_dir}\n"
         f"🔗 Manage or toggle in Antigravity Customizations: [{PLUGIN_NAME}](customization://{dir_slug})\n"
         f"🔄 Codex pairing status: {json.dumps(bootstrap_res, ensure_ascii=False)}\n"
         "ℹ️ Note: If migrating from a legacy standalone setup, remove duplicate codex-agy-bridge entries from "
@@ -330,7 +330,7 @@ def run_uninstall(target_dir_override: str = "", purge_data: bool = False) -> in
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="codex-agy-bridge v4.0.0 installer & doctor")
+    parser = argparse.ArgumentParser(description="codex-agy-bridge v4.1.0 installer & doctor")
     parser.add_argument("--doctor", action="store_true", help="Inspect Python, Node.js, Codex CLI, and bundle health")
     parser.add_argument("--uninstall", action="store_true", help="Cleanly remove ~/.codex pairing and plugin copy")
     parser.add_argument("--purge-data", action="store_true", help="Also remove external runtime state directory on --uninstall")

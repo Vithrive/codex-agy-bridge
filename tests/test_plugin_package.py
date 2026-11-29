@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
-"""Comprehensive zero-dependency QA & security audit suite for codex-agy-bridge v4.0.0 plugin package.
+"""Comprehensive zero-dependency QA & security audit suite for codex-agy-bridge v4.1.0 plugin package.
 
 Validates:
 1. Privacy & zero-hardcoded-path scan across the entire repository (including this test file),
    plus absence of runtime SQLite/lock/bytecode/transcript artifacts.
 2. Manifest (`plugin.json`), MCP config (`mcp_config.json`), lifecycle hooks (`hooks.json`),
    launcher line-endings/modes (`bin/run-bridge`, `bin/launch.mjs`, `bin/run-bridge.cmd`), and SVG logo.
-3. 100% read-only `PLUGIN_ROOT` enforcement and external `CODEX_AGY_DATA_DIR` SQLite (`user_version == 400`) isolation.
+3. 100% read-only `PLUGIN_ROOT` enforcement and external `CODEX_AGY_DATA_DIR` SQLite (`user_version == 410`) isolation.
 4. Sandboxed first-launch `~/.codex` auto-bootstrap (cold empty + rich pre-existing config/hooks),
    end-to-end paired ChatGPT hook & MCP execution, `<5ms` stamp cache fast path, `--uninstall-codex`,
    and full `install.py` (`install` -> `--doctor` -> `--uninstall`) lifecycle.
 5. Plugin namespace awareness (`codex-agy-bridge_bridge`), dual-namespace transcript ingestion,
    cross-platform POSIX path normalization & `fcntl` file-lock fallback, and host live-env non-disruption.
+6. v4.1.0 cross-thread `history_base` fork lineage, Antigravity side-question isolation & promotion `.db`
+   prefix unification, and `.codex-global-state.json` two-phase workspace move & projectless routing.
 """
 
 from __future__ import annotations
@@ -293,7 +295,7 @@ class Test02ManifestLauncherAndHookContracts(unittest.TestCase):
         self.assertEqual(unexpected, set(), f"Unsupported top-level keys in plugin.json: {unexpected}")
 
         self.assertEqual(data.get("name"), "codex-agy-bridge")
-        self.assertEqual(data.get("version"), "4.0.0")
+        self.assertEqual(data.get("version"), "4.1.0")
         self.assertTrue(str(data.get("displayName") or "").strip())
         self.assertTrue(str(data.get("description") or "").strip())
 
@@ -379,7 +381,7 @@ class Test02ManifestLauncherAndHookContracts(unittest.TestCase):
             by_id = {r["id"]: r for r in responses}
             init_res = by_id[1]["result"]
             self.assertEqual(init_res["serverInfo"]["name"], "codex-agy-bridge")
-            self.assertEqual(init_res["serverInfo"]["version"], "4.0.0")
+            self.assertEqual(init_res["serverInfo"]["version"], "4.1.0")
 
             tools = by_id[2]["result"]["tools"]
             tool_names = {t["name"] for t in tools}
@@ -399,7 +401,7 @@ class Test02ManifestLauncherAndHookContracts(unittest.TestCase):
 
             html_contents = by_id[4]["result"]["contents"]
             self.assertEqual(len(html_contents), 1)
-            self.assertIn("4.0.0", html_contents[0]["text"])
+            self.assertIn("4.1.0", html_contents[0]["text"])
             self.assertIn("<html", html_contents[0]["text"].lower())
 
     def test_hooks_json_contract_and_shell_execution(self) -> None:
@@ -464,7 +466,7 @@ class Test02ManifestLauncherAndHookContracts(unittest.TestCase):
 
 
 class Test03ReadOnlyPluginRootAndDataDirIsolation(unittest.TestCase):
-    """3. Read-only PLUGIN_ROOT enforcement & external CODEX_AGY_DATA_DIR SQLite schema 400 verification."""
+    """3. Read-only PLUGIN_ROOT enforcement & external CODEX_AGY_DATA_DIR SQLite schema 410 verification."""
 
     def test_plugin_root_remains_untouched_across_mcp_tools_and_hooks(self) -> None:
         before_snap = _snapshot_repo_tree(REPO_ROOT)
@@ -539,13 +541,13 @@ class Test03ReadOnlyPluginRootAndDataDirIsolation(unittest.TestCase):
                 )
                 self.assertEqual(cp.returncode, 0)
 
-            # Verify external SQLite DB lives strictly in CODEX_AGY_DATA_DIR with user_version == 400
+            # Verify external SQLite DB lives strictly in CODEX_AGY_DATA_DIR with user_version == 410
             db_path = paths["data_dir"] / "bridge_state.sqlite"
             self.assertTrue(db_path.is_file(), "bridge_state.sqlite must be created in CODEX_AGY_DATA_DIR")
             con = sqlite3.connect(str(db_path))
             try:
                 user_ver = con.execute("PRAGMA user_version").fetchone()[0]
-                self.assertEqual(user_ver, 400)
+                self.assertEqual(user_ver, 410)
                 mem_count = con.execute(
                     "SELECT COUNT(*) FROM shared_memories WHERE dedup_key = 'audit-ro-check-1'"
                 ).fetchone()[0]
@@ -639,7 +641,7 @@ class Test04CodexBootstrapStampAndInstallerLifecycle(unittest.TestCase):
                 env=codex_mcp_env,
             )
             by_id = {r["id"]: r for r in codex_mcp_res}
-            self.assertEqual(by_id[10]["result"]["serverInfo"]["version"], "4.0.0")
+            self.assertEqual(by_id[10]["result"]["serverInfo"]["version"], "4.1.0")
             self.assertGreater(len(by_id[11]["result"]["tools"]), 5)
 
     def test_rich_preexisting_codex_home_surgical_upgrade_stamp_fastpath_and_uninstall(self) -> None:
@@ -850,7 +852,7 @@ class Test04CodexBootstrapStampAndInstallerLifecycle(unittest.TestCase):
             self.assertEqual(cp_doc.returncode, 0, cp_doc.stderr)
             doc_json = json.loads(cp_doc.stdout)
             self.assertTrue(doc_json["ok"])
-            self.assertEqual(doc_json["version"], "4.0.0")
+            self.assertEqual(doc_json["version"], "4.1.0")
             self.assertTrue(doc_json["checks"]["python"]["ok"])
             self.assertTrue(doc_json["checks"]["bundle"]["ok"])
             self.assertTrue(doc_json["checks"]["codex_home"]["has_config_toml"])
@@ -1063,6 +1065,309 @@ class Test05NamespaceCrossPlatformAndLiveEnvSafety(unittest.TestCase):
             after_live,
             "Host ~/.gemini or ~/.codex live files were modified during test execution!",
         )
+
+
+class Test06V41BranchLineageAndWorkspaceMoveSandbox(unittest.TestCase):
+    """6. v4.1.0 cross-thread history_base fork lineage, side-question promotion, and workspace move routing."""
+
+    def test_cross_thread_history_base_fork_and_agy_side_question_promotion(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            env, paths = _make_sandbox_env(Path(td))
+            prev_env = {k: os.environ.get(k) for k in env}
+            try:
+                os.environ.update(env)
+                spec = importlib.util.spec_from_file_location("bridge_srv_v41_branch_test", str(SERVER_PY))
+                assert spec and spec.loader
+                srv = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(srv)
+
+                codex_home = paths["codex_home"]
+                sess_dir = codex_home / "sessions" / "2026" / "11" / "30"
+                sess_dir.mkdir(parents=True, exist_ok=True)
+                srv._sync_runtime_paths_from_env()
+
+                root_tid = "11111111-1111-4111-8111-111111111111"
+                branch_seg_id = "22222222-2222-4222-8222-222222222222"
+                child_tid = "33333333-3333-4333-8333-333333333333"
+                ws_str = str(paths["workspace"])
+
+                # 1. Root rollout segment: Turn 1 (native) at ord 1..2, plus abandoned Turn 2_bad at ord 10..11
+                root_rp = sess_dir / f"rollout-2026-11-30T00-01-00-{root_tid}.jsonl"
+                root_lines = [
+                    json.dumps({"timestamp": "2026-11-30T00:01:00Z", "ordinal": 0, "type": "session_meta", "payload": {"id": root_tid, "cwd": ws_str, "source": "vscode", "thread_source": "user"}}),
+                    json.dumps({"timestamp": "2026-11-30T00:01:01Z", "ordinal": 1, "type": "event_msg", "payload": {"type": "item_completed", "thread_id": root_tid, "turn_id": "t_native_1", "item": {"type": "UserMessage", "id": "u1", "content": [{"type": "text", "text": "Inherited Native Q1"}]}}}),
+                    json.dumps({"timestamp": "2026-11-30T00:01:02Z", "ordinal": 2, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t_native_1", "last_agent_message": "Inherited Native A1"}}),
+                    json.dumps({"timestamp": "2026-11-30T00:01:05Z", "ordinal": 10, "type": "event_msg", "payload": {"type": "item_completed", "thread_id": root_tid, "turn_id": "t_abandoned", "item": {"type": "UserMessage", "id": "u_bad", "content": [{"type": "text", "text": "Abandoned Q"}]}}}),
+                    json.dumps({"timestamp": "2026-11-30T00:01:06Z", "ordinal": 11, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t_abandoned", "last_agent_message": "Abandoned A"}}),
+                ]
+                root_rp.write_text("\n".join(root_lines) + "\n", encoding="utf-8")
+
+                # 2. Parent active tip branch segment (cuts root at ord 10, adds inherited agy_mirror_deadbeef_t2 + extra Turn 3 at ord 30)
+                tip_rp = sess_dir / f"rollout-2026-11-30T00-02-00-{root_tid}_{branch_seg_id}.jsonl"
+                tip_lines = [
+                    json.dumps({"timestamp": "2026-11-30T00:02:00Z", "ordinal": 10, "type": "session_meta", "payload": {"id": root_tid, "cwd": ws_str, "history_base": {"thread_id": root_tid, "end_ordinal_exclusive": 10, "end_byte_offset": 0}}}),
+                    json.dumps({"timestamp": "2026-11-30T00:02:01Z", "ordinal": 20, "type": "event_msg", "payload": {"type": "item_completed", "thread_id": root_tid, "turn_id": "agy_mirror_deadbeef_t2_abcd1234", "item": {"type": "UserMessage", "id": "u2", "content": [{"type": "text", "text": "Inherited Ancestor Mirror Q2"}]}}}),
+                    json.dumps({"timestamp": "2026-11-30T00:02:02Z", "ordinal": 21, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "agy_mirror_deadbeef_t2_abcd1234", "last_agent_message": "Inherited Ancestor Mirror A2"}}),
+                    json.dumps({"timestamp": "2026-11-30T00:02:10Z", "ordinal": 30, "type": "event_msg", "payload": {"type": "item_completed", "thread_id": root_tid, "turn_id": "t_after_fork_point", "item": {"type": "UserMessage", "id": "u3", "content": [{"type": "text", "text": "Parent Post-Fork Q3"}]}}}),
+                    json.dumps({"timestamp": "2026-11-30T00:02:11Z", "ordinal": 31, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t_after_fork_point", "last_agent_message": "Parent Post-Fork A3"}}),
+                ]
+                tip_rp.write_text("\n".join(tip_lines) + "\n", encoding="utf-8")
+
+                # 3. Cross-thread branched child rollout (`forked_from_id = root_tid`, `history_base.thread_id = branch_seg_id`, 0 post-fork turns!)
+                child_rp = sess_dir / f"rollout-2026-11-30T00-03-00-{child_tid}.jsonl"
+                child_lines = [
+                    json.dumps({"timestamp": "2026-11-30T00:03:00Z", "ordinal": 30, "type": "session_meta", "payload": {"id": child_tid, "forked_from_id": root_tid, "forked_from_ordinal_exclusive": 30, "cwd": ws_str, "source": "vscode", "thread_source": "user", "history_base": {"thread_id": branch_seg_id, "end_ordinal_exclusive": 30, "end_byte_offset": 0}}}),
+                    json.dumps({"timestamp": "2026-11-30T00:03:00Z", "ordinal": 31, "type": "event_msg", "payload": {"type": "thread_settings_applied"}}),
+                ]
+                child_rp.write_text("\n".join(child_lines) + "\n", encoding="utf-8")
+
+                # Populate minimal state_5.sqlite
+                s5_con = sqlite3.connect(str(codex_home / "state_5.sqlite"))
+                try:
+                    s5_con.execute(
+                        "CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT, created_at INTEGER, updated_at INTEGER, "
+                        "source TEXT, thread_source TEXT, model_provider TEXT, cwd TEXT, title TEXT, name TEXT, "
+                        "first_user_message TEXT, preview TEXT, tokens_used INTEGER, archived INTEGER, has_user_event INTEGER, "
+                        "originator TEXT, model TEXT, git_branch TEXT)"
+                    )
+                    s5_con.execute(
+                        "INSERT INTO threads VALUES (?, ?, 100, 200, 'vscode', 'user', 'openai', ?, 'Parent Chat', 'Parent Chat', "
+                        "'Inherited Native Q1', 'Inherited Native Q1', 10, 0, 1, 'Codex Desktop', 'gpt-5.4', 'main')",
+                        (root_tid, str(tip_rp), ws_str),
+                    )
+                    s5_con.execute(
+                        "INSERT INTO threads VALUES (?, ?, 300, 300, 'vscode', 'user', 'openai', ?, '', 'Parent Chat (2)', "
+                        "'', '', 0, 0, 0, 'Codex Desktop', 'gpt-5.4', 'main')",
+                        (child_tid, str(child_rp), ws_str),
+                    )
+                    s5_con.commit()
+                finally:
+                    s5_con.close()
+
+                con = srv.init_bridge_db()
+                try:
+                    c_data = srv.read_codex_thread_data(child_tid, last_n_turns=0, include_commands=False, bridge_con=con)
+                    self.assertEqual(c_data["total_turns_count"], 2)
+                    self.assertEqual(int(c_data.get("latest_revert_ts") or 0), 0)
+                    self.assertEqual(c_data.get("reverted_turn_ids") or [], [])
+                    dump_turns = json.dumps(c_data["turns"], ensure_ascii=False)
+                    self.assertIn("Inherited Native A1", dump_turns)
+                    self.assertIn("Inherited Ancestor Mirror A2", dump_turns)
+                    self.assertNotIn("Abandoned A", dump_turns)
+                    self.assertNotIn("Parent Post-Fork A3", dump_turns)
+
+                    # Self-mirror key predicate only treats matching cid[:8] as self-echo
+                    self.assertTrue(srv._is_self_agy_mirror_turn_key("2:agy_mirror_deadbeef_t2_abcd1234", "deadbeef-0000-4000-8000-000000000000"))
+                    self.assertFalse(srv._is_self_agy_mirror_turn_key("2:agy_mirror_deadbeef_t2_abcd1234", "cafebabe-0000-4000-8000-000000000000"))
+
+                    # Antigravity inline Side Question (`trajectory_type == 22`) isolation + Promoted `.db` prefix unification
+                    conv_dir = paths["agy_home"] / "conversations"
+                    brain_dir = paths["agy_home"] / "brain"
+                    ann_dir = paths["agy_home"] / "annotations"
+                    for d in (conv_dir, brain_dir, ann_dir):
+                        d.mkdir(parents=True, exist_ok=True)
+                    srv.AGY_CONVERSATIONS_DIR = conv_dir
+                    srv.AGY_BRAIN_DIR = brain_dir
+                    srv.AGY_ANNOTATIONS_DIR = ann_dir
+
+                    side_cid = "44444444-4444-4444-8444-444444444444"
+                    side_db = sqlite3.connect(str(conv_dir / f"{side_cid}.db"))
+                    try:
+                        srv._ensure_agy_conv_db_schema(side_db)
+                        side_db.execute(
+                            "INSERT INTO trajectory_meta (trajectory_id, cascade_id, trajectory_type, source) VALUES (?, ?, 22, 1)",
+                            ("traj-side-1", side_cid),
+                        )
+                        side_db.commit()
+                    finally:
+                        side_db.close()
+                    self.assertTrue(srv._is_agy_side_question_conversation(side_cid))
+                    self.assertTrue(srv._is_agy_subagent_conversation(side_cid))
+                    self.assertEqual(
+                        srv.run_agy_hook(con, "session-start", payload={"conversationId": side_cid, "workspacePaths": [ws_str]}),
+                        {},
+                    )
+
+                    parent_cid = "55555555-5555-4555-8555-555555555555"
+                    promoted_cid = "66666666-6666-4666-8666-666666666666"
+                    prom_db = sqlite3.connect(str(conv_dir / f"{promoted_cid}.db"))
+                    try:
+                        srv._ensure_agy_conv_db_schema(prom_db)
+                        prom_db.execute(
+                            "INSERT INTO trajectory_meta (trajectory_id, cascade_id, trajectory_type, source) VALUES (?, ?, 4, 1)",
+                            ("traj-prom-1", promoted_cid),
+                        )
+                        pref_parent = (
+                            srv._pb_field(1, 2, "traj-parent")
+                            + srv._pb_field(2, 0, 3)
+                            + srv._pb_field(3, 0, 4)
+                            + srv._pb_field(6, 2, parent_cid)
+                        )
+                        pref_side = (
+                            srv._pb_field(1, 2, "traj-side")
+                            + srv._pb_field(2, 0, 5)
+                            + srv._pb_field(3, 0, 22)
+                            + srv._pb_field(6, 2, side_cid)
+                        )
+                        prom_db.execute("INSERT INTO parent_references (idx, data) VALUES (0, ?), (1, ?)", (pref_parent, pref_side))
+                        for idx_t, (q_t, a_t) in enumerate([("Parent DB Q1", "Parent DB A1"), ("Parent DB Q2", "Parent DB A2")]):
+                            mu, pu = srv._build_agy_user_input_step(1000 + idx_t * 2, f"e_{idx_t}", "traj-prom-1", idx_t * 2, promoted_cid, q_t, f"cm_{idx_t}")
+                            ma, pa = srv._build_agy_planner_response_step(1001 + idx_t * 2, f"e_{idx_t}", "traj-prom-1", idx_t * 2 + 1, promoted_cid, a_t)
+                            prom_db.execute(
+                                "INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (?, 14, 3, 0, ?, ?, 0)",
+                                (idx_t * 2, mu, pu),
+                            )
+                            prom_db.execute(
+                                "INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (?, 15, 3, 0, ?, ?, 0)",
+                                (idx_t * 2 + 1, ma, pa),
+                            )
+                        prom_db.commit()
+                    finally:
+                        prom_db.close()
+
+                    p_logs = brain_dir / promoted_cid / ".system_generated" / "logs"
+                    p_logs.mkdir(parents=True, exist_ok=True)
+                    (p_logs / "transcript.jsonl").write_text(
+                        json.dumps({"step_index": 4, "created_at": "2026-11-30T00:05:00Z", "source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "<USER_REQUEST>\nPromoted Side Q3\n</USER_REQUEST>"})
+                        + "\n"
+                        + json.dumps({"step_index": 5, "created_at": "2026-11-30T00:05:02Z", "source": "MODEL", "type": "PLANNER_RESPONSE", "content": "Promoted Side A3"})
+                        + "\n",
+                        encoding="utf-8",
+                    )
+
+                    lin = srv._read_agy_fork_lineage(promoted_cid)
+                    self.assertIsNotNone(lin)
+                    assert lin is not None
+                    self.assertEqual(lin["parent_cid"], parent_cid)
+                    self.assertEqual(lin["parent_fork_step_index"], 3)
+                    self.assertEqual(lin["side_cid"], side_cid)
+
+                    ing_p = srv.ingest_agy_transcript_turns(con, promoted_cid, workspace=ws_str, force=True)
+                    self.assertEqual(ing_p["total_turns"], 3)
+                    led_p = con.execute(
+                        "SELECT turn_index, user_text, assistant_text FROM conversation_turn_ledger "
+                        "WHERE source_client = 'antigravity' AND session_id = ? ORDER BY turn_index ASC",
+                        (promoted_cid,),
+                    ).fetchall()
+                    self.assertEqual([r["user_text"] for r in led_p], ["Parent DB Q1", "Parent DB Q2", "Promoted Side Q3"])
+                finally:
+                    con.close()
+            finally:
+                for k, v in prev_env.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+
+    def test_codex_global_state_workspace_move_and_projectless_resolution(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            env, paths = _make_sandbox_env(Path(td))
+            prev_env = {k: os.environ.get(k) for k in env}
+            try:
+                os.environ.update(env)
+                spec = importlib.util.spec_from_file_location("bridge_srv_v41_wsmove_test", str(SERVER_PY))
+                assert spec and spec.loader
+                srv = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(srv)
+
+                codex_home = paths["codex_home"]
+                codex_home.mkdir(parents=True, exist_ok=True)
+                ws_alpha = Path(td) / "ws_alpha"
+                ws_beta = Path(td) / "ws_beta"
+                ws_secondary = Path(td) / "ws_secondary_attached"
+                for d in (ws_alpha, ws_beta, ws_secondary):
+                    d.mkdir(parents=True, exist_ok=True)
+                srv._sync_runtime_paths_from_env()
+
+                tid_pending = "77777777-7777-4777-8777-777777777777"
+                tid_assigned = "88888888-8888-4888-8888-888888888888"
+                tid_projectless = "99999999-9999-4999-8999-999999999999"
+                tid_persisted = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+
+                gs_data = {
+                    "electron-renderer-content-owner": "281e_active",
+                    "local-projects": {
+                        "proj-alpha": {
+                            "id": "proj-alpha",
+                            "rootPaths": [str(ws_alpha), str(ws_secondary)],
+                            "chatGptBacking": {"projectId": "g-p-alpha-backing"},
+                        },
+                        "proj-beta": {
+                            "id": "proj-beta",
+                            "rootPaths": [str(ws_beta)],
+                            "chatGptBacking": {"projectId": "g-p-beta-backing"},
+                        },
+                    },
+                    "projectless-thread-ids": [tid_projectless],
+                    "thread-project-assignments": {
+                        tid_pending: {"projectKind": "local", "projectId": "proj-beta"},
+                        tid_assigned: {"projectKind": "local", "projectId": "g-p-beta-backing"},
+                    },
+                    "electron-owner-atoms:zzzz_stale": {
+                        f"thread-workspace-state-v1:{tid_pending}": {
+                            "revision": "rev-stale",
+                            "project": {"projectKind": "local", "projectId": "proj-alpha"},
+                            "applied": {"cwd": str(ws_alpha)},
+                            "pending": {"cwd": str(ws_alpha)},
+                        }
+                    },
+                    "electron-owner-atoms:281e_active": {
+                        f"thread-workspace-state-v1:{tid_pending}": {
+                            "revision": "rev-active",
+                            "project": {"projectKind": "local", "projectId": "proj-beta"},
+                            "applied": {"cwd": str(ws_alpha)},
+                            "pending": {"cwd": str(ws_beta)},
+                        },
+                        f"thread-workspace-state-v1:{tid_persisted}": {
+                            "revision": "rev-owner",
+                            "project": {"projectKind": "local", "projectId": "proj-alpha"},
+                            "applied": {"cwd": str(ws_alpha)},
+                            "pending": None,
+                        },
+                    },
+                    "electron-persisted-atom-state": {
+                        f"thread-workspace-state-v1:{tid_persisted}": {
+                            "revision": "rev-persisted",
+                            "project": {"projectKind": "local", "projectId": "proj-beta"},
+                            "applied": {"cwd": str(ws_beta)},
+                            "pending": {"cwd": str(ws_beta)},
+                        }
+                    },
+                }
+                (codex_home / ".codex-global-state.json").write_text(
+                    json.dumps(gs_data, indent=2) + "\n", encoding="utf-8"
+                )
+                srv._invalidate_codex_state_cache()
+
+                # Only rootPaths[0] becomes an explicit Codex project root (secondary rootPaths[1] is excluded)
+                explicit_roots, _, _ = srv._collect_codex_workspace_data()
+                self.assertIn(srv.normalize_path(str(ws_alpha)), explicit_roots)
+                self.assertIn(srv.normalize_path(str(ws_beta)), explicit_roots)
+                self.assertNotIn(srv.normalize_path(str(ws_secondary)), explicit_roots)
+
+                # Effective workspace resolver honors active owner over stale owner, persisted atoms, backing IDs, and projectless
+                self.assertEqual(
+                    srv.normalize_path(srv._resolve_codex_thread_effective_cwd(tid_pending, str(ws_alpha))),
+                    srv.normalize_path(str(ws_beta)),
+                )
+                self.assertEqual(
+                    srv.normalize_path(srv._resolve_codex_thread_effective_cwd(tid_assigned, str(ws_alpha))),
+                    srv.normalize_path(str(ws_beta)),
+                )
+                self.assertEqual(
+                    srv.normalize_path(srv._resolve_codex_thread_effective_cwd(tid_persisted, str(ws_alpha))),
+                    srv.normalize_path(str(ws_beta)),
+                )
+                self.assertEqual(
+                    srv._resolve_codex_thread_effective_cwd(tid_projectless, str(ws_alpha)),
+                    "",
+                )
+            finally:
+                for k, v in prev_env.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
 
 
 if __name__ == "__main__":

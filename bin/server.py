@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cross-platform stdio MCP & lifecycle bridge between Antigravity (Gemini) and Codex (ChatGPT) — v4.0.0.
+"""Cross-platform stdio MCP & lifecycle bridge between Antigravity (Gemini) and Codex (ChatGPT) — v4.1.0.
 
 Features:
 - Zero third-party dependencies (Python 3.10+ stdlib only; Windows, macOS, and Linux).
@@ -70,8 +70,8 @@ if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 SERVER_NAME = "codex-agy-bridge"
-SERVER_VERSION = "4.0.0"
-BRIDGE_DB_SCHEMA_VERSION = 400
+SERVER_VERSION = "4.1.0"
+BRIDGE_DB_SCHEMA_VERSION = 410
 DEFAULT_PROTOCOL_VERSION = "2025-03-26"
 ROUTER_APP_URI = "ui://codex-agy-bridge/router.html"
 
@@ -621,6 +621,21 @@ def init_bridge_db() -> sqlite3.Connection:
                 ), 0)
             """
         )
+    if cur_ver < 410:
+        con.execute("DELETE FROM source_versions WHERE source_client = 'codex' AND total_turns = 0")
+        try:
+            act_rows = con.execute(
+                "SELECT session_id, source_marker FROM source_versions WHERE source_client = 'active_agy_conv'"
+            ).fetchall()
+            for ar in act_rows:
+                sm_cid = str(ar[1] or "").strip()
+                if sm_cid and (_is_agy_side_question_conversation(sm_cid) or _is_agy_subagent_conversation(sm_cid)):
+                    con.execute(
+                        "DELETE FROM source_versions WHERE source_client = 'active_agy_conv' AND session_id = ?",
+                        (str(ar[0]),),
+                    )
+        except Exception:
+            pass
     if cur_ver < BRIDGE_DB_SCHEMA_VERSION:
         con.execute(f"PRAGMA user_version = {BRIDGE_DB_SCHEMA_VERSION}")
     con.commit()
@@ -658,8 +673,104 @@ def _find_node_executable() -> str:
     return ""
 
 
+_CONFIG_CATALOG_PATH_CACHE: tuple[tuple[str, int, int], str] | None = None
+_SANITIZED_CATALOG_CACHE: tuple[tuple[str, int, int, str], list[str]] | None = None
+_MODEL_CATALOG_TOML_RE = re.compile(
+    r'^\s*model_catalog_json\s*=\s*(?:"((?:\\.|[^"\\])+)"|\'([^\']+)\')',
+    re.MULTILINE,
+)
+
+
+def _get_codex_model_catalog_override_args(out_dir: Path) -> list[str]:
+    """If `config.toml` points `model_catalog_json` to a JSON catalog whose `models[*].visibility` is a list,
+    write an mtime-cached sanitized copy in `out_dir` and return `['-c', "model_catalog_json='...'"]`."""
+    global _CONFIG_CATALOG_PATH_CACHE, _SANITIZED_CATALOG_CACHE
+    cfg_path = _codex_config_toml_path()
+    try:
+        cfg_st = cfg_path.stat()
+    except OSError:
+        return []
+    cfg_key = (str(cfg_path), int(cfg_st.st_mtime_ns), int(cfg_st.st_size))
+    if _CONFIG_CATALOG_PATH_CACHE is not None and _CONFIG_CATALOG_PATH_CACHE[0] == cfg_key:
+        raw_cat_str = _CONFIG_CATALOG_PATH_CACHE[1]
+    else:
+        raw_cat_str = ""
+        try:
+            raw_toml = cfg_path.read_text(encoding="utf-8", errors="replace")
+            if tomllib is not None:
+                try:
+                    parsed_toml = tomllib.loads(raw_toml)
+                    if isinstance(parsed_toml, dict) and isinstance(parsed_toml.get("model_catalog_json"), str):
+                        raw_cat_str = parsed_toml["model_catalog_json"].strip()
+                except Exception:
+                    pass
+            if not raw_cat_str:
+                m_cat = _MODEL_CATALOG_TOML_RE.search(raw_toml)
+                if m_cat:
+                    if m_cat.group(1) is not None:
+                        raw_cat_str = m_cat.group(1).replace("\\\\", "\\").replace('\\"', '"').strip()
+                    else:
+                        raw_cat_str = (m_cat.group(2) or "").strip()
+        except OSError:
+            raw_cat_str = ""
+        _CONFIG_CATALOG_PATH_CACHE = (cfg_key, raw_cat_str)
+
+    if not raw_cat_str:
+        return []
+    cat_path = Path(strip_win_extended_prefix(raw_cat_str)).expanduser()
+    if not cat_path.is_absolute():
+        cat_path = cfg_path.parent / cat_path
+    try:
+        cat_st = cat_path.stat()
+    except OSError:
+        return []
+
+    sanitized_path = out_dir / ".sanitized_model_catalog.json"
+    cat_key = (str(cat_path), int(cat_st.st_mtime_ns), int(cat_st.st_size), str(sanitized_path))
+    if _SANITIZED_CATALOG_CACHE is not None and _SANITIZED_CATALOG_CACHE[0] == cat_key:
+        cached_args = _SANITIZED_CATALOG_CACHE[1]
+        if not cached_args or sanitized_path.exists():
+            return list(cached_args)
+
+    try:
+        cat_obj = json.loads(cat_path.read_text(encoding="utf-8", errors="replace"))
+    except Exception:
+        return []
+    if not isinstance(cat_obj, dict) or not isinstance(cat_obj.get("models"), list):
+        _SANITIZED_CATALOG_CACHE = (cat_key, [])
+        return []
+
+    needs_sanitize = False
+    fixed_models: list[Any] = []
+    for m_item in cat_obj["models"]:
+        if isinstance(m_item, dict) and isinstance(m_item.get("visibility"), list):
+            needs_sanitize = True
+            vis_seq = m_item["visibility"]
+            fixed_models.append({**m_item, "visibility": str(vis_seq[0]) if vis_seq else "list"})
+        else:
+            fixed_models.append(m_item)
+
+    if not needs_sanitize:
+        _SANITIZED_CATALOG_CACHE = (cat_key, [])
+        return []
+
+    try:
+        sanitized_path.parent.mkdir(parents=True, exist_ok=True)
+        sanitized_payload = json.dumps({**cat_obj, "models": fixed_models}, ensure_ascii=False, indent=2) + "\n"
+        sanitized_path.write_text(sanitized_payload, encoding="utf-8", newline="\n")
+    except OSError as exc:
+        log_err(f"Warning: writing sanitized model catalog failed: {exc}")
+        return []
+
+    override_args = ["-c", f"model_catalog_json='{sanitized_path.as_posix()}'"]
+    _SANITIZED_CATALOG_CACHE = (cat_key, override_args)
+    return list(override_args)
+
+
 def resolve_codex_runner() -> tuple[list[str], str]:
     """Return (command_prefix, description) for invoking Codex CLI across Windows, macOS, and Linux."""
+    _sync_runtime_paths_from_env()
+    cat_override = _get_codex_model_catalog_override_args(DATA_DIR)
     node_exe = _find_node_executable()
 
     explicit_cli = os.environ.get("CODEX_CLI_PATH", "").strip()
@@ -667,8 +778,8 @@ def resolve_codex_runner() -> tuple[list[str], str]:
         cli_path = Path(strip_win_extended_prefix(explicit_cli)).expanduser()
         if cli_path.exists():
             if cli_path.suffix.lower() in (".js", ".mjs", ".cjs") and node_exe:
-                return [node_exe, str(cli_path)], f"{node_exe} {cli_path}"
-            return [str(cli_path)], str(cli_path)
+                return [node_exe, str(cli_path), *cat_override], f"{node_exe} {cli_path}"
+            return [str(cli_path), *cat_override], str(cli_path)
 
     codex_bin = shutil.which("codex")
 
@@ -685,10 +796,10 @@ def resolve_codex_runner() -> tuple[list[str], str]:
         for npm_dir in npm_candidates:
             codex_js = npm_dir / "node_modules" / "@openai" / "codex" / "bin" / "codex.js"
             if codex_js.exists() and node_exe and Path(node_exe).exists():
-                return [str(node_exe), str(codex_js)], f"{node_exe} {codex_js}"
+                return [str(node_exe), str(codex_js), *cat_override], f"{node_exe} {codex_js}"
 
         if codex_bin and codex_bin.lower().endswith(".exe"):
-            return [codex_bin], codex_bin
+            return [codex_bin, *cat_override], codex_bin
 
         win_app_candidates: list[Path] = []
         wb_root = HOME_DIR / "Applications" / "Workbench"
@@ -705,13 +816,13 @@ def resolve_codex_runner() -> tuple[list[str], str]:
             )
         for cand_exe in win_app_candidates:
             if cand_exe.exists():
-                return [str(cand_exe)], str(cand_exe)
+                return [str(cand_exe), *cat_override], str(cand_exe)
 
         if codex_bin:
-            return [codex_bin], codex_bin
+            return [codex_bin, *cat_override], codex_bin
     else:
         if codex_bin:
-            return [codex_bin], codex_bin
+            return [codex_bin, *cat_override], codex_bin
 
         nvm_codex = sorted((HOME_DIR / ".nvm" / "versions" / "node").glob("*/bin/codex"), reverse=True)
         posix_candidates = [
@@ -731,7 +842,7 @@ def resolve_codex_runner() -> tuple[list[str], str]:
         ]
         for cand in posix_candidates:
             if cand.exists() and os.access(cand, os.X_OK):
-                return [str(cand)], str(cand)
+                return [str(cand), *cat_override], str(cand)
 
     raise RuntimeError("Codex CLI not found. Ensure `codex` (or Codex Desktop) and Node.js are installed.")
 
@@ -1509,6 +1620,9 @@ def _invalidate_agy_state_cache(cid: str = "", bump_ls: bool = False) -> None:
     clean_c = (cid or "").strip()
     if clean_c:
         _AGY_PARENT_CACHE.pop(clean_c, None)
+        _AGY_TRAJ_TYPE_CACHE.pop(clean_c, None)
+        _AGY_FORK_LINEAGE_CACHE.pop(clean_c, None)
+        _AGY_DB_STEP_TURNS_CACHE.pop(clean_c, None)
         for k in [k for k in _PAIR_SYNC_SIG_CACHE if k[2] == clean_c]:
             _PAIR_SYNC_SIG_CACHE.pop(k, None)
 
@@ -1611,6 +1725,8 @@ def _is_agy_summary_subagent(
             cid = str(srow["conversation_id"] or "").strip()
     if cid and conv_parents and cid in conv_parents:
         return True
+    if cid and _is_agy_side_question_conversation(cid):
+        return True
     return False
 
 
@@ -1672,15 +1788,184 @@ _CODEX_THREAD_DESIRED_COLS = (
 )
 
 
+_CODEX_GLOBAL_ROUTING_CACHE: tuple[tuple[str, str], dict[str, Any]] | None = None
+
+
+def _load_codex_global_workspace_routing() -> dict[str, Any]:
+    """Read `.codex-global-state.json` project routing & pending workspace moves (mtime-cached)."""
+    global _CODEX_GLOBAL_ROUTING_CACHE
+    gs_path = _codex_global_state_path()
+    sig = _fast_str_stat_sig(str(gs_path))
+    cache_key = (str(gs_path), sig)
+    if _CODEX_GLOBAL_ROUTING_CACHE is not None and _CODEX_GLOBAL_ROUTING_CACHE[0] == cache_key:
+        return _CODEX_GLOBAL_ROUTING_CACHE[1]
+
+    local_project_roots: dict[str, str] = {}
+    projectless_tids: set[str] = set()
+    proj_assignments: dict[str, Any] = {}
+    ws_states: dict[str, dict[str, Any]] = {}
+
+    if sig and gs_path.exists():
+        try:
+            data = json.loads(gs_path.read_text(encoding="utf-8", errors="replace"))
+        except Exception:
+            data = {}
+        if isinstance(data, dict):
+            lp = data.get("local-projects")
+            if isinstance(lp, dict):
+                for pid, pmeta in lp.items():
+                    pid_s = str(pid or "").strip()
+                    if not pid_s or not isinstance(pmeta, dict):
+                        continue
+                    rpaths = pmeta.get("rootPaths")
+                    first_root = ""
+                    if isinstance(rpaths, list) and rpaths and isinstance(rpaths[0], str) and rpaths[0].strip():
+                        first_root = strip_win_extended_prefix(rpaths[0].strip())
+                    elif isinstance(pmeta.get("path"), str) and pmeta["path"].strip():
+                        first_root = strip_win_extended_prefix(pmeta["path"].strip())
+                    elif os.path.isabs(pid_s):
+                        first_root = strip_win_extended_prefix(pid_s)
+                    if first_root:
+                        local_project_roots[pid_s] = first_root
+                        inner_id = str(pmeta.get("id") or "").strip()
+                        if inner_id and inner_id not in local_project_roots:
+                            local_project_roots[inner_id] = first_root
+                        cb = pmeta.get("chatGptBacking")
+                        if isinstance(cb, dict):
+                            cb_pid = str(cb.get("projectId") or "").strip()
+                            if cb_pid and cb_pid not in local_project_roots:
+                                local_project_roots[cb_pid] = first_root
+            elif isinstance(lp, list):
+                for item in lp:
+                    if isinstance(item, dict):
+                        pid_s = str(item.get("id") or "").strip()
+                        rpaths = item.get("rootPaths")
+                        first_root = ""
+                        if isinstance(rpaths, list) and rpaths and isinstance(rpaths[0], str) and rpaths[0].strip():
+                            first_root = strip_win_extended_prefix(rpaths[0].strip())
+                        elif isinstance(item.get("path"), str) and item["path"].strip():
+                            first_root = strip_win_extended_prefix(item["path"].strip())
+                        if pid_s and first_root:
+                            local_project_roots[pid_s] = first_root
+                            cb = item.get("chatGptBacking")
+                            if isinstance(cb, dict):
+                                cb_pid = str(cb.get("projectId") or "").strip()
+                                if cb_pid and cb_pid not in local_project_roots:
+                                    local_project_roots[cb_pid] = first_root
+
+            leg_by_host = data.get("app-server-project-id-by-legacy-project-id-by-host")
+            if isinstance(leg_by_host, dict):
+                for _host_k, leg_map in leg_by_host.items():
+                    if isinstance(leg_map, dict):
+                        for leg_id, app_id in leg_map.items():
+                            ls_k, as_k = str(leg_id or "").strip(), str(app_id or "").strip()
+                            if ls_k and as_k:
+                                if ls_k in local_project_roots and as_k not in local_project_roots:
+                                    local_project_roots[as_k] = local_project_roots[ls_k]
+                                elif as_k in local_project_roots and ls_k not in local_project_roots:
+                                    local_project_roots[ls_k] = local_project_roots[as_k]
+
+            raw_pl = data.get("projectless-thread-ids")
+            if isinstance(raw_pl, list):
+                projectless_tids = {str(x).strip() for x in raw_pl if str(x or "").strip()}
+
+            raw_pa = data.get("thread-project-assignments")
+            if isinstance(raw_pa, dict):
+                proj_assignments = raw_pa
+
+            active_owner = str(data.get("electron-renderer-content-owner") or "").strip()
+            active_owner_key = f"electron-owner-atoms:{active_owner}" if active_owner else ""
+
+            def _atom_bucket_rank(name: str) -> tuple[int, str]:
+                if name == "electron-persisted-atom-state":
+                    return (3, name)
+                if active_owner_key and name == active_owner_key:
+                    return (2, name)
+                if name.endswith(":signed-out"):
+                    return (0, name)
+                return (1, name)
+
+            atom_keys = sorted(
+                (
+                    k
+                    for k, v in data.items()
+                    if (
+                        k == "electron-persisted-atom-state"
+                        or k == "electron-owner-atoms"
+                        or k.startswith("electron-owner-atoms:")
+                    )
+                    and isinstance(v, dict)
+                ),
+                key=_atom_bucket_rank,
+            )
+            for ak_outer in atom_keys:
+                atoms_obj = data.get(ak_outer)
+                if not isinstance(atoms_obj, dict):
+                    continue
+                for ak, av in atoms_obj.items():
+                    if ak.startswith("thread-workspace-state-v1:") and isinstance(av, dict):
+                        t_key = ak[len("thread-workspace-state-v1:") :].strip()
+                        if t_key:
+                            ws_states[t_key] = av
+
+    res = {
+        "local_project_roots": local_project_roots,
+        "projectless_tids": projectless_tids,
+        "proj_assignments": proj_assignments,
+        "ws_states": ws_states,
+    }
+    _CODEX_GLOBAL_ROUTING_CACHE = (cache_key, res)
+    return res
+
+
+def _resolve_codex_thread_effective_cwd(
+    tid: str,
+    raw_state5_cwd: str,
+    routing: dict[str, Any] | None = None,
+) -> str:
+    """Resolve canonical effective workspace of a Codex thread across idle sidebar moves & 'Remove from project'."""
+    clean_tid = (tid or "").strip()
+    if not clean_tid:
+        return strip_win_extended_prefix(raw_state5_cwd)
+    rt = routing if routing is not None else _load_codex_global_workspace_routing()
+    projectless_tids: set[str] = rt["projectless_tids"]
+    if clean_tid in projectless_tids:
+        return ""
+    local_project_roots: dict[str, str] = rt["local_project_roots"]
+    proj_assignments: dict[str, Any] = rt["proj_assignments"]
+    ws_states: dict[str, dict[str, Any]] = rt["ws_states"]
+    if clean_tid in ws_states:
+        st = ws_states[clean_tid]
+        pend = st.get("pending")
+        pend_cwd = strip_win_extended_prefix(str(pend.get("cwd") or "")) if isinstance(pend, dict) else ""
+        if pend_cwd:
+            return pend_cwd
+        proj = st.get("project")
+        if isinstance(proj, dict) and proj.get("projectKind") == "local":
+            p_root = local_project_roots.get(str(proj.get("projectId") or ""))
+            if p_root:
+                return p_root
+        if "project" in st and proj is None and clean_tid not in proj_assignments:
+            return ""
+    pa = proj_assignments.get(clean_tid)
+    if isinstance(pa, dict) and pa.get("projectKind") == "local":
+        p_root = local_project_roots.get(str(pa.get("projectId") or ""))
+        if p_root:
+            return p_root
+    return strip_win_extended_prefix(raw_state5_cwd)
+
+
 def _load_codex_threads_bundle() -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]], list[tuple[str, str, dict[str, Any]]]]:
-    """Return (all_rows, by_id_map, active_interactive_list[(tid, cwd_norm, row)]) cached by state_5 mtime+WAL."""
+    """Return (all_rows, by_id_map, active_interactive_list[(tid, cwd_norm, row)]) cached by state_5 + global-state."""
     global _CODEX_THREADS_SNAP_CACHE
-    key = (str(CODEX_STATE_DB), _sqlite_db_sig(CODEX_STATE_DB), _CODEX_DB_MUTATION_SEQ)
+    gs_sig = _fast_str_stat_sig(str(_codex_global_state_path()))
+    key = (str(CODEX_STATE_DB), _sqlite_db_sig(CODEX_STATE_DB), gs_sig, _CODEX_DB_MUTATION_SEQ)
     if _CODEX_THREADS_SNAP_CACHE is not None and _CODEX_THREADS_SNAP_CACHE[0] == key:
         return _CODEX_THREADS_SNAP_CACHE[1], _CODEX_THREADS_SNAP_CACHE[2], _CODEX_THREADS_SNAP_CACHE[3]
     con = open_ro_sqlite(CODEX_STATE_DB)
     if con is None:
         return [], {}, []
+    routing = _load_codex_global_workspace_routing()
     out: list[dict[str, Any]] = []
     by_id: dict[str, dict[str, Any]] = {}
     active_inter: list[tuple[str, str, dict[str, Any]]] = []
@@ -1693,15 +1978,24 @@ def _load_codex_threads_bundle() -> tuple[list[dict[str, Any]], dict[str, dict[s
         sql = f"SELECT {', '.join(sel_cols)} FROM threads{order_clause}"
         for r in con.execute(sql):
             d = dict(r)
-            out.append(d)
             tid = str(d.get("id") or "").strip()
+            raw_s5_cwd = str(d.get("cwd") or "")
+            d["raw_state5_cwd"] = raw_s5_cwd
+            eff_cwd = (
+                _resolve_codex_thread_effective_cwd(tid, raw_s5_cwd, routing=routing)
+                if tid
+                else strip_win_extended_prefix(raw_s5_cwd)
+            )
+            d["cwd"] = eff_cwd
+            out.append(d)
             if tid:
                 by_id[tid] = d
                 if not bool(d.get("archived")):
                     sub_i = parse_subagent_info(d)
                     if sub_i is None and classify_source_kind(d, None) == "interactive":
-                        cn = normalize_path(strip_win_extended_prefix(d.get("cwd") or ""))
-                        active_inter.append((tid, cn, d))
+                        cn = normalize_path(eff_cwd)
+                        if cn:
+                            active_inter.append((tid, cn, d))
     except Exception:
         return [], {}, []
     finally:
@@ -1880,9 +2174,8 @@ def _collect_codex_workspace_data() -> tuple[set[str], set[str], set[str]]:
                     if isinstance(v, dict):
                         rpaths = v.get("rootPaths")
                         if isinstance(rpaths, list) and rpaths:
-                            for rp in rpaths:
-                                if isinstance(rp, str) and rp.strip():
-                                    raw_explicit.append(rp)
+                            if isinstance(rpaths[0], str) and rpaths[0].strip():
+                                raw_explicit.append(rpaths[0])
                         elif isinstance(v.get("path"), str) and v["path"].strip():
                             raw_explicit.append(v["path"])
                         elif os.path.isabs(str(k)):
@@ -1892,10 +2185,10 @@ def _collect_codex_workspace_data() -> tuple[set[str], set[str], set[str]]:
                     if isinstance(item, str) and item.strip():
                         raw_explicit.append(item)
                     elif isinstance(item, dict):
-                        for rp in (item.get("rootPaths") or []):
-                            if isinstance(rp, str) and rp.strip():
-                                raw_explicit.append(rp)
-                        if isinstance(item.get("path"), str) and item["path"].strip():
+                        rpaths = item.get("rootPaths")
+                        if isinstance(rpaths, list) and rpaths and isinstance(rpaths[0], str) and rpaths[0].strip():
+                            raw_explicit.append(rpaths[0])
+                        elif isinstance(item.get("path"), str) and item["path"].strip():
                             raw_explicit.append(item["path"])
             for k, v in gs.items():
                 if k in ("active-workspace-roots", "electron-saved-workspace-roots") or k.startswith(
@@ -1975,6 +2268,29 @@ def _get_nested_child_workspaces(target_cwd: str) -> list[str]:
     )
 
 
+def _codex_thread_belongs_to_agy_ws(
+    crow: dict[str, Any],
+    ws_clean: str,
+    all_codex_rows: list[dict[str, Any]] | None = None,
+) -> bool:
+    """Return True if `crow`'s effective `cwd` belongs to `ws_clean` (not moved out to Chats, another Agy ws, or a standalone unshared Codex project)."""
+    _ = all_codex_rows
+    eff_cwd = strip_win_extended_prefix(str(crow.get("cwd") or ""))
+    target_norm = normalize_path(ws_clean)
+    if not eff_cwd or not target_norm:
+        return False
+    if not match_workspace(eff_cwd, ws_clean, mode="subtree"):
+        return False
+    nc = normalize_path(eff_cwd)
+    nested_roots = _get_nested_child_workspaces(ws_clean)
+    nested_prefixes = [r if r.endswith(os.sep) else r + os.sep for r in nested_roots]
+    if any(nc == nr or nc.startswith(np) for nr, np in zip(nested_roots, nested_prefixes)):
+        return False
+    if nc != target_norm and nc in _collect_codex_workspace_data()[0] and nc not in discover_agy_workspaces():
+        return False
+    return True
+
+
 def list_codex_threads_data(
     cwd: str | None = None,
     query: str | None = None,
@@ -2038,8 +2354,11 @@ def list_codex_threads_data(
                     nc = normalize_path(clean_cwd)
                     if any(nc == nr or nc.startswith(np) for nr, np in zip(nested_roots, nested_prefixes)):
                         continue
-                    if src_filter == "interactive" and has_exact_root_interactive and nc != target_norm:
-                        continue
+                    if src_filter == "interactive" and nc != target_norm:
+                        if has_exact_root_interactive:
+                            continue
+                        if nc in _collect_codex_workspace_data()[0] and nc not in discover_agy_workspaces():
+                            continue
 
             if sub_info is not None and not include_subagents:
                 excluded_subagents_count += 1
@@ -2407,11 +2726,22 @@ def _list_rollout_segments(
             for p in fb_path.parent.glob(f"*{tid}{ext}"):
                 clean_p = Path(strip_win_extended_prefix(str(p)))
                 found[str(clean_p).lower()] = clean_p
+        if sessions_dir.exists():
+            for ext in ("*.jsonl", "*.jsonl.zst"):
+                for raw in glob.glob(str(sessions_dir / "**" / f"*{tid}{ext}"), recursive=True):
+                    p = Path(strip_win_extended_prefix(raw))
+                    found[str(p).lower()] = p
     elif tid and sessions_dir.exists():
         for ext in ("*.jsonl", "*.jsonl.zst"):
             for raw in glob.glob(str(sessions_dir / "**" / f"*{tid}{ext}"), recursive=True):
                 p = Path(strip_win_extended_prefix(raw))
                 found[str(p).lower()] = p
+    if tid and not found and (CODEX_DIR / "archived_sessions").exists():
+        arch_d = CODEX_DIR / "archived_sessions"
+        for ext in ("*.jsonl", "*.jsonl.zst"):
+            for p in arch_d.glob(f"*{tid}{ext}"):
+                clean_p = Path(strip_win_extended_prefix(str(p)))
+                found[str(clean_p).lower()] = clean_p
     if not found and fb_path is not None and fb_path.exists():
         found[str(fb_path).lower()] = fb_path
     result = sorted(found.values(), key=lambda x: x.name)
@@ -2468,7 +2798,10 @@ def _open_rollout_text(seg_path: Path):
 def _parse_rollout_segment_lines(lines_iter: Any, seg_label: str) -> list[dict[str, Any]]:
     """Parse relevant event_msg and session_meta.history_base records from a rollout segment stream."""
     events: list[dict[str, Any]] = []
+    cur_byte_off = 0
     for raw in lines_iter:
+        line_off = cur_byte_off
+        cur_byte_off += len(raw.encode("utf-8", errors="replace")) + (0 if raw.endswith("\n") else 1)
         if (
             '"item_completed"' not in raw
             and '"task_complete"' not in raw
@@ -2501,6 +2834,8 @@ def _parse_rollout_segment_lines(lines_iter: Any, seg_label: str) -> list[dict[s
                     "end_ord": end_ord,
                     "end_bytes": int(hb.get("end_byte_offset") or 0),
                 }
+                if pay.get("forked_from_id"):
+                    ev_hb["forked_from_id"] = str(pay.get("forked_from_id") or "")
                 if ev_ts > 0:
                     ev_hb["ts"] = ev_ts
                 ev_hb["ro_ord"] = ro_ord if ro_ord is not None else end_ord
@@ -2523,6 +2858,7 @@ def _parse_rollout_segment_lines(lines_iter: Any, seg_label: str) -> list[dict[s
                 "seg": seg_label,
                 "kind": parsed["kind"],
                 "line": parsed.get("line") or "",
+                "byte_off": line_off,
             }
             if ro_ord is not None:
                 ev["ro_ord"] = ro_ord
@@ -2540,7 +2876,7 @@ def _parse_rollout_segment_lines(lines_iter: Any, seg_label: str) -> list[dict[s
             msg = (pay.get("last_agent_message") or "").strip()
             comp_ts = int(pay.get("completed_at") or pay.get("started_at") or ev_ts or 0)
             if msg:
-                ev_tc: dict[str, Any] = {"pt": "task_complete", "tid": tid, "seg": seg_label, "msg": msg}
+                ev_tc: dict[str, Any] = {"pt": "task_complete", "tid": tid, "seg": seg_label, "msg": msg, "byte_off": line_off}
                 if ro_ord is not None:
                     ev_tc["ro_ord"] = ro_ord
                 if comp_ts > 0:
@@ -2550,7 +2886,7 @@ def _parse_rollout_segment_lines(lines_iter: Any, seg_label: str) -> list[dict[s
             tid = str(pay.get("turn_id") or "turn_legacy")
             txt = str(pay["message"]).strip()
             if txt and txt != "[]":
-                ev_um: dict[str, Any] = {"pt": "user_message", "tid": tid, "seg": seg_label, "text": txt}
+                ev_um: dict[str, Any] = {"pt": "user_message", "tid": tid, "seg": seg_label, "text": txt, "byte_off": line_off}
                 if ro_ord is not None:
                     ev_um["ro_ord"] = ro_ord
                 if ev_ts > 0:
@@ -2560,7 +2896,7 @@ def _parse_rollout_segment_lines(lines_iter: Any, seg_label: str) -> list[dict[s
             tid = str(pay.get("turn_id") or "turn_legacy")
             txt = str(pay["message"]).strip()
             if txt:
-                ev_am: dict[str, Any] = {"pt": "agent_message", "tid": tid, "seg": seg_label, "text": txt}
+                ev_am: dict[str, Any] = {"pt": "agent_message", "tid": tid, "seg": seg_label, "text": txt, "byte_off": line_off}
                 if ro_ord is not None:
                     ev_am["ro_ord"] = ro_ord
                 if ev_ts > 0:
@@ -2785,6 +3121,65 @@ def _slice_and_filter_turns(
     return matched
 
 
+_SEG_HDR_META_CACHE: dict[tuple[str, int, int], dict[str, Any]] = {}
+_SEG_BRANCH_SUFFIX_RE = re.compile(r"([0-9a-fA-F]{8}-[0-9a-fA-F-]{27})_([0-9a-fA-F]{8}-[0-9a-fA-F-]{27})$")
+
+
+def _read_rollout_segment_header_meta(seg: Path) -> dict[str, Any]:
+    """Read line-1 `session_meta` header fields (`id`, `forked_from_id`, `history_base`) with mtime+size caching."""
+    try:
+        st = seg.stat()
+    except OSError:
+        return {}
+    ck = (str(seg), int(st.st_mtime_ns), int(st.st_size))
+    hit = _SEG_HDR_META_CACHE.get(ck)
+    if hit is not None:
+        return hit
+    meta_out: dict[str, Any] = {}
+    try:
+        with _open_rollout_text(seg) as f:
+            line1 = f.readline().strip()
+        if line1 and line1.startswith("{"):
+            obj = json.loads(line1)
+            if isinstance(obj, dict) and obj.get("type") == "session_meta":
+                pay = obj.get("payload") if isinstance(obj.get("payload"), dict) else {}
+                hb = pay.get("history_base") if isinstance(pay.get("history_base"), dict) else None
+                meta_out = {
+                    "payload_id": str(pay.get("id") or "").strip(),
+                    "forked_from_id": str(pay.get("forked_from_id") or "").strip(),
+                    "hb_tid": str(hb.get("thread_id") or "").strip() if hb else "",
+                    "hb_end_ord": int(hb["end_ordinal_exclusive"]) if (hb and isinstance(hb.get("end_ordinal_exclusive"), int)) else None,
+                    "hb_end_bytes": int(hb.get("end_byte_offset") or 0) if hb else 0,
+                    "ro_ord": int(obj["ordinal"]) if isinstance(obj.get("ordinal"), int) else None,
+                    "timestamp_epoch": int(_iso_to_epoch(str(obj.get("timestamp") or ""))),
+                }
+    except Exception:
+        meta_out = {}
+    if len(_SEG_HDR_META_CACHE) > 4096:
+        _SEG_HDR_META_CACHE.clear()
+    _SEG_HDR_META_CACHE[ck] = meta_out
+    return meta_out
+
+
+def _extract_seg_branch_id_v41(sp: Path, payload_id: str = "", owner_tid: str = "") -> str:
+    nm = sp.name
+    if nm.endswith(".jsonl.zst"):
+        nm = nm[:-10]
+    elif nm.endswith(".jsonl"):
+        nm = nm[:-6]
+    for cand_root in (payload_id, owner_tid):
+        cr = (cand_root or "").strip()
+        if cr and cr in nm:
+            tail = nm.split(cr, 1)[1]
+            if tail.startswith("_") and len(tail) > 1:
+                return tail[1:]
+            return cr
+    m_sfx = _SEG_BRANCH_SUFFIX_RE.search(nm)
+    if m_sfx:
+        return m_sfx.group(2)
+    return (payload_id or owner_tid or nm).strip()
+
+
 def _parse_rollout_jsonl(
     rollout_path: str,
     thread_id: str,
@@ -2796,9 +3191,9 @@ def _parse_rollout_jsonl(
     query: str | None = None,
     bridge_con: sqlite3.Connection | None = None,
 ) -> dict[str, Any]:
-    segments = _list_rollout_segments(thread_id, rollout_path, bridge_con=bridge_con)
-    segments_count = len(segments)
-    if not segments:
+    own_segments = _list_rollout_segments(thread_id, rollout_path, bridge_con=bridge_con)
+    segments_count = len(own_segments)
+    if not own_segments:
         return {
             "turns": [],
             "total_turns_count": 0,
@@ -2822,7 +3217,7 @@ def _parse_rollout_jsonl(
     turn_ts_epoch: dict[str, int] = {}
     user_prompts: list[str] = []
     file_changes_seen: dict[str, str] = {}
-    parsed_seg_names: list[str] = []
+    parsed_own_seg_names: list[str] = []
 
     def ensure_turn(tid: str, seg_label: str) -> None:
         if tid not in turn_segment:
@@ -2834,76 +3229,117 @@ def _parse_rollout_jsonl(
             turn_commentary[tid] = []
             turn_order.append(tid)
 
-    def _extract_seg_branch_id(sp: Path) -> str:
-        nm = sp.name
-        if nm.endswith(".jsonl.zst"):
-            nm = nm[:-10]
-        elif nm.endswith(".jsonl"):
-            nm = nm[:-6]
-        if thread_id and thread_id in nm:
-            tail = nm.split(thread_id, 1)[1]
-            if tail.startswith("_") and len(tail) > 1:
-                return tail[1:]
-        return thread_id or nm
-
-    seg_events_list: list[tuple[Path, str, list[dict[str, Any]], dict[str, Any] | None]] = []
+    # Entry tuple: (seg_path, branch_id, events, hb_ev, hdr_meta, seg_owner_tid, is_own_seg)
+    seg_events_list: list[tuple[Path, str, list[dict[str, Any]], dict[str, Any] | None, dict[str, Any], str, bool]] = []
     seg_by_branch_id: dict[str, int] = {}
-    for seg in segments:
+    loaded_seg_paths: set[str] = set()
+    anc_queue: list[str] = []
+
+    def _load_one_seg(seg: Path, cache_tid: str, is_own: bool) -> None:
+        p_key = str(seg).lower()
+        if p_key in loaded_seg_paths:
+            return
+        loaded_seg_paths.add(p_key)
+        hdr = _read_rollout_segment_header_meta(seg)
+        eff_owner = str(hdr.get("payload_id") or cache_tid or thread_id or "").strip()
+        events = _get_segment_events_cached(
+            seg,
+            eff_owner or cache_tid,
+            bridge_con=bridge_con,
+            include_commands=include_commands,
+        )
+        if is_own:
+            parsed_own_seg_names.append(seg.name)
+        hb_ev = next((e for e in events if e.get("pt") == "history_base"), None)
+        if hb_ev is None and hdr.get("hb_end_ord") is not None:
+            hb_ev = {
+                "pt": "history_base",
+                "seg": seg.name.replace("rollout-", "")[:19],
+                "hb_tid": str(hdr.get("hb_tid") or ""),
+                "end_ord": int(hdr["hb_end_ord"]),
+                "end_bytes": int(hdr.get("hb_end_bytes") or 0),
+                "ts": int(hdr.get("timestamp_epoch") or 0),
+                "ro_ord": int(hdr["ro_ord"]) if hdr.get("ro_ord") is not None else int(hdr["hb_end_ord"]),
+            }
+            events = [hb_ev, *events]
+        b_id = _extract_seg_branch_id_v41(seg, str(hdr.get("payload_id") or ""), eff_owner)
+        seg_by_branch_id[b_id] = len(seg_events_list)
+        seg_events_list.append((seg, b_id, events, hb_ev, hdr, eff_owner, is_own))
+        for cand_anc in (str(hdr.get("forked_from_id") or "").strip(), str(hdr.get("hb_tid") or "").strip()):
+            if cand_anc and cand_anc not in seg_by_branch_id:
+                anc_queue.append(cand_anc)
+
+    for seg in own_segments:
         try:
-            events = _get_segment_events_cached(
-                seg,
-                thread_id,
-                bridge_con=bridge_con,
-                include_commands=include_commands,
-            )
-            parsed_seg_names.append(seg.name)
-            hb_ev = next((e for e in events if e.get("pt") == "history_base"), None)
-            b_id = _extract_seg_branch_id(seg)
-            seg_by_branch_id[b_id] = len(seg_events_list)
-            seg_events_list.append((seg, b_id, events, hb_ev))
+            _load_one_seg(seg, thread_id, is_own=True)
         except Exception as exc:
             log_err(f"Warning: failed reading rollout segment {seg}: {exc}")
 
-    # Resolve the active segment lineage ending at `rollout_path` (ignoring abandoned side-forks while honoring `history_base` reverts)
-    active_indices: list[int] = list(range(len(seg_events_list)))
+    # Recursively load cross-thread ancestor root/branch rollout segments (`forked_from_id` / `history_base.thread_id`)
+    seen_anc_tids: set[str] = {thread_id.lower()} if thread_id else set()
+    anc_hops = 0
+    while anc_queue and anc_hops < 16:
+        cand_tid = anc_queue.pop(0).strip()
+        if not cand_tid or cand_tid.lower() in seen_anc_tids or cand_tid in seg_by_branch_id:
+            continue
+        seen_anc_tids.add(cand_tid.lower())
+        anc_segs = _list_rollout_segments(cand_tid, bridge_con=bridge_con)
+        if not anc_segs:
+            continue
+        anc_hops += 1
+        for aseg in anc_segs:
+            try:
+                _load_one_seg(aseg, cand_tid, is_own=False)
+            except Exception as exc:
+                log_err(f"Warning: failed reading ancestor rollout segment {aseg}: {exc}")
+
+    own_seg_indices = [idx_s for idx_s, item_s in enumerate(seg_events_list) if item_s[6]]
+    active_indices: list[int] = list(own_seg_indices)
     branched_zero_revert_ts = 0
-    if len(seg_events_list) > 1:
+    if own_seg_indices:
         tip_idx: int | None = None
         if rollout_path:
             rp_clean = Path(strip_win_extended_prefix(rollout_path)).name.lower()
-            for idx_s, (sp_s, _, _, _) in enumerate(seg_events_list):
-                sname_l = sp_s.name.lower()
+            for idx_s in own_seg_indices:
+                sname_l = seg_events_list[idx_s][0].name.lower()
                 if sname_l == rp_clean or sname_l == rp_clean + ".zst" or rp_clean == sname_l + ".zst":
                     tip_idx = idx_s
                     break
         if tip_idx is None:
-            tip_idx = len(seg_events_list) - 1
-        tip_seg, tip_bid, _, cur_hb = seg_events_list[tip_idx]
+            tip_idx = own_seg_indices[-1]
+        tip_seg, tip_bid, _, cur_hb, tip_hdr, tip_owner, _ = seg_events_list[tip_idx]
         chain_rev: list[int] = [tip_idx]
         seen_chain: set[int] = {tip_idx}
         has_hb_links = cur_hb is not None and bool(cur_hb.get("hb_tid"))
         while cur_hb is not None:
             parent_bid = str(cur_hb.get("hb_tid") or "")
             p_idx = seg_by_branch_id.get(parent_bid)
+            if p_idx is None:
+                p_idx = next(
+                    (idx_c for idx_c, it_c in enumerate(seg_events_list) if it_c[1].lower() == parent_bid.lower()),
+                    None,
+                )
             if p_idx is None or p_idx in seen_chain:
                 break
             chain_rev.append(p_idx)
             seen_chain.add(p_idx)
             cur_hb = seg_events_list[p_idx][3]
+        tip_forked_from = str(tip_hdr.get("forked_from_id") or "")
+        tip_is_cross_fork = bool(tip_forked_from and tip_owner and tip_forked_from.lower() != tip_owner.lower())
         if has_hb_links:
             active_indices = list(reversed(chain_rev))
-        elif tip_bid and thread_id and tip_bid.lower() != thread_id.lower() and cur_hb is None:
+        elif (
+            len(own_seg_indices) > 1
+            and tip_bid
+            and thread_id
+            and tip_bid.lower() != thread_id.lower()
+            and cur_hb is None
+            and not tip_is_cross_fork
+        ):
             # v3.9.9: `1 -> 0` branched `thread/revert` creates `rollout-...-<tid>_<branch_id>.jsonl` with 0 base turns
             # and no `history_base` object — only the branched tip segment is active; all prior segments were reverted!
             active_indices = [tip_idx]
-            try:
-                with _open_rollout_text(tip_seg) as tf:
-                    hdr_raw = tf.readline().strip()
-                if hdr_raw:
-                    hdr_obj = json.loads(hdr_raw)
-                    branched_zero_revert_ts = int(_iso_to_epoch(str(hdr_obj.get("timestamp") or "")))
-            except Exception:
-                branched_zero_revert_ts = 0
+            branched_zero_revert_ts = int(tip_hdr.get("timestamp_epoch") or 0)
             if branched_zero_revert_ts <= 0:
                 try:
                     branched_zero_revert_ts = int(tip_seg.stat().st_mtime)
@@ -2915,34 +3351,45 @@ def _parse_rollout_jsonl(
     reverted_turn_ids: set[str] = set()
     latest_revert_ts = branched_zero_revert_ts
 
-    for idx_s, (_seg, _bid, events, _hb_ev) in enumerate(seg_events_list):
-        if idx_s not in active_idx_set:
+    for idx_s, (_seg, _bid, events, _hb_ev, _hdr, _owner, is_own) in enumerate(seg_events_list):
+        if is_own and idx_s not in active_idx_set:
             for ev in events:
                 if ev.get("tid"):
                     reverted_turn_ids.add(str(ev["tid"]))
 
     for idx_s in active_indices:
-        _seg, _bid, events, _hb_ev = seg_events_list[idx_s]
+        _seg, seg_bid, events, _hb_ev, seg_hdr, seg_owner, is_own = seg_events_list[idx_s]
+        seg_forked_from = str(seg_hdr.get("forked_from_id") or "")
+        is_cross_thread_fork = bool(seg_forked_from and seg_owner and seg_forked_from.lower() != seg_owner.lower())
+        is_own_intra_revert = bool(is_own and not is_cross_thread_fork)
         for ev in events:
             if ev.get("pt") == "history_base":
                 cut_ord = int(ev.get("end_ord") or 0)
+                cut_bytes = int(ev.get("end_bytes") or 0)
+                cut_hb_tid = str(ev.get("hb_tid") or "")
                 rev_ts = int(ev.get("ts") or 0)
-                if rev_ts > latest_revert_ts:
+                if is_own_intra_revert and rev_ts > latest_revert_ts:
                     latest_revert_ts = rev_ts
                 kept_flat: list[dict[str, Any]] = []
                 dropped_tids: set[str] = set()
                 for prev_ev in flat_events:
                     po = prev_ev.get("ro_ord")
-                    if po is not None and int(po) >= cut_ord:
+                    should_cut = False
+                    if po is not None:
+                        should_cut = int(po) >= cut_ord
+                    elif cut_bytes > 0 and cut_hb_tid and str(prev_ev.get("seg_bid") or "").lower() == cut_hb_tid.lower():
+                        should_cut = int(prev_ev.get("byte_off") or 0) >= cut_bytes
+                    if should_cut:
                         if prev_ev.get("tid"):
                             dropped_tids.add(str(prev_ev["tid"]))
                     else:
                         kept_flat.append(prev_ev)
-                surviving_tids = {str(pe.get("tid")) for pe in kept_flat if pe.get("tid")}
-                reverted_turn_ids |= (dropped_tids - surviving_tids)
+                if is_own_intra_revert:
+                    surviving_tids = {str(pe.get("tid")) for pe in kept_flat if pe.get("tid")}
+                    reverted_turn_ids |= (dropped_tids - surviving_tids)
                 flat_events = kept_flat
                 continue
-            flat_events.append(ev)
+            flat_events.append({**ev, "seg_bid": seg_bid} if "seg_bid" not in ev else ev)
 
     for ev in flat_events:
         pt = ev.get("pt")
@@ -2993,7 +3440,7 @@ def _parse_rollout_jsonl(
                 turn_last_agent[tid] = txt
 
     # Prune orphaned rollout_segment_cache rows (e.g. .jsonl files compressed by Codex into .jsonl.zst)
-    if thread_id and parsed_seg_names and len(parsed_seg_names) == segments_count:
+    if thread_id and parsed_own_seg_names and len(parsed_own_seg_names) == segments_count:
         own_prune_con = False
         p_con = bridge_con
         if p_con is None:
@@ -3008,11 +3455,11 @@ def _parse_rollout_jsonl(
                     "SELECT COUNT(*) AS cnt FROM rollout_segment_cache WHERE thread_id = ?",
                     (thread_id,),
                 ).fetchone()
-                if cached_cnt_row and int(cached_cnt_row["cnt"] or 0) > len(parsed_seg_names):
-                    placeholders = ",".join("?" for _ in parsed_seg_names)
+                if cached_cnt_row and int(cached_cnt_row["cnt"] or 0) > len(parsed_own_seg_names):
+                    placeholders = ",".join("?" for _ in parsed_own_seg_names)
                     p_con.execute(
                         f"DELETE FROM rollout_segment_cache WHERE thread_id = ? AND segment_name NOT IN ({placeholders})",
-                        (thread_id, *parsed_seg_names),
+                        (thread_id, *parsed_own_seg_names),
                     )
                     p_con.commit()
             except Exception:
@@ -3070,10 +3517,11 @@ def _parse_rollout_jsonl(
         turn_end=turn_end,
         query=query,
     )
+    active_seg_names = [seg_events_list[idx_a][0].name for idx_a in active_indices]
     src_desc = (
-        f"rollout_jsonl:{segments_count}_segments({parsed_seg_names[0]}..{parsed_seg_names[-1]})"
-        if len(parsed_seg_names) > 1
-        else (f"rollout_jsonl:{parsed_seg_names[0]}" if parsed_seg_names else "none")
+        f"rollout_jsonl:{len(active_seg_names)}_segments({active_seg_names[0]}..{active_seg_names[-1]})"
+        if len(active_seg_names) > 1
+        else (f"rollout_jsonl:{active_seg_names[0]}" if active_seg_names else "none")
     )
 
     surviving_turn_ids = {t["turn_id"] for t in all_turns}
@@ -3114,10 +3562,12 @@ def read_codex_thread_data(
             if row:
                 d = dict(row)
                 raw_prev = d.get("first_user_message") or d.get("preview") or ""
+                eff_cwd_d = _resolve_codex_thread_effective_cwd(str(d["id"]), str(d.get("cwd") or ""))
                 meta = {
                     "id": d["id"],
                     "title": compact_title(d.get("name") or d.get("title"), raw_prev, max_len=120),
-                    "cwd": strip_win_extended_prefix(d.get("cwd") or ""),
+                    "cwd": eff_cwd_d,
+                    "raw_state5_cwd": strip_win_extended_prefix(d.get("cwd") or ""),
                     "model": d.get("model"),
                     "git_branch": d.get("git_branch"),
                     "source": d.get("source"),
@@ -3144,6 +3594,13 @@ def read_codex_thread_data(
         query=query,
         bridge_con=bridge_con,
     )
+    if _is_placeholder_title(meta.get("title")):
+        idx_tname = str((_read_codex_session_index_map().get(thread_id) or {}).get("thread_name") or "").strip()
+        up0 = str((rollout_res.get("user_prompts") or [""])[0] or "").strip()
+        if not _is_placeholder_title(idx_tname):
+            meta["title"] = compact_title(idx_tname, up0, max_len=120)
+        elif up0:
+            meta["title"] = compact_title(up0, "", max_len=120)
     if int(rollout_res.get("total_turns_count") or 0) > 0 or int(rollout_res.get("rollout_segments_count") or 0) > 0:
         return {
             "meta": meta,
@@ -3473,9 +3930,10 @@ def ingest_codex_thread_turns(
                 segs = _list_rollout_segments(tid, rp, bridge_con=bridge_con)
                 tail_path = segs[-1] if segs else (Path(rp) if rp else None)
                 st_sig = _file_stat_sig(tail_path) if tail_path else ""
-                marker = f"{row['updated_at']}:{len(segs)}:{st_sig}"
-                if not tcwd and row["cwd"]:
-                    tcwd = strip_win_extended_prefix(row["cwd"])
+                eff_r_cwd = _resolve_codex_thread_effective_cwd(tid, str(row["cwd"] or ""))
+                if not tcwd:
+                    tcwd = eff_r_cwd
+                marker = f"{row['updated_at']}:{len(segs)}:{st_sig}:{normalize_path(tcwd)}"
         finally:
             con_state.close()
 
@@ -3513,9 +3971,14 @@ def ingest_codex_thread_turns(
     ts = now_ts()
 
     existing_ledger = {
-        str(r["turn_key"]): (int(r["turn_index"]), str(r["content_hash"] or ""), int(r["is_handoff_seed"] or 0))
+        str(r["turn_key"]): (
+            int(r["turn_index"]),
+            str(r["content_hash"] or ""),
+            int(r["is_handoff_seed"] or 0),
+            str(r["workspace_norm"] or ""),
+        )
         for r in bridge_con.execute(
-            "SELECT turn_key, turn_index, content_hash, is_handoff_seed FROM conversation_turn_ledger "
+            "SELECT turn_key, turn_index, content_hash, is_handoff_seed, workspace_norm FROM conversation_turn_ledger "
             "WHERE source_client = 'codex' AND session_id = ?",
             (tid,),
         ).fetchall()
@@ -3547,7 +4010,7 @@ def ingest_codex_thread_turns(
         meta_txt = truncate_text("\n".join(metas).strip(), 1500)
         chash = _turn_content_hash(user_txt, asst_txt)
         turn_ts = int(t.get("timestamp_epoch") or ts)
-        if existing_ledger.get(tkey) == (idx, chash, is_mirror_seed):
+        if existing_ledger.get(tkey) == (idx, chash, is_mirror_seed, ws_norm):
             continue
         ledger_changed = True
         bridge_con.execute(
@@ -3678,6 +4141,22 @@ def _is_bridge_codex_mutation_tool_name(tname: str) -> bool:
     return False
 
 
+def _is_self_agy_mirror_turn_key(turn_key_or_id: str, agy_id: str) -> bool:
+    """Return True ONLY when `turn_key_or_id` carries an `agy_mirror_<cid8>_*` tag belonging to `agy_id` itself."""
+    s = str(turn_key_or_id or "")
+    if "agy_mirror_" not in s:
+        return False
+    cid8 = str(agy_id or "").strip()[:8].lower()
+    if not cid8:
+        return False
+    s_low = s.lower()
+    pos = s_low.find("agy_mirror_")
+    if pos < 0:
+        return False
+    tail = s_low[pos + len("agy_mirror_") :]
+    return tail.startswith(f"{cid8}_")
+
+
 def ingest_agy_transcript_turns(
     bridge_con: sqlite3.Connection,
     conversation_id: str,
@@ -3688,13 +4167,16 @@ def ingest_agy_transcript_turns(
     cid = (conversation_id or "").strip()
     if not cid:
         return {"conversation_id": "", "total_turns": 0, "real_turns": 0, "changed": False, "cached": True}
+    if _is_agy_side_question_conversation(cid):
+        return {"conversation_id": cid, "total_turns": 0, "real_turns": 0, "changed": False, "cached": True}
 
+    fork_lineage = _read_agy_fork_lineage(cid)
     logs_dir = AGY_BRAIN_DIR / cid / ".system_generated" / "logs"
     tpath_compact = logs_dir / "transcript.jsonl"
     tpath_full = logs_dir / "transcript_full.jsonl"
     st_c = tpath_compact.stat() if tpath_compact.exists() else None
     st_f = tpath_full.stat() if tpath_full.exists() else None
-    if st_c is None and st_f is None:
+    if st_c is None and st_f is None and fork_lineage is None:
         return {"conversation_id": cid, "total_turns": 0, "real_turns": 0, "changed": False, "cached": True}
 
     cap_row = bridge_con.execute(
@@ -3708,9 +4190,13 @@ def ingest_agy_transcript_turns(
         (cid,),
     ).fetchone()
     fork_routed_ts = int(fork_routed_row["updated_at"] or 0) if fork_routed_row is not None else 0
+    fork_db_sfx = ""
+    if fork_lineage is not None:
+        fdb_sig = _sqlite_db_sig(AGY_CONVERSATIONS_DIR / f"{cid}.db")
+        fork_db_sfx = f"|fdb={fdb_sig[0]}:{fdb_sig[1]}:{fdb_sig[2]}"
     marker = (
         f"c={st_c.st_mtime_ns if st_c else 0}:{st_c.st_size if st_c else 0}|"
-        f"f={st_f.st_mtime_ns if st_f else 0}:{st_f.st_size if st_f else 0}|cap={step_cap}|fr={fork_routed_ts}"
+        f"f={st_f.st_mtime_ns if st_f else 0}:{st_f.st_size if st_f else 0}|cap={step_cap}|fr={fork_routed_ts}{fork_db_sfx}"
     )
     cached_row = bridge_con.execute(
         "SELECT source_marker, total_turns FROM source_versions WHERE source_client = 'antigravity' AND session_id = ?",
@@ -3785,7 +4271,18 @@ def ingest_agy_transcript_turns(
 
     primary_tpath = tpath_compact if (use_merged_compact or st_f is None) else tpath_full
 
-    with primary_tpath.open("r", encoding="utf-8", errors="replace") as f:
+    class _EmptyTranscriptIter:
+        def __enter__(self) -> tuple[str, ...]:
+            return ()
+
+        def __exit__(self, *_: Any) -> None:
+            return None
+
+    with (
+        primary_tpath.open("r", encoding="utf-8", errors="replace")
+        if primary_tpath.exists()
+        else _EmptyTranscriptIter()
+    ) as f:
         for line_no, raw in enumerate(f, 1):
             if (
                 '"USER_INPUT"' not in raw
@@ -4002,9 +4499,55 @@ def ingest_agy_transcript_turns(
                                 cur["tools"].append(tname)
 
     _flush_cur()
+
+    min_transcript_u_step: int | None = None
+    seen_transcript_steps: set[int] = set()
+    for t_ex in all_step_turns:
+        if t_ex.get("u_step_idx") is not None:
+            u_s_val = int(t_ex["u_step_idx"])
+            seen_transcript_steps.add(u_s_val)
+            if min_transcript_u_step is None or u_s_val < min_transcript_u_step:
+                min_transcript_u_step = u_s_val
+
+    if fork_lineage is not None or (
+        min_transcript_u_step is not None
+        and min_transcript_u_step > 0
+        and (AGY_CONVERSATIONS_DIR / f"{cid}.db").exists()
+    ):
+        db_prefix_turns = _extract_turns_from_agy_db_steps(cid, max_step_exclusive=min_transcript_u_step)
+        if db_prefix_turns:
+            own_partner_tid = _resolve_partner_codex_id(bridge_con, ws_resolved, cid, isolate_owned_mirrors=True)
+            own_tid8 = own_partner_tid[:8].lower() if own_partner_tid else ""
+            prepended: list[dict[str, Any]] = []
+            for dbt in db_prefix_turns:
+                db_sidx = dbt.get("u_step_idx")
+                if db_sidx is not None:
+                    if int(db_sidx) in seen_transcript_steps:
+                        continue
+                    if step_cap >= 0 and int(db_sidx) >= step_cap:
+                        continue
+                db_eid = str(dbt.get("exec_id") or "")
+                # Inherited `codex_mirror_<parent_tid8>_*` steps cloned into a promoted fork belong to the new
+                # conversation's own prefix history unless they were mirrored from `cid`'s own bound `own_partner_tid`.
+                is_own_mirror = bool(
+                    db_eid.startswith("codex_mirror_")
+                    and (
+                        (own_tid8 and db_eid.lower().startswith(f"codex_mirror_{own_tid8}_"))
+                        or fork_lineage is None
+                    )
+                )
+                prepended.append({
+                    **dbt,
+                    "line_no": -1 - len(prepended),
+                    "is_mirror": is_own_mirror,
+                    "ram_loaded": True,
+                })
+            if prepended:
+                all_step_turns = prepended + all_step_turns
+
     marker = (
         f"c={st_c.st_mtime_ns if st_c else 0}:{st_c.st_size if st_c else 0}|"
-        f"f={st_f.st_mtime_ns if st_f else 0}:{st_f.st_size if st_f else 0}|cap={step_cap}|fr={fork_routed_ts}"
+        f"f={st_f.st_mtime_ns if st_f else 0}:{st_f.st_size if st_f else 0}|cap={step_cap}|fr={fork_routed_ts}{fork_db_sfx}"
     )
 
     parsed_turns: list[dict[str, Any]] = []
@@ -4232,15 +4775,20 @@ def compute_codex_to_agy_delta(
                 "baseline_initialized": True,
             }
 
-    turn_rows = bridge_con.execute(
-        "SELECT turn_index, user_text, assistant_text, meta_text, content_hash, created_at "
+    raw_turn_rows = bridge_con.execute(
+        "SELECT turn_index, turn_key, user_text, assistant_text, meta_text, content_hash, created_at, is_handoff_seed "
         "FROM conversation_turn_ledger "
         "WHERE source_client = 'codex' AND session_id = ? "
-        "AND is_handoff_seed = 0 AND turn_key NOT LIKE '%_agy_mirror_%' "
         "AND (turn_index > ? OR (turn_index = ? AND content_hash != ? AND content_hash != '')) "
         "ORDER BY turn_index ASC",
         (codex_tid, last_turn, last_turn, last_hash),
     ).fetchall()
+    turn_rows = [
+        r
+        for r in raw_turn_rows
+        if not _is_self_agy_mirror_turn_key(str(r["turn_key"] or ""), agy_id)
+        and not (int(r["is_handoff_seed"] or 0) != 0 and "agy_mirror_" not in str(r["turn_key"] or ""))
+    ]
 
     mem_rows = bridge_con.execute(
         "SELECT title, category, content, updated_at FROM shared_memories "
@@ -5033,7 +5581,9 @@ def codex_revert_from_turn(
                 cut_off, cut_ord = cut_active
                 with active_rp.open("r+b") as f:
                     f.truncate(cut_off)
-                if not active_is_hb and CODEX_HISTORY_DB.exists():
+                if CODEX_HISTORY_DB.exists() and (
+                    not active_is_hb or _extract_seg_branch_id_v41(active_rp, tid, tid).lower() == tid.lower()
+                ):
                     con_hw = sqlite3.connect(str(CODEX_HISTORY_DB), timeout=5.0)
                     try:
                         con_hw.execute("PRAGMA busy_timeout=5000")
@@ -5050,9 +5600,29 @@ def codex_revert_from_turn(
                     _prune_thread_history_after_rpc_revert(tid, b_tid, str(active_rp))
                 reverted_ok = True
             elif active_is_hb:
+                search_segs = list(segs)
+                seen_anc_r: set[str] = {tid}
+                cur_hdr = _read_rollout_segment_header_meta(active_rp)
+                anc_q = [str(cur_hdr.get("forked_from_id") or "").strip(), str(cur_hdr.get("hb_tid") or "").strip()]
+                for _d_anc in range(16):
+                    nxt_anc = ""
+                    while anc_q:
+                        cand_a = anc_q.pop(0)
+                        if cand_a and cand_a not in seen_anc_r:
+                            nxt_anc = cand_a
+                            break
+                    if not nxt_anc:
+                        break
+                    seen_anc_r.add(nxt_anc)
+                    for sp_a in _list_rollout_segments(nxt_anc, bridge_con=bridge_con):
+                        if sp_a.suffix == ".jsonl" and sp_a.exists() and sp_a not in search_segs:
+                            search_segs.insert(0, sp_a)
+                            ah = _read_rollout_segment_header_meta(sp_a)
+                            if ah.get("forked_from_id"):
+                                anc_q.append(str(ah["forked_from_id"]))
                 base_cut: tuple[int, int] | None = None
                 base_seg: Path | None = None
-                for sp in reversed(segs):
+                for sp in reversed(search_segs):
                     if sp == active_rp:
                         continue
                     c_sp = _find_turn_cut_in_jsonl(sp, b_tid)
@@ -5062,12 +5632,8 @@ def codex_revert_from_turn(
                         break
                 if base_cut is not None and base_seg is not None:
                     cut_off, cut_ord = base_cut
-                    b_nm = base_seg.name[:-10] if base_seg.name.endswith(".jsonl.zst") else (base_seg.name[:-6] if base_seg.name.endswith(".jsonl") else base_seg.name)
-                    parent_bid = tid
-                    if tid in b_nm:
-                        b_tail = b_nm.split(tid, 1)[1]
-                        if b_tail.startswith("_") and len(b_tail) > 1:
-                            parent_bid = b_tail[1:]
+                    bh = _read_rollout_segment_header_meta(base_seg)
+                    parent_bid = _extract_seg_branch_id_v41(base_seg, str(bh.get("payload_id") or ""), tid)
                     try:
                         meta_obj = json.loads(first_line_b.decode("utf-8", errors="replace"))
                         meta_obj["ordinal"] = cut_ord
@@ -5192,6 +5758,57 @@ def _parse_agy_jsonl_turn_spans(tpath: Path) -> tuple[list[str], list[dict[str, 
     return raw_lines, turns
 
 
+def _load_agy_turn_spans_with_fork_prefix(agy_id: str, tpath: Path, own_partner_tid: str = "") -> tuple[list[str], list[dict[str, Any]]]:
+    """Load `transcript.jsonl` turn spans prepended with any `.db`-inherited prefix turns on promoted forks."""
+    raw_lines, jsonl_turns = _parse_agy_jsonl_turn_spans(tpath)
+    fork_lineage = _read_agy_fork_lineage(agy_id)
+    min_u_step: int | None = None
+    seen_steps: set[int] = set()
+    for jt in jsonl_turns:
+        if jt.get("u_step_idx") is not None:
+            us = int(jt["u_step_idx"])
+            seen_steps.add(us)
+            if min_u_step is None or us < min_u_step:
+                min_u_step = us
+    if fork_lineage is None and not (
+        min_u_step is not None and min_u_step > 0 and (AGY_CONVERSATIONS_DIR / f"{agy_id}.db").exists()
+    ):
+        return raw_lines, jsonl_turns
+    db_turns = _extract_turns_from_agy_db_steps(agy_id, max_step_exclusive=min_u_step)
+    if not db_turns:
+        return raw_lines, jsonl_turns
+    own_tid8 = own_partner_tid[:8].lower() if own_partner_tid else ""
+    prefix_spans: list[dict[str, Any]] = []
+    for dbt in db_turns:
+        s_idx = dbt.get("u_step_idx")
+        if s_idx is not None and int(s_idx) in seen_steps:
+            continue
+        if int(dbt.get("is_handoff_seed") or 0) != 0:
+            continue
+        db_eid = str(dbt.get("exec_id") or "")
+        is_own_mirror = bool(
+            db_eid.startswith("codex_mirror_")
+            and (
+                (own_tid8 and db_eid.lower().startswith(f"codex_mirror_{own_tid8}_"))
+                or fork_lineage is None
+            )
+        )
+        asst_parts = list(dbt.get("post_subagent_parts") or dbt.get("assistant_parts") or [])
+        prefix_spans.append({
+            "line_idx": 0,
+            "from_db_prefix": True,
+            "u_step_idx": s_idx,
+            "is_mirror": is_own_mirror,
+            "ram_loaded": True,
+            "exec_id": db_eid,
+            "user_text": str(dbt.get("user_text") or "").strip(),
+            "assistant_parts": asst_parts,
+            "has_assistant": bool("\n\n".join(asst_parts).strip()),
+            "created_at": int(dbt.get("completed_ts") or dbt.get("started_ts") or 0),
+        })
+    return raw_lines, prefix_spans + jsonl_turns
+
+
 def reconcile_agy_rollback_to_codex(
     bridge_con: sqlite3.Connection,
     cwd: str,
@@ -5257,7 +5874,9 @@ def reconcile_agy_rollback_to_codex(
                 logs_dir = AGY_BRAIN_DIR / agy_id / ".system_generated" / "logs"
                 tpath_c = logs_dir / "transcript.jsonl"
                 tpath_f = logs_dir / "transcript_full.jsonl"
-                raw_c_lines, disk_turns = _parse_agy_jsonl_turn_spans(tpath_c if tpath_c.exists() else tpath_f)
+                raw_c_lines, disk_turns = _load_agy_turn_spans_with_fork_prefix(
+                    agy_id, tpath_c if tpath_c.exists() else tpath_f, own_partner_tid=tid
+                )
                 ram_positions = [pos for pos, dt_it in enumerate(disk_turns) if dt_it["ram_loaded"]]
                 m_ram = len(ram_positions)
                 k_ls = len(ls_user_inputs)
@@ -5322,7 +5941,9 @@ def reconcile_agy_rollback_to_codex(
                                 kept_c = raw_lines_slice = raw_c_lines[: first_undone["line_idx"]]
                                 tpath_c.write_text(("\n".join(kept_c) + "\n") if kept_c else "", encoding="utf-8")
                             if tpath_f.exists():
-                                raw_f_lines, full_turns = _parse_agy_jsonl_turn_spans(tpath_f)
+                                raw_f_lines, full_turns = _load_agy_turn_spans_with_fork_prefix(
+                                    agy_id, tpath_f, own_partner_tid=tid
+                                )
                                 if first_undone_pos < len(full_turns):
                                     kept_f = raw_f_lines[: full_turns[first_undone_pos]["line_idx"]]
                                     tpath_f.write_text(("\n".join(kept_f) + "\n") if kept_f else "", encoding="utf-8")
@@ -5395,11 +6016,12 @@ def reconcile_agy_rollback_to_codex(
                                     ex_steps = ca_w.execute("SELECT idx, metadata FROM steps ORDER BY idx ASC").fetchall()
                                     has_mirror_db = any(b"codex_mirror_" in (r[1] or b"") for r in ex_steps)
                                     has_native_db = any(b"codex_mirror_" not in (r[1] or b"") for r in ex_steps)
+                                    is_forked_agy_db = _read_agy_fork_lineage(agy_id) is not None
                                     if not surviving_turns:
                                         for tbl_c in ("steps", "gen_metadata", "executor_metadata", "parent_references", "battle_mode_infos"):
                                             ca_w.execute(f"DELETE FROM {tbl_c}")
                                         rem_steps_cnt = 0
-                                    elif has_native_db and not has_mirror_db and cur_ls_len > 0:
+                                    elif (is_forked_agy_db or (has_native_db and not has_mirror_db)) and cur_ls_len > 0:
                                         ca_w.execute("DELETE FROM steps WHERE idx >= ?", (cur_ls_len,))
                                         rem_steps_cnt = int(ca_w.execute("SELECT COUNT(*) FROM steps").fetchone()[0])
                                     if surviving_turns and rem_steps_cnt == 0:
@@ -5445,6 +6067,8 @@ def reconcile_agy_rollback_to_codex(
                                     finally:
                                         csum_w.close()
                                     _invalidate_agy_state_cache(agy_id)
+                                if is_forked_agy_db:
+                                    ingest_agy_transcript_turns(bridge_con, agy_id, cwd, force=True)
 
                             # 5. Reconcile both directional watermarks & mirror hash state
                             surv_native_cnt = sum(1 for s_it in surviving_turns if not s_it["is_mirror"])
@@ -5468,6 +6092,11 @@ def reconcile_agy_rollback_to_codex(
                             _, prev_ac_mem_u, _ = _get_watermark(bridge_con, "antigravity", agy_id, "codex", tid)
                             _set_watermark(
                                 bridge_con, "antigravity", agy_id, "codex", tid, c_max_u, prev_ac_mem_u, c_hash_u, allow_decrease=True
+                            )
+                            bridge_con.execute(
+                                "UPDATE source_versions SET total_turns = MIN(total_turns, ?), updated_at = ? "
+                                "WHERE source_client = 'agy_fork_base_codex_idx' AND session_id = ? AND total_turns > ?",
+                                (c_max_u, ts_undo, agy_id, c_max_u),
                             )
                             u_turns_after, _ = _collect_unified_turns_for_agy_ui(bridge_con, cwd, tid, agy_id)
                             codex_hashes_after = {
@@ -5974,7 +6603,9 @@ def sync_agy_turns_to_codex_rollout(
                 if truncated_ok:
                     tail_replaced = True
                     tail_removed_ids = list(tail_ids)
-                    if CODEX_HISTORY_DB.exists() and not is_history_base_seg:
+                    if CODEX_HISTORY_DB.exists() and (
+                        not is_history_base_seg or _extract_seg_branch_id_v41(rollout_file, tid, tid).lower() == tid.lower()
+                    ):
                         try:
                             con_hx = sqlite3.connect(str(CODEX_HISTORY_DB), timeout=5.0)
                             try:
@@ -6166,7 +6797,9 @@ def sync_agy_turns_to_codex_rollout(
         with rollout_file.open("ab") as bf:
             bf.write(b"".join(append_chunks))
 
-        if CODEX_HISTORY_DB.exists() and not is_history_base_seg:
+        if CODEX_HISTORY_DB.exists() and (
+            not is_history_base_seg or _extract_seg_branch_id_v41(rollout_file, tid, tid).lower() == tid.lower()
+        ):
             try:
                 con_hw = sqlite3.connect(str(CODEX_HISTORY_DB), timeout=5.0)
                 try:
@@ -6317,6 +6950,397 @@ def _pb_field(fnum: int, wtype: int, data: int | str | bytes) -> bytes:
 
 def _pb_ts(sec: int, nanos: int = 0) -> bytes:
     return _pb_field(1, 0, max(0, int(sec))) + (_pb_field(2, 0, int(nanos)) if nanos else b"")
+
+
+def _pb_decode_fields(buf: bytes | None) -> list[tuple[int, int, int | bytes]]:
+    """Minimal zero-dependency protobuf wire-format decoder returning `(field_num, wire_type, value)` tuples."""
+    if not buf:
+        return []
+    out: list[tuple[int, int, int | bytes]] = []
+    i = 0
+    n = len(buf)
+    while i < n:
+        tag = 0
+        shift = 0
+        while i < n:
+            b = buf[i]
+            i += 1
+            tag |= (b & 0x7F) << shift
+            if not (b & 0x80):
+                break
+            shift += 7
+            if shift > 63:
+                return out
+        fnum = tag >> 3
+        wtype = tag & 0x7
+        if fnum <= 0:
+            break
+        if wtype == 0:
+            val = 0
+            shift = 0
+            while i < n:
+                b = buf[i]
+                i += 1
+                val |= (b & 0x7F) << shift
+                if not (b & 0x80):
+                    break
+                shift += 7
+                if shift > 63:
+                    return out
+            out.append((fnum, 0, val))
+        elif wtype == 2:
+            ln = 0
+            shift = 0
+            while i < n:
+                b = buf[i]
+                i += 1
+                ln |= (b & 0x7F) << shift
+                if not (b & 0x80):
+                    break
+                shift += 7
+                if shift > 63:
+                    return out
+            if ln < 0 or i + ln > n:
+                break
+            out.append((fnum, 2, buf[i : i + ln]))
+            i += ln
+        elif wtype == 1:
+            if i + 8 > n:
+                break
+            out.append((fnum, 1, buf[i : i + 8]))
+            i += 8
+        elif wtype == 5:
+            if i + 4 > n:
+                break
+            out.append((fnum, 5, buf[i : i + 4]))
+            i += 4
+        else:
+            break
+    return out
+
+
+def _maybe_decompress_agy_blob(buf: bytes | None, step_format: int = 0) -> bytes:
+    if not buf:
+        return b""
+    raw = bytes(buf)
+    if (step_format != 0 or raw.startswith(b"\x28\xb5\x2f\xfd")) and zstd is not None and raw.startswith(b"\x28\xb5\x2f\xfd"):
+        try:
+            return zstd.decompress(raw)
+        except Exception:
+            return raw
+    return raw
+
+
+_AGY_TRAJ_TYPE_CACHE: dict[str, tuple[tuple[int, int, int], int]] = {}
+_AGY_FORK_LINEAGE_CACHE: dict[str, tuple[tuple[int, int, int], dict[str, Any] | None]] = {}
+_AGY_DB_STEP_TURNS_CACHE: dict[str, tuple[tuple[int, int, int], list[dict[str, Any]]]] = {}
+
+
+def _get_agy_db_trajectory_type(cid: str) -> int:
+    """Return `trajectory_meta.trajectory_type` from `conversations/<cid>.db` (`22` = inline Side Question, `4` = Cascade)."""
+    clean_id = (cid or "").strip()
+    if not clean_id:
+        return 0
+    db_path = AGY_CONVERSATIONS_DIR / f"{clean_id}.db"
+    if not db_path.exists():
+        _AGY_TRAJ_TYPE_CACHE.pop(clean_id, None)
+        return 0
+    sig = _sqlite_db_sig(db_path)
+    hit = _AGY_TRAJ_TYPE_CACHE.get(clean_id)
+    if hit is not None and hit[0] == sig:
+        return hit[1]
+    traj_type = 0
+    con = open_ro_sqlite(db_path)
+    if con is not None:
+        try:
+            row = con.execute("SELECT trajectory_type FROM trajectory_meta LIMIT 1").fetchone()
+            if row and row[0] is not None:
+                traj_type = int(row[0])
+        except Exception:
+            traj_type = 0
+        finally:
+            con.close()
+    if len(_AGY_TRAJ_TYPE_CACHE) > 2048:
+        _AGY_TRAJ_TYPE_CACHE.clear()
+    _AGY_TRAJ_TYPE_CACHE[clean_id] = (sig, traj_type)
+    return traj_type
+
+
+def _get_agy_side_question_cids_from_annotations() -> set[str]:
+    """Return all inline `side_question_cascade_ids` referenced across active `annotations/*.pbtxt` files."""
+    _get_agy_annotations_snapshot()
+    out: set[str] = set()
+    for _cid, (_sig, parsed) in list(_PB_ANN_MEM_CACHE.items()):
+        for sq_id in parsed.get("side_question_cascade_ids") or ():
+            if sq_id:
+                out.add(str(sq_id))
+    return out
+
+
+def _is_agy_side_question_conversation(cid: str) -> bool:
+    clean_id = (cid or "").strip()
+    if not clean_id:
+        return False
+    if _get_agy_db_trajectory_type(clean_id) == 22:
+        return True
+    if clean_id in _get_agy_side_question_cids_from_annotations():
+        return True
+    return False
+
+
+def _read_agy_fork_lineage(cid: str) -> dict[str, Any] | None:
+    """Decode `parent_references` of `conversations/<cid>.db` for promoted/forked top-level Antigravity sessions."""
+    clean_id = (cid or "").strip()
+    if not clean_id:
+        return None
+    db_path = AGY_CONVERSATIONS_DIR / f"{clean_id}.db"
+    if not db_path.exists():
+        _AGY_FORK_LINEAGE_CACHE.pop(clean_id, None)
+        return None
+    sig = _sqlite_db_sig(db_path)
+    hit = _AGY_FORK_LINEAGE_CACHE.get(clean_id)
+    if hit is not None and hit[0] == sig:
+        return hit[1]
+
+    res: dict[str, Any] | None = None
+    con = open_ro_sqlite(db_path)
+    if con is not None:
+        try:
+            tm_row = con.execute("SELECT trajectory_type FROM trajectory_meta LIMIT 1").fetchone()
+            own_ttype = int(tm_row[0]) if (tm_row and tm_row[0] is not None) else 4
+            if own_ttype != 22:
+                has_pref = con.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='parent_references'"
+                ).fetchone()
+                if has_pref is not None:
+                    rows = con.execute("SELECT idx, data FROM parent_references ORDER BY idx ASC").fetchall()
+                    parent_cid = ""
+                    parent_fork_step = -1
+                    side_cid = ""
+                    side_step = -1
+                    for _idx, blob in rows:
+                        if not blob:
+                            continue
+                        f_step = 0
+                        f_ttype = 0
+                        f_cid = ""
+                        for fnum, wtype, fval in _pb_decode_fields(bytes(blob)):
+                            if fnum == 2 and wtype == 0 and isinstance(fval, int):
+                                f_step = int(fval)
+                            elif fnum == 3 and wtype == 0 and isinstance(fval, int):
+                                f_ttype = int(fval)
+                            elif fnum == 6 and wtype == 2 and isinstance(fval, bytes):
+                                f_cid = fval.decode("utf-8", errors="replace").strip()
+                        if not f_cid or f_cid.lower() == clean_id.lower():
+                            continue
+                        if f_ttype == 4:
+                            parent_cid = f_cid
+                            parent_fork_step = f_step
+                        elif f_ttype == 22:
+                            side_cid = f_cid
+                            side_step = f_step
+                    if parent_cid:
+                        res = {
+                            "cid": clean_id,
+                            "parent_cid": parent_cid,
+                            "parent_fork_step_index": parent_fork_step,
+                            "side_cid": side_cid,
+                            "side_step_index": side_step,
+                        }
+        except Exception:
+            res = None
+        finally:
+            con.close()
+
+    if len(_AGY_FORK_LINEAGE_CACHE) > 2048:
+        _AGY_FORK_LINEAGE_CACHE.clear()
+    _AGY_FORK_LINEAGE_CACHE[clean_id] = (sig, res)
+    return res
+
+
+def _extract_turns_from_agy_db_steps(
+    cid: str,
+    max_step_exclusive: int | None = None,
+) -> list[dict[str, Any]]:
+    """Read-only extractor of completed Q&A turns from `conversations/<cid>.db` `steps` table (mtime-cached)."""
+    clean_id = (cid or "").strip()
+    if not clean_id:
+        return []
+    db_path = AGY_CONVERSATIONS_DIR / f"{clean_id}.db"
+    if not db_path.exists():
+        _AGY_DB_STEP_TURNS_CACHE.pop(clean_id, None)
+        return []
+    sig = _sqlite_db_sig(db_path)
+    hit = _AGY_DB_STEP_TURNS_CACHE.get(clean_id)
+    all_turns: list[dict[str, Any]] | None = hit[1] if (hit is not None and hit[0] == sig) else None
+
+    if all_turns is None:
+        parsed_list: list[dict[str, Any]] = []
+        con = open_ro_sqlite(db_path)
+        if con is not None:
+            try:
+                has_steps = con.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='steps'"
+                ).fetchone()
+                if has_steps is not None:
+                    rows = con.execute(
+                        "SELECT idx, step_type, status, step_format, metadata, step_payload "
+                        "FROM steps WHERE step_type IN (14, 15) ORDER BY idx ASC"
+                    ).fetchall()
+                    cur: dict[str, Any] | None = None
+
+                    def _flush_db_cur() -> None:
+                        nonlocal cur
+                        if cur is not None:
+                            asst_eff = cur["post_subagent_parts"] or cur["assistant_parts"]
+                            if "\n\n".join(asst_eff).strip():
+                                parsed_list.append(cur)
+                            cur = None
+
+                    for idx_r, stype_r, _status_r, sfmt_r, meta_b, pay_b in rows:
+                        step_idx = int(idx_r)
+                        stype = int(stype_r or 0)
+                        sfmt = int(sfmt_r or 0)
+                        m_raw = _maybe_decompress_agy_blob(meta_b, 0)
+                        p_raw = _maybe_decompress_agy_blob(pay_b, sfmt)
+                        sec = 0
+                        src_code = 0
+                        exec_id = ""
+                        for fnum, wtype, fval in _pb_decode_fields(m_raw):
+                            if fnum == 1 and wtype == 2 and isinstance(fval, bytes):
+                                for tf_n, tf_w, tf_v in _pb_decode_fields(fval):
+                                    if tf_n == 1 and tf_w == 0 and isinstance(tf_v, int):
+                                        sec = int(tf_v)
+                            elif fnum == 3 and wtype == 0 and isinstance(fval, int):
+                                src_code = int(fval)
+                            elif fnum == 12 and wtype == 2 and isinstance(fval, bytes):
+                                exec_id = fval.decode("utf-8", errors="replace").strip()
+
+                        if stype == 14:
+                            if src_code not in (0, 4):
+                                continue
+                            raw_u = ""
+                            chunk_parts: list[str] = []
+                            for pf_n, pf_w, pf_v in _pb_decode_fields(p_raw):
+                                if pf_n == 19 and pf_w == 2 and isinstance(pf_v, bytes):
+                                    for uf_n, uf_w, uf_v in _pb_decode_fields(pf_v):
+                                        if uf_n == 2 and uf_w == 2 and isinstance(uf_v, bytes):
+                                            raw_u = uf_v.decode("utf-8", errors="replace")
+                                        elif uf_n == 3 and uf_w == 2 and isinstance(uf_v, bytes):
+                                            for cf_n, cf_w, cf_v in _pb_decode_fields(uf_v):
+                                                if cf_n == 1 and cf_w == 2 and isinstance(cf_v, bytes):
+                                                    chunk_parts.append(cf_v.decode("utf-8", errors="replace"))
+                            if not raw_u and chunk_parts:
+                                raw_u = "".join(chunk_parts)
+                            clean_u = _strip_user_request_wrappers(raw_u)
+                            if not clean_u:
+                                continue
+                            _flush_db_cur()
+                            is_mirror = exec_id.startswith("codex_mirror_")
+                            is_seed = 1 if (
+                                clean_u.startswith("# 历史会话与全量记忆同步：")
+                                or clean_u.startswith("# 历史会话与记忆同步：")
+                            ) else 0
+                            cur = {
+                                "u_step_idx": step_idx,
+                                "last_step_idx": step_idx,
+                                "is_mirror": is_mirror,
+                                "ram_loaded": True,
+                                "exec_id": exec_id,
+                                "user_text": clean_u,
+                                "assistant_parts": [],
+                                "tools": [],
+                                "is_handoff_seed": is_seed,
+                                "started_ts": sec,
+                                "completed_ts": sec,
+                                "last_event_ts": sec,
+                                "invoked_subagent": False,
+                                "pending_subagents": set(),
+                                "subagent_replied": False,
+                                "awaiting_reply": False,
+                                "post_subagent_parts": [],
+                                "last_planner_had_tools": False,
+                            }
+                        elif stype == 15 and cur is not None:
+                            cur["last_step_idx"] = step_idx
+                            if sec > 0:
+                                cur["completed_ts"] = sec
+                                cur["last_event_ts"] = max(int(cur.get("last_event_ts") or 0), sec)
+                            resp_1 = ""
+                            resp_8 = ""
+                            raw_tcalls: list[tuple[str, str]] = []
+                            for pf_n, pf_w, pf_v in _pb_decode_fields(p_raw):
+                                if pf_n == 20 and pf_w == 2 and isinstance(pf_v, bytes):
+                                    for rf_n, rf_w, rf_v in _pb_decode_fields(pf_v):
+                                        if rf_n == 1 and rf_w == 2 and isinstance(rf_v, bytes):
+                                            resp_1 = rf_v.decode("utf-8", errors="replace")
+                                        elif rf_n == 8 and rf_w == 2 and isinstance(rf_v, bytes):
+                                            resp_8 = rf_v.decode("utf-8", errors="replace")
+                                        elif rf_n == 7 and rf_w == 2 and isinstance(rf_v, bytes):
+                                            tc_name = ""
+                                            tc_args = ""
+                                            for tf_n, tf_w, tf_v in _pb_decode_fields(rf_v):
+                                                if tf_n == 2 and tf_w == 2 and isinstance(tf_v, bytes):
+                                                    tc_name = tf_v.decode("utf-8", errors="replace").strip()
+                                                elif tf_n == 3 and tf_w == 2 and isinstance(tf_v, bytes):
+                                                    tc_args = tf_v.decode("utf-8", errors="replace").strip()
+                                            if tc_name:
+                                                raw_tcalls.append((tc_name, tc_args))
+                            raw_a = resp_8 if resp_8 else resp_1
+                            if not cur["is_mirror"] and "<SYSTEM_MESSAGE>" in raw_a:
+                                pr_senders = _extract_subagent_message_senders(raw_a)
+                                if pr_senders:
+                                    for snd in pr_senders:
+                                        cur["pending_subagents"].discard(snd)
+                                    if cur["invoked_subagent"] or any(tn == "invoke_subagent" for tn, _ in raw_tcalls):
+                                        cur["subagent_replied"] = True
+                                        cur["post_subagent_parts"] = []
+                            clean_a = _strip_system_message_blocks(raw_a).strip() if not cur["is_mirror"] else raw_a.strip()
+                            if not cur["is_mirror"]:
+                                for raw_tname, raw_targs in raw_tcalls:
+                                    if raw_tname == "invoke_subagent":
+                                        cur["invoked_subagent"] = True
+                                    tname = raw_tname
+                                    if raw_tname in ("call_mcp_tool", "invoke_subagent") and raw_targs:
+                                        try:
+                                            tobj = json.loads(raw_targs)
+                                            if isinstance(tobj, list) and tobj and isinstance(tobj[0], dict):
+                                                tobj = tobj[0]
+                                            if isinstance(tobj, dict):
+                                                if raw_tname == "call_mcp_tool":
+                                                    sn = str(tobj.get("ServerName") or "").strip().strip('"')
+                                                    tn = str(tobj.get("ToolName") or "").strip().strip('"')
+                                                    if sn or tn:
+                                                        tname = f"call_mcp_tool({sn}:{tn})"
+                                                elif raw_tname == "invoke_subagent":
+                                                    sr = str(tobj.get("Role") or tobj.get("TypeName") or "").strip()
+                                                    if sr:
+                                                        tname = f"invoke_subagent({sr})"
+                                        except Exception:
+                                            pass
+                                    if tname and tname not in cur["tools"]:
+                                        cur["tools"].append(tname)
+                            if clean_a:
+                                cur["assistant_parts"].append(clean_a)
+                                if cur["subagent_replied"]:
+                                    cur["post_subagent_parts"].append(clean_a)
+                    _flush_db_cur()
+            except Exception as exc:
+                log_err(f"Warning: extracting steps from {db_path.name} failed: {exc}")
+            finally:
+                con.close()
+        all_turns = parsed_list
+        if len(_AGY_DB_STEP_TURNS_CACHE) > 512:
+            _AGY_DB_STEP_TURNS_CACHE.clear()
+        _AGY_DB_STEP_TURNS_CACHE[clean_id] = (sig, all_turns)
+
+    if max_step_exclusive is not None:
+        return [
+            dict(t)
+            for t in all_turns
+            if t.get("u_step_idx") is not None and int(t["u_step_idx"]) < int(max_step_exclusive)
+        ]
+    return [dict(t) for t in all_turns]
 
 
 def _build_agy_step_meta(
@@ -6500,20 +7524,27 @@ def _collect_unified_turns_for_agy_ui(
         a_txt = _strip_codex_sync_quote_header(_strip_next_step_suggestions(a_raw))
         sec = int(r["created_at"] or 0) or now_ts()
 
-        if is_seed == 0 and "_agy_mirror_" not in t_key:
+        is_self_mirror = ("_agy_mirror_" in t_key or t_key.startswith("agy_mirror_")) and _is_self_agy_mirror_turn_key(t_key, agy_id)
+        is_legacy_seed = bool(is_seed != 0 and "agy_mirror_" not in t_key)
+        if not is_legacy_seed and not is_self_mirror:
             if t_idx > max_native_codex_idx:
                 max_native_codex_idx = t_idx
-            exec_id = f"codex_mirror_{tid[:8]}_t{t_idx}"
+            if "agy_mirror_" in t_key:
+                m_tag_anc = t_key[t_key.index("agy_mirror_") :]
+                exec_id = f"codex_mirror_{m_tag_anc}"
+            else:
+                exec_id = f"codex_mirror_{tid[:8]}_t{t_idx}"
             unified.append({
                 "exec_id": exec_id,
                 "origin": "codex",
+                "codex_turn_index": t_idx,
                 "user_text": u_txt,
                 "assistant_text": a_txt,
                 "created_at": sec,
                 "sort_ord": len(unified),
             })
             seen_pair_hashes.add(_turn_content_hash(u_txt, a_txt))
-        elif "_agy_mirror_" in t_key:
+        elif is_self_mirror:
             m_tag = t_key[t_key.index("agy_mirror_") :]
             seen_mirror_tags.add(m_tag)
             seen_pair_hashes.add(_turn_content_hash(u_txt, a_txt))
@@ -6664,6 +7695,32 @@ def sync_codex_turns_to_agy_conversation(
     if not codex_just_reverted and not reverted_tids_set and (not unified_turns or max_codex_idx == 0):
         return {"ok": True, "written": 0, "agy_conversation_id": agy_id}
 
+    fork_base_c_idx = 0
+    fb_row = bridge_con.execute(
+        "SELECT source_marker, total_turns FROM source_versions WHERE source_client = 'agy_fork_base_codex_idx' AND session_id = ?",
+        (agy_id,),
+    ).fetchone()
+    if fb_row:
+        fb_marker = str(fb_row["source_marker"] or "").strip()
+        if fb_marker == tid or fb_marker.startswith(f"{tid}:"):
+            fork_base_c_idx = int(fb_row["total_turns"] or 0)
+    if (
+        fork_base_c_idx > 0
+        and not codex_just_reverted
+        and not reverted_tids_set
+        and not force_unified_refresh
+        and (AGY_CONVERSATIONS_DIR / f"{agy_id}.db").exists()
+    ):
+        if max_codex_idx <= fork_base_c_idx:
+            return {"ok": True, "written": 0, "agy_conversation_id": agy_id}
+        unified_turns = [
+            it
+            for it in unified_turns
+            if str(it.get("origin")) == "codex" and int(it.get("codex_turn_index") or 0) > fork_base_c_idx
+        ]
+        if not unified_turns:
+            return {"ok": True, "written": 0, "agy_conversation_id": agy_id}
+
     AGY_CONVERSATIONS_DIR.mkdir(parents=True, exist_ok=True)
     db_path = AGY_CONVERSATIONS_DIR / f"{agy_id}.db"
     is_new_db = not db_path.exists()
@@ -6755,14 +7812,42 @@ def sync_codex_turns_to_agy_conversation(
     saved_ann_tags: list[str] = []
     saved_traj_id = ""
     saved_tmeta_blob: bytes | None = None
+    saved_parent_refs: list[tuple[int, bytes]] = []
+    needs_append_ram_reload = False
+    if (
+        not needs_inplace_rebuild
+        and was_loaded_in_ls_ram
+        and ls_addr
+        and csrf_token
+        and db_path.exists()
+        and not _is_agy_conv_currently_viewed(agy_id)
+    ):
+        con_pre_chk = open_ro_sqlite(db_path)
+        if con_pre_chk:
+            try:
+                pre_rows = con_pre_chk.execute("SELECT metadata FROM steps").fetchall()
+                db_step_cnt = len(pre_rows)
+                db_mirror_blobs = [bytes(r[0] or b"") for r in pre_rows if b"codex_mirror_" in (r[0] or b"")]
+                if db_step_cnt > len(ls_steps) or any(
+                    str(it.get("origin")) == "codex"
+                    and str(it.get("exec_id") or "").startswith("codex_mirror_")
+                    and not any(str(it["exec_id"]).encode("utf-8") in mb for mb in db_mirror_blobs)
+                    for it in unified_turns
+                ):
+                    needs_append_ram_reload = True
+            except Exception:
+                pass
+            finally:
+                con_pre_chk.close()
+
     if (
         needs_inplace_rebuild
         and was_loaded_in_ls_ram
         and ls_addr
         and csrf_token
         and (len(ls_steps) > len(unified_turns) * 2 or not _is_agy_conv_currently_viewed(agy_id))
-    ):
-        # v3.9.9: Atomically unload stale LS RAM trajectory on the SAME UUID while protecting brain/<agy_id> & .pbtxt
+    ) or needs_append_ram_reload:
+        # v3.9.9 / v4.1.0: Atomically unload stale LS RAM trajectory on the SAME UUID while protecting brain/<agy_id>, .pbtxt, and (for append) .db
         pb_info = _read_agy_annotation_pbtxt(agy_id)
         mr_t_row = bridge_con.execute("SELECT title FROM agy_mirrors WHERE agy_conversation_id = ?", (agy_id,)).fetchone()
         saved_ann_title = str(pb_info.get("title") or (mr_t_row["title"] if mr_t_row else "") or "").strip()
@@ -6781,17 +7866,27 @@ def sync_codex_turns_to_agy_conversation(
                     r_tb = con_pre.execute("SELECT data FROM trajectory_metadata_blob WHERE id = 'main'").fetchone()
                     if r_tb and r_tb[0]:
                         saved_tmeta_blob = bytes(r_tb[0])
+                    saved_parent_refs = [
+                        (int(pr[0]), bytes(pr[1]))
+                        for pr in con_pre.execute("SELECT idx, data FROM parent_references ORDER BY idx ASC").fetchall()
+                        if pr[1] is not None
+                    ]
                 except Exception:
                     pass
                 finally:
                     con_pre.close()
         bdir_keep = AGY_BRAIN_DIR / agy_id
         tmp_bdir_keep = AGY_BRAIN_DIR / f".rb_keep_{agy_id}_{uuid.uuid4().hex[:6]}"
+        tmp_db_keep = AGY_CONVERSATIONS_DIR / f".rb_db_{agy_id}_{uuid.uuid4().hex[:6]}"
         copied_bdir = False
+        copied_db = False
         try:
             if bdir_keep.exists():
                 shutil.copytree(bdir_keep, tmp_bdir_keep, dirs_exist_ok=True)
                 copied_bdir = True
+            if needs_append_ram_reload and db_path.exists():
+                shutil.copy2(db_path, tmp_db_keep)
+                copied_db = True
             _call_agy_ls_rpc("DeleteCascadeTrajectory", {"cascadeId": agy_id}, ls_addr, csrf_token, timeout=5)
             was_loaded_in_ls_ram = False
             ls_steps = []
@@ -6799,6 +7894,13 @@ def sync_codex_turns_to_agy_conversation(
         except Exception as exc:
             log_err(f"Warning: atomic LS trajectory reload pre-unload skipped for {agy_id}: {exc}")
         finally:
+            if copied_db and tmp_db_keep.exists():
+                try:
+                    if not db_path.exists():
+                        shutil.copy2(tmp_db_keep, db_path)
+                except OSError:
+                    pass
+                tmp_db_keep.unlink(missing_ok=True)
             if copied_bdir and tmp_bdir_keep.exists():
                 try:
                     shutil.copytree(tmp_bdir_keep, bdir_keep, dirs_exist_ok=True)
@@ -6830,6 +7932,10 @@ def sync_codex_turns_to_agy_conversation(
             init_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"agy_init:{agy_id}"))
             tmeta_blob = saved_tmeta_blob or _build_agy_tmeta_blob(cwd, first_ts, init_id, agy_id, eff_pid)
             con_a.execute("INSERT OR IGNORE INTO trajectory_metadata_blob (id, data) VALUES ('main', ?)", (tmeta_blob,))
+        if saved_parent_refs:
+            pref_row = con_a.execute("SELECT 1 FROM parent_references LIMIT 1").fetchone()
+            if not pref_row:
+                con_a.executemany("INSERT OR IGNORE INTO parent_references (idx, data) VALUES (?, ?)", saved_parent_refs)
 
         existing_rows = con_a.execute("SELECT idx, metadata FROM steps ORDER BY idx ASC").fetchall()
         existing_exec_tags: set[bytes] = set()
@@ -6842,7 +7948,11 @@ def sync_codex_turns_to_agy_conversation(
             m_bytes = er[1] or b""
             if b"codex_mirror_" in m_bytes:
                 existing_exec_tags.add(m_bytes)
-                if not needs_inplace_rebuild and not any(et in m_bytes for et in expected_exec_tags):
+                if (
+                    fork_base_c_idx <= 0
+                    and not needs_inplace_rebuild
+                    and not any(et in m_bytes for et in expected_exec_tags)
+                ):
                     needs_inplace_rebuild = True
             else:
                 has_native_agy_steps = True
@@ -6866,7 +7976,7 @@ def sync_codex_turns_to_agy_conversation(
                     pass
         # Check if LS RAM overwrote an earlier codex_mirror_* step in `.db` while idle (requiring `.db`-only chronological order repair)
         needs_db_steps_reorder = False
-        if not is_new_db and not needs_inplace_rebuild and has_native_agy_steps and unified_turns:
+        if fork_base_c_idx <= 0 and not is_new_db and not needs_inplace_rebuild and has_native_agy_steps and unified_turns:
             seen_later_present = False
             for item_rev in reversed(unified_turns):
                 etag = str(item_rev["exec_id"]).encode("utf-8")
@@ -6878,7 +7988,7 @@ def sync_codex_turns_to_agy_conversation(
                     break
 
         if needs_inplace_rebuild or needs_db_steps_reorder:
-            for tbl_clr in ("steps", "gen_metadata", "executor_metadata", "parent_references", "battle_mode_infos"):
+            for tbl_clr in ("steps", "gen_metadata", "executor_metadata", "battle_mode_infos"):
                 con_a.execute(f"DELETE FROM {tbl_clr}")
             rebuilt_steps: list[tuple[Any, ...]] = []
             for s_pos, item in enumerate(unified_turns):
@@ -11771,7 +12881,7 @@ def _build_fork_fallback_seed(bridge_con: sqlite3.Connection, main_tid: str, max
     """History seed for the fallback ephemeral `thread/start` when main_tid cannot be forked (archived / no rollout)."""
     rows = bridge_con.execute(
         "SELECT turn_index, user_text, assistant_text FROM conversation_turn_ledger "
-        "WHERE source_client = 'codex' AND session_id = ? AND is_handoff_seed = 0 "
+        "WHERE source_client = 'codex' AND session_id = ? AND (is_handoff_seed = 0 OR turn_key LIKE '%agy_mirror_%') "
         "ORDER BY turn_index DESC LIMIT ?",
         (main_tid, max_turns),
     ).fetchall()
@@ -12360,33 +13470,36 @@ def _resolve_codex_thread_cwd(thread_id: str, fallback_cwd: str = "") -> str:
         return clean_fb
     tid = (thread_id or "").strip()
     if tid and tid != _RECONCILE_PING_TID:
+        raw_val = ""
         con_s = open_ro_sqlite(CODEX_STATE_DB)
         if con_s is not None:
             try:
                 row = con_s.execute("SELECT cwd FROM threads WHERE id = ?", (tid,)).fetchone()
                 if row and row["cwd"]:
-                    val = strip_win_extended_prefix(str(row["cwd"])).strip()
-                    if val:
-                        return val
+                    raw_val = strip_win_extended_prefix(str(row["cwd"])).strip()
             except Exception:
                 pass
             finally:
                 con_s.close()
-        con_c = open_ro_sqlite(CODEX_DESKTOP_CATALOG_DBS[0])
-        if con_c is not None:
-            try:
-                row_c = con_c.execute(
-                    "SELECT cwd FROM local_thread_catalog WHERE host_id = 'local' AND thread_id = ?",
-                    (tid,),
-                ).fetchone()
-                if row_c and row_c["cwd"]:
-                    val_c = strip_win_extended_prefix(str(row_c["cwd"])).strip()
-                    if val_c:
-                        return val_c
-            except Exception:
-                pass
-            finally:
-                con_c.close()
+        if not raw_val:
+            con_c = open_ro_sqlite(CODEX_DESKTOP_CATALOG_DBS[0])
+            if con_c is not None:
+                try:
+                    row_c = con_c.execute(
+                        "SELECT cwd FROM local_thread_catalog WHERE host_id = 'local' AND thread_id = ?",
+                        (tid,),
+                    ).fetchone()
+                    if row_c and row_c["cwd"]:
+                        raw_val = strip_win_extended_prefix(str(row_c["cwd"])).strip()
+                except Exception:
+                    pass
+                finally:
+                    con_c.close()
+        eff_val = _resolve_codex_thread_effective_cwd(tid, raw_val).strip()
+        if eff_val:
+            return eff_val
+        if raw_val:
+            return raw_val
     return "/"
 
 
@@ -12604,6 +13717,78 @@ def codex_create_thread(
     return {"thread_id": tid, "title": clean_title}
 
 
+def codex_fork_persistent_thread(
+    cwd: str,
+    parent_thread_id: str,
+    last_turn_id: str = "",
+    exclude_turns: bool = False,
+    title: str = "",
+    first_user_message: str = "",
+    notify_desktop: bool = True,
+) -> dict[str, Any]:
+    """Fork a persistent Codex thread at `last_turn_id` (`ephemeral=False, threadSource='user'`) for promoted Antigravity forks."""
+    clean_cwd = strip_win_extended_prefix(cwd)
+    parent_tid = (parent_thread_id or "").strip()
+    if not parent_tid:
+        raise ValueError("parent_thread_id is required for codex_fork_persistent_thread")
+    clean_title = compact_title(title, first_user_message, max_len=120)
+    if _is_placeholder_title(clean_title):
+        clean_title = "New Antigravity Session"
+    clean_preview = compact_title(first_user_message or clean_title, clean_title, max_len=120)
+    fork_params: dict[str, Any] = {
+        "threadId": parent_tid,
+        "cwd": clean_cwd,
+        "ephemeral": False,
+        "threadSource": "user",
+    }
+    if exclude_turns:
+        fork_params["excludeTurns"] = True
+    elif (last_turn_id or "").strip():
+        fork_params["lastTurnId"] = (last_turn_id or "").strip()
+    with _CodexAppServerClient() as rpc:
+        res = rpc.call("thread/fork", fork_params)
+        tid = ((res.get("thread") or {}).get("id") or res.get("threadId") or "").strip()
+        if not tid:
+            raise RuntimeError(f"thread/fork did not return thread id: {res}")
+        rpc.call("thread/name/set", {"threadId": tid, "name": clean_title})
+    if CODEX_STATE_DB.exists():
+        con_w = sqlite3.connect(str(CODEX_STATE_DB), timeout=5.0)
+        try:
+            con_w.execute("PRAGMA busy_timeout=5000")
+            ts_s = now_ts()
+            ts_ms = ts_s * 1000
+            con_w.execute(
+                """
+                UPDATE threads SET
+                    title = CASE WHEN title = '' THEN ? ELSE title END,
+                    name = ?,
+                    cwd = ?,
+                    preview = CASE WHEN preview = '' THEN ? ELSE preview END,
+                    first_user_message = CASE WHEN first_user_message = '' THEN ? ELSE first_user_message END,
+                    has_user_event = 1,
+                    thread_source = COALESCE(NULLIF(thread_source, ''), 'user'),
+                    originator = 'Codex Desktop',
+                    updated_at = MAX(updated_at, ?),
+                    updated_at_ms = MAX(updated_at_ms, ?),
+                    recency_at = MAX(recency_at, ?),
+                    recency_at_ms = MAX(recency_at_ms, ?)
+                WHERE id = ?
+                """,
+                (clean_title, clean_title, clean_cwd, clean_preview, clean_preview, ts_s, ts_ms, ts_s, ts_ms, tid),
+            )
+            con_w.commit()
+        except Exception as exc:
+            log_err(f"Warning: updating state_5.sqlite visibility for forked {tid} failed: {exc}")
+        finally:
+            con_w.close()
+        _invalidate_codex_state_cache(tid)
+    _append_codex_session_index(tid, clean_title)
+    if notify_desktop:
+        _sync_codex_desktop_catalog_db(tid, action="upsert")
+        _notify_codex_desktop_ipc(tid, event="created", cwd=clean_cwd)
+    return {"thread_id": tid, "title": clean_title, "forked_from_id": parent_tid}
+
+
 _SESSION_INDEX_CACHE: tuple[str, dict[str, dict[str, Any]]] | None = None
 _LIFECYCLE_MEM_SIG_CACHE: dict[Any, str] = {}
 
@@ -12662,7 +13847,8 @@ def _append_codex_session_index(thread_id: str, title: str) -> None:
 
 _PB_ANN_MEM_CACHE: dict[str, tuple[str, dict[str, Any]]] = {}
 _PBTXT_OCTAL_RE = re.compile(r"\\([0-7]{3})")
-_PBTXT_TAGS_RE = re.compile(r'\btags:"((?:\\.|[^"\\])*)"')
+_PBTXT_TAGS_RE = re.compile(r'\btags:\s*"((?:\\.|[^"\\])*)"')
+_PBTXT_SIDE_CIDS_RE = re.compile(r'\bside_question_cascade_ids:\s*"((?:\\.|[^"\\])*)"')
 
 
 def _unescape_pbtxt_str(raw: str) -> str:
@@ -12686,14 +13872,15 @@ def _unescape_pbtxt_str(raw: str) -> str:
 
 def _parse_pbtxt_annotation_text(text: str, mtime_epoch: float = 0.0) -> dict[str, Any]:
     title = ""
-    m_title = re.search(r'\btitle:"((?:\\.|[^"\\])*)"', text)
+    m_title = re.search(r'\btitle:\s*"((?:\\.|[^"\\])*)"', text)
     if m_title:
         title = compact_title(_unescape_pbtxt_str(m_title.group(1)), "", max_len=120)
         if title == "(untitled)":
             title = ""
-    archived = bool(re.search(r"\barchived:true\b", text))
+    archived = bool(re.search(r"\barchived:\s*true\b", text))
     tags = [_unescape_pbtxt_str(m) for m in _PBTXT_TAGS_RE.findall(text)]
-    m_view = re.search(r"last_user_view_time:\{seconds:(\d+)(?:\s+nanos:(\d+))?", text)
+    side_cids = [_unescape_pbtxt_str(m) for m in _PBTXT_SIDE_CIDS_RE.findall(text)]
+    m_view = re.search(r"last_user_view_time:\s*\{\s*seconds:\s*(\d+)(?:\s+nanos:\s*(\d+))?", text)
     last_view_epoch = (
         float(m_view.group(1)) + (float(m_view.group(2)) * 1e-9 if m_view.group(2) else 0.0)
         if m_view
@@ -12703,6 +13890,7 @@ def _parse_pbtxt_annotation_text(text: str, mtime_epoch: float = 0.0) -> dict[st
         "title": title,
         "archived": archived,
         "tags": list(dict.fromkeys(t for t in tags if t)),
+        "side_question_cascade_ids": list(dict.fromkeys(c for c in side_cids if c)),
         "mtime_epoch": float(mtime_epoch or 0.0),
         "last_view_epoch": last_view_epoch,
     }
@@ -12874,11 +14062,12 @@ def _get_agy_annotations_snapshot() -> tuple[str, dict[str, tuple[int, int]]]:
             try:
                 parsed = _parse_pbtxt_annotation_text(pb_p.read_text(encoding="utf-8", errors="replace"), mtime_ns * 1e-9)
             except Exception:
-                parsed = {"title": "", "archived": False, "tags": [], "mtime_epoch": mtime_ns * 1e-9}
+                parsed = {"title": "", "archived": False, "tags": [], "side_question_cascade_ids": [], "mtime_epoch": mtime_ns * 1e-9}
             _PB_ANN_MEM_CACHE[cid] = (sig, parsed)
-        ctags = ",".join(t for t in (parsed.get("tags") or ()) if str(t).startswith("codex:"))
+        ctags = ",".join(t for t in (parsed.get("tags") or ()) if str(t).startswith("codex:") or t == "codex-detached")
+        sqids = ",".join(str(x)[:8] for x in (parsed.get("side_question_cascade_ids") or ()) if x)
         # Only include semantic lifecycle fields (ignore last_user_view_time noise)
-        ann_sigs.append(f"{cid[:8]}:{parsed['title']}:{int(parsed['archived'])}:{ctags}")
+        ann_sigs.append(f"{cid[:8]}:{parsed['title']}:{int(parsed['archived'])}:{ctags}:{sqids}")
 
     # Drop deleted .pbtxt entries from _PB_ANN_MEM_CACHE
     if len(_PB_ANN_MEM_CACHE) > len(raw_snap):
@@ -13184,6 +14373,7 @@ def _extract_agy_conv_info(
     sum_row: dict[str, Any] | sqlite3.Row | None = None,
     pb_ann: dict[str, Any] | None = None,
     conv_parents: set[str] | None = None,
+    mirror_owner_by_tid: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     cid = str(conv.get("id") or "").strip()
     ann = conv.get("annotations") if isinstance(conv.get("annotations"), dict) else {}
@@ -13199,8 +14389,33 @@ def _extract_agy_conv_info(
     pb_title = str((pb_ann or {}).get("title") or "").strip()
     sum_title = str(sum_row["title"] or "").strip() if sum_row else ""
     title = compact_title(ann_title or meta_title or pb_title or sum_title, "", max_len=120)
-    tags = list(meta.get("tags") or []) + list(ann.get("tags") or []) + list((pb_ann or {}).get("tags") or [])
-    dedup_tags = list(dict.fromkeys(str(t) for t in tags if t))
+
+    mut_tags = [str(t) for t in (list(ann.get("tags") or []) + list((pb_ann or {}).get("tags") or [])) if t]
+    meta_tags = [str(t) for t in (meta.get("tags") or []) if t]
+    mut_codex_tags = [t for t in mut_tags if t.startswith("codex:")]
+    is_detached_tag = "codex-detached" in mut_tags
+    fork_lineage = _read_agy_fork_lineage(cid) if cid else None
+    if mut_codex_tags:
+        # Mutable annotations.tags / .pbtxt tags ALWAYS take precedence over immutable metadata.tags for codex:*
+        meta_tags = [t for t in meta_tags if not t.startswith("codex:")]
+    elif is_detached_tag:
+        # Non-empty proto3 detach marker overrides immutable metadata.tags
+        meta_tags = [t for t in meta_tags if t != "codex-sync" and not t.startswith("codex:")]
+        mut_tags = [t for t in mut_tags if t != "codex-sync" and not t.startswith("codex:")]
+    else:
+        meta_codex_tids = [t[6:] for t in meta_tags if t.startswith("codex:") and t[6:]]
+        foreign_mirror_owned = bool(
+            mirror_owner_by_tid
+            and any(
+                mirror_owner_by_tid.get(mtid) and mirror_owner_by_tid.get(mtid) != cid
+                for mtid in meta_codex_tids
+            )
+        )
+        if meta_codex_tids and (fork_lineage is not None or foreign_mirror_owned):
+            meta_tags = [t for t in meta_tags if t != "codex-sync" and not t.startswith("codex:")]
+
+    tags = meta_tags + mut_tags
+    dedup_tags = list(dict.fromkeys(str(t) for t in tags if t and t != "codex-detached"))
     root_id = str(meta.get("rootConversationId") or cid).strip()
     meta_parent = str(meta.get("parentConversationId") or "").strip()
     meta_agent = str(meta.get("agentName") or "").strip()
@@ -13225,6 +14440,8 @@ def _extract_agy_conv_info(
         "title": title,
         "archived": archived,
         "tags": dedup_tags,
+        "has_mutable_codex_tag": bool(mut_codex_tags),
+        "fork_lineage": fork_lineage,
         "is_subagent": is_subagent,
         "is_running": is_running,
         "updated_epoch": updated_epoch,
@@ -13290,22 +14507,34 @@ def sync_workspace_to_agy(
     )
     live_convs = listed_agy.get("conversations") or []
     live_ids = {c.get("id") for c in live_convs if c.get("id")}
-    tag_to_conv_ids: dict[str, list[str]] = {}
-    for c in live_convs:
-        cid = c.get("id")
-        if not cid:
-            continue
-        tags = list((c.get("metadata") or {}).get("tags") or []) + list((c.get("annotations") or {}).get("tags") or [])
-        for tg in tags:
-            if isinstance(tg, str) and tg.startswith("codex:"):
-                tag_to_conv_ids.setdefault(tg[6:], []).append(cid)
-
     ws_norm = normalize_path(cwd)
     mirror_rows = bridge_con.execute(
         "SELECT * FROM agy_mirrors WHERE workspace_norm = ?",
         (ws_norm,),
     ).fetchall()
     mirror_by_tid = {r["codex_thread_id"]: dict(r) for r in mirror_rows}
+    all_mirror_owner_by_tid = {
+        str(r["codex_thread_id"]): str(r["agy_conversation_id"])
+        for r in bridge_con.execute("SELECT codex_thread_id, agy_conversation_id FROM agy_mirrors").fetchall()
+    }
+    tag_to_conv_ids: dict[str, list[str]] = {}
+    for c in live_convs:
+        cid = c.get("id")
+        if not cid:
+            continue
+        c_info = _extract_agy_conv_info(
+            c,
+            pb_ann=_read_agy_annotation_pbtxt(str(cid)),
+            mirror_owner_by_tid=all_mirror_owner_by_tid,
+        )
+        for tg in c_info["tags"]:
+            if isinstance(tg, str) and tg.startswith("codex:"):
+                t_key = tg[6:]
+                lst = tag_to_conv_ids.setdefault(t_key, [])
+                if all_mirror_owner_by_tid.get(t_key) == cid:
+                    lst.insert(0, cid)
+                else:
+                    lst.append(cid)
 
     mirrors_out: list[dict[str, Any]] = []
     created_ids: list[tuple[str, str]] = []
@@ -13689,8 +14918,8 @@ def prune_bridge_storage(bridge_con: sqlite3.Connection, vacuum: bool = False) -
         (r["source_client"], r["session_id"])
         for r in bridge_con.execute("SELECT source_client, session_id, updated_at FROM source_versions").fetchall()
         if (r["source_client"] in ("codex", "rollout_segs") and r["session_id"] not in keep_tids)
-        or (r["source_client"] in ("antigravity", "agy_route_mode", "lifecycle_ignored_agy", "fork_routed_agy_turn", "agy_last_cmd_kind") and r["session_id"] not in keep_cids)
-        or (r["source_client"] == "codex_queue_inflight" and (now_ts() - int(r["updated_at"] or 0)) > 3600)
+        or (r["source_client"] in ("antigravity", "agy_route_mode", "lifecycle_ignored_agy", "fork_routed_agy_turn", "agy_last_cmd_kind", "agy_fork_base_codex_idx") and r["session_id"] not in keep_cids)
+        or (r["source_client"] in ("codex_queue_inflight", "codex_moved_from_ws") and (now_ts() - int(r["updated_at"] or 0)) > 3600)
     ]
     if sv_del:
         bridge_con.executemany("DELETE FROM source_versions WHERE source_client = ? AND session_id = ?", sv_del)
@@ -13955,8 +15184,18 @@ def _compute_ws_full_lifecycle_sig(
         w_lck = int(is_codex_thread_writer_locked(tid)) if tid in lock_stems else 0
         idx_e = session_index_map.get(tid) or {}
         rel_codex_parts.append(
-            f"{tid}:{d.get('updated_at')}:{int(bool(d.get('archived')))}:{d.get('name') or ''}:{d.get('title') or ''}:{d.get('first_user_message') or ''}:{d.get('preview') or ''}:{rp_sig}:{w_lck}:{idx_e.get('thread_name') or ''}:{idx_e.get('updated_epoch') or 0}"
+            f"{tid}:{normalize_path(d.get('cwd') or '')}:{d.get('updated_at')}:{int(bool(d.get('archived')))}:{d.get('name') or ''}:{d.get('title') or ''}:{d.get('first_user_message') or ''}:{d.get('preview') or ''}:{rp_sig}:{w_lck}:{idx_e.get('thread_name') or ''}:{idx_e.get('updated_epoch') or 0}"
         )
+
+    foreign_mr_parts: list[str] = []
+    unowned_cand_tids = [tid for tid in cand_codex_map if tid not in mirrored_tids]
+    if unowned_cand_tids:
+        f_rows = bridge_con.execute(
+            f"SELECT codex_thread_id, workspace_norm, agy_conversation_id FROM agy_mirrors WHERE codex_thread_id IN ({','.join('?' for _ in unowned_cand_tids)})",
+            tuple(unowned_cand_tids),
+        ).fetchall()
+        for fr in sorted(f_rows, key=lambda x: str(x["codex_thread_id"])):
+            foreign_mr_parts.append(f"{fr['codex_thread_id']}:{fr['workspace_norm']}:{fr['agy_conversation_id']}")
 
     rel_cids = set(mirrored_cids)
     for cid, sr in agy_sum_rows.items():
@@ -14035,11 +15274,13 @@ def _compute_ws_full_lifecycle_sig(
     raw_full = "|".join(
         [
             _bridge_db_key(bridge_con),
+            _fast_str_stat_sig(str(_codex_global_state_path())),
             ws_agy_list_sig,
             str(int(has_baseline_sig)),
             str(int(ws_norm in discover_shared_workspaces())),
             str(ign_cnt),
             ";".join(mr_parts),
+            ";".join(foreign_mr_parts),
             ";".join(rel_codex_parts),
             ";".join(rel_agy_parts),
             repr(sorted((str(r[0]), str(r[1]), int(r[2] or 0)) for r in rev_rows)),
@@ -14118,6 +15359,102 @@ def sync_session_lifecycle(
         if lock_fh is not None:
             lock_fh.close()
         _LIFECYCLE_THREAD_LOCK.release()
+
+
+def _detach_agy_mirror_for_moved_or_removed_codex(
+    bridge_con: sqlite3.Connection,
+    mr: dict[str, Any],
+    ls_addr: str = "",
+    tok: str = "",
+    flush_agy_turns: bool = True,
+    ainfo: dict[str, Any] | None = None,
+) -> None:
+    """Antigravity-Primary safe detach when a Codex thread moves out of `mr['workspace_norm']` or becomes projectless."""
+    tid = str(mr.get("codex_thread_id") or "").strip()
+    old_agy_id = str(mr.get("agy_conversation_id") or "").strip()
+    mr_ws = normalize_path(str(mr.get("workspace_norm") or ""))
+    ts_det = now_ts()
+    if flush_agy_turns and tid and old_agy_id and mr_ws:
+        try:
+            sync_agy_turns_to_codex_rollout(
+                bridge_con,
+                mr_ws,
+                tid,
+                old_agy_id,
+                notify_desktop=False,
+                ls_addr=ls_addr,
+                csrf_token=tok,
+            )
+        except Exception as exc:
+            log_err(f"Warning: flushing Antigravity turns before detaching moved thread {tid} failed: {exc}")
+
+    if old_agy_id and ls_addr and tok:
+        cur_tags = list(ainfo.get("tags") or []) if ainfo is not None else list(_read_agy_annotation_pbtxt(old_agy_id).get("tags") or [])
+        cleaned_tags = [tg for tg in cur_tags if tg not in ("codex-sync", "codex-detached") and not str(tg).startswith("codex:")]
+        try:
+            call_agy_conversation_service(
+                "UpdateConversation",
+                {"conversationId": old_agy_id, "annotations": {"tags": cleaned_tags or ["codex-detached"]}},
+                ls_addr,
+                tok,
+            )
+        except Exception:
+            pass
+    if tid:
+        try:
+            _gc_superseded_agy_convs(bridge_con, ls_addr, tok, force_tid=tid)
+        except Exception:
+            pass
+        bridge_con.execute("DELETE FROM agy_mirrors WHERE codex_thread_id = ?", (tid,))
+        if mr_ws:
+            bridge_con.execute(
+                "DELETE FROM session_bindings WHERE workspace_norm = ? AND (codex_thread_id = ? OR (? != '' AND agy_conversation_id = ?))",
+                (mr_ws, tid, old_agy_id, old_agy_id),
+            )
+            bridge_con.execute(
+                """
+                INSERT INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at)
+                VALUES ('codex_moved_from_ws', ?, ?, 0, ?)
+                ON CONFLICT(source_client, session_id) DO UPDATE SET
+                    source_marker = excluded.source_marker,
+                    updated_at = excluded.updated_at
+                """,
+                (tid, mr_ws, ts_det),
+            )
+        bridge_con.execute(
+            "DELETE FROM sync_watermarks WHERE target_session_id = ? AND source_session_id = '__workspace__'",
+            (tid,),
+        )
+    if old_agy_id:
+        bridge_con.execute("DELETE FROM session_bindings WHERE agy_conversation_id = ?", (old_agy_id,))
+        if tid:
+            bridge_con.execute(
+                "DELETE FROM sync_watermarks WHERE (target_session_id = ? AND source_session_id = ?) OR (target_session_id = ? AND source_session_id = ?)",
+                (tid, old_agy_id, old_agy_id, tid),
+            )
+            _PAIR_SYNC_SIG_CACHE.pop((_bridge_db_key(bridge_con), tid, old_agy_id), None)
+        bridge_con.execute(
+            "DELETE FROM source_versions WHERE source_client = 'agy_fork_base_codex_idx' AND session_id = ?",
+            (old_agy_id,),
+        )
+        if mr_ws:
+            bridge_con.execute(
+                """
+                INSERT INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at)
+                VALUES ('lifecycle_ignored_agy', ?, ?, 0, ?)
+                ON CONFLICT(source_client, session_id) DO UPDATE SET
+                    source_marker = excluded.source_marker,
+                    updated_at = excluded.updated_at
+                """,
+                (old_agy_id, mr_ws, ts_det),
+            )
+        _invalidate_agy_state_cache(old_agy_id, bump_ls=True)
+    if mr_ws:
+        db_k = _bridge_db_key(bridge_con)
+        _LIFECYCLE_MEM_SIG_CACHE.pop((db_k, mr_ws), None)
+        for ws_k in [k for k in _WS_SYNC_SIG_CACHE if len(k) >= 4 and k[0] == db_k and k[3] == mr_ws]:
+            _WS_SYNC_SIG_CACHE.pop(ws_k, None)
+    bridge_con.commit()
 
 
 def _sync_session_lifecycle_unlocked(
@@ -14267,26 +15604,56 @@ def _sync_session_lifecycle_unlocked(
     agy_by_id: dict[str, dict[str, Any]] = {}
     agy_info_by_id: dict[str, dict[str, Any]] = {}
     tag_to_conv_id: dict[str, str] = {}
+    all_mirror_owner_by_tid = {
+        str(r["codex_thread_id"]): str(r["agy_conversation_id"])
+        for r in bridge_con.execute("SELECT codex_thread_id, agy_conversation_id FROM agy_mirrors").fetchall()
+    }
     if ls_available:
         for c in listed_convs:
             cid = str(c.get("id") or "").strip()
             if not cid:
                 continue
             agy_by_id[cid] = c
-            info = _extract_agy_conv_info(c, agy_sum_rows.get(cid), _read_agy_annotation_pbtxt(cid), conv_parents)
+            info = _extract_agy_conv_info(
+                c,
+                agy_sum_rows.get(cid),
+                _read_agy_annotation_pbtxt(cid),
+                conv_parents,
+                mirror_owner_by_tid=all_mirror_owner_by_tid,
+            )
             agy_info_by_id[cid] = info
             for tg in info["tags"]:
-                if tg.startswith("codex:") and tg[6:] not in tag_to_conv_id:
-                    tag_to_conv_id[tg[6:]] = cid
+                if tg.startswith("codex:") and tg[6:]:
+                    t_key = tg[6:]
+                    cur_mapped = tag_to_conv_id.get(t_key, "")
+                    owner_cid = all_mirror_owner_by_tid.get(t_key, "")
+                    if not cur_mapped:
+                        tag_to_conv_id[t_key] = cid
+                    elif owner_cid == cid:
+                        tag_to_conv_id[t_key] = cid
+                    elif (
+                        owner_cid != cur_mapped
+                        and info.get("has_mutable_codex_tag")
+                        and not (agy_info_by_id.get(cur_mapped) or {}).get("has_mutable_codex_tag")
+                    ):
+                        tag_to_conv_id[t_key] = cid
     else:
         for cid, sr in agy_sum_rows.items():
             if str(sr.get("project_id") or "") == project_id or cid in mirrored_agy_set:
                 pb = _read_agy_annotation_pbtxt(cid)
+                raw_pb_tags = [str(t) for t in (pb.get("tags") or []) if t]
+                has_pb_codex = any(t.startswith("codex:") for t in raw_pb_tags)
+                if "codex-detached" in raw_pb_tags and not has_pb_codex:
+                    eff_pb_tags = [t for t in raw_pb_tags if t not in ("codex-sync", "codex-detached") and not t.startswith("codex:")]
+                else:
+                    eff_pb_tags = [t for t in raw_pb_tags if t != "codex-detached"]
                 agy_info_by_id[cid] = {
                     "id": cid,
                     "title": compact_title(pb.get("title") or sr.get("title"), "", max_len=120),
                     "archived": bool(pb.get("archived", False)),
-                    "tags": list(pb.get("tags") or []),
+                    "tags": eff_pb_tags,
+                    "has_mutable_codex_tag": has_pb_codex,
+                    "fork_lineage": _read_agy_fork_lineage(cid),
                     "is_subagent": _is_agy_summary_subagent(sr, conv_parents, cid),
                     "updated_epoch": max(
                         _iso_to_epoch(str(sr.get("last_modified_time") or "")),
@@ -14295,6 +15662,18 @@ def _sync_session_lifecycle_unlocked(
                 }
 
     ts = now_ts()
+    stale_act_row = bridge_con.execute(
+        "SELECT source_marker FROM source_versions WHERE source_client = 'active_agy_conv' AND session_id = ?",
+        (ws_norm,),
+    ).fetchone()
+    if stale_act_row and stale_act_row["source_marker"]:
+        act_cid_chk = str(stale_act_row["source_marker"]).strip()
+        if act_cid_chk and _is_agy_side_question_conversation(act_cid_chk):
+            bridge_con.execute(
+                "DELETE FROM source_versions WHERE source_client = 'active_agy_conv' AND session_id = ? AND source_marker = ?",
+                (ws_norm, act_cid_chk),
+            )
+            bridge_con.commit()
     is_shared_ws = ws_norm in discover_shared_workspaces()
     if baseline_row is None and ls_available:
         if not include_existing_agy:
@@ -14412,11 +15791,11 @@ def _sync_session_lifecycle_unlocked(
             if ls_available:
                 # Primary-client safety policy: Antigravity is primary, ChatGPT is secondary.
                 # Deleting a session in ChatGPT MUST NEVER delete or archive the primary Antigravity session!
-                cleaned_tags = [tg for tg in (ainfo.get("tags") or []) if tg != "codex-sync" and tg != f"codex:{tid}"]
+                cleaned_tags = [tg for tg in (ainfo.get("tags") or []) if tg not in ("codex-sync", "codex-detached") and not str(tg).startswith("codex:")]
                 try:
                     call_agy_conversation_service(
                         "UpdateConversation",
-                        {"conversationId": agy_id, "annotations": {"tags": cleaned_tags}},
+                        {"conversationId": agy_id, "annotations": {"tags": cleaned_tags or ["codex-detached"]}},
                         ls_addr,
                         tok,
                     )
@@ -14435,7 +15814,7 @@ def _sync_session_lifecycle_unlocked(
                     (agy_id, ws_norm, ts),
                 )
                 ignored_agy_ids.add(agy_id)
-                _invalidate_agy_state_cache(agy_id)
+                _invalidate_agy_state_cache(agy_id, bump_ls=True)
                 bridge_con.commit()
                 actions.append({"op": "codex_deleted_detached_primary_kept", "codex_thread_id": tid, "agy_conversation_id": agy_id})
             else:
@@ -14463,6 +15842,23 @@ def _sync_session_lifecycle_unlocked(
         assert crow is not None and ainfo is not None
         c_arch = bool(crow.get("archived"))
         a_arch = bool(ainfo["archived"])
+        if not c_arch and not _codex_thread_belongs_to_agy_ws(crow, ws_clean, codex_rows):
+            if ls_available:
+                _detach_agy_mirror_for_moved_or_removed_codex(
+                    bridge_con, mr, ls_addr=ls_addr, tok=tok, flush_agy_turns=True, ainfo=ainfo
+                )
+                ignored_agy_ids.add(agy_id)
+                actions.append(
+                    {
+                        "op": "codex_moved_out_detached_primary_kept",
+                        "codex_thread_id": tid,
+                        "agy_conversation_id": agy_id,
+                        "to_cwd": strip_win_extended_prefix(str(crow.get("cwd") or "")),
+                    }
+                )
+            else:
+                pending_ls_sync = True
+            continue
         new_state = prev_state
 
         # Archive / unarchive state matrix (Antigravity-Primary: only Antigravity -> Codex propagates archive/unarchive;
@@ -14660,31 +16056,62 @@ def _sync_session_lifecycle_unlocked(
                 "SELECT session_id FROM source_versions WHERE source_client = 'codex_fork_child'"
             ).fetchall()
         }
+        foreign_mirror_by_tid = {
+            str(r["codex_thread_id"]): dict(r)
+            for r in bridge_con.execute("SELECT * FROM agy_mirrors WHERE workspace_norm != ?", (ws_norm,)).fetchall()
+        }
         for t in codex_active["threads"]:
             tid = t["id"]
-            if tid in owned_tids or tid in fork_child_ids:
+            if tid in fork_child_ids:
                 continue
-            has_content = not _is_placeholder_title(t.get("title")) or bool((t.get("preview") or "").strip())
+            moved_from_ws = ""
+            if tid in foreign_mirror_by_tid:
+                f_mr = foreign_mirror_by_tid.pop(tid)
+                moved_from_ws = str(f_mr.get("workspace_norm") or "")
+                _detach_agy_mirror_for_moved_or_removed_codex(
+                    bridge_con, f_mr, ls_addr=ls_addr, tok=tok, flush_agy_turns=True
+                )
+                owned_tids.discard(tid)
+                owned_agy_ids.discard(str(f_mr.get("agy_conversation_id") or ""))
+            if tid in owned_tids:
+                continue
+            if not moved_from_ws:
+                m_sv = bridge_con.execute(
+                    "SELECT source_marker FROM source_versions WHERE source_client = 'codex_moved_from_ws' AND session_id = ?",
+                    (tid,),
+                ).fetchone()
+                if m_sv and m_sv["source_marker"] and str(m_sv["source_marker"]) != ws_norm:
+                    moved_from_ws = str(m_sv["source_marker"])
+            idx_t_name = str((session_index_map.get(tid) or {}).get("thread_name") or "").strip()
+            raw_t_title = t["title"]
+            if _is_placeholder_title(raw_t_title) and not _is_placeholder_title(idx_t_name):
+                raw_t_title = compact_title(idx_t_name, "", max_len=120)
+            has_content = not _is_placeholder_title(raw_t_title) or bool((t.get("preview") or "").strip())
             l_row = bridge_con.execute(
                 "SELECT user_text FROM conversation_turn_ledger "
-                "WHERE source_client = 'codex' AND session_id = ? AND is_handoff_seed = 0 "
+                "WHERE source_client = 'codex' AND session_id = ? "
+                "AND (is_handoff_seed = 0 OR turn_key LIKE '%agy_mirror_%') "
                 "ORDER BY turn_index ASC LIMIT 1",
                 (tid,),
             ).fetchone()
             ledger_first_user = str(l_row["user_text"] or "") if l_row else ""
-            if not has_content:
+            if not has_content or _is_placeholder_title(raw_t_title):
                 if ledger_first_user.strip():
                     has_content = True
                 else:
                     detail_probe = read_codex_thread_data(tid, last_n_turns=1, include_commands=False, bridge_con=bridge_con)
-                    if int(detail_probe.get("total_turns_count") or 0) == 0:
+                    if int(detail_probe.get("total_turns_count") or 0) == 0 and not has_content:
                         if ts - int(t.get("updated_at_epoch") or 0) < 180:
                             pending_ls_sync = True
                         continue
                     up_list = detail_probe.get("user_prompts") or []
                     if up_list:
                         ledger_first_user = str(up_list[0] or "")
-            title = t["title"]
+                        if ledger_first_user.strip():
+                            has_content = True
+            if not has_content:
+                continue
+            title = raw_t_title
             if _is_placeholder_title(title) and ledger_first_user.strip():
                 title = compact_title(ledger_first_user, "", max_len=120)
             tag_key = f"codex:{tid}"
@@ -14702,13 +16129,16 @@ def _sync_session_lifecycle_unlocked(
                     ingest_codex_thread_turns(bridge_con, tid, ws_clean, force=True, export_transcript=False)
                 except Exception as exc:
                     log_err(f"Warning: Phase B pre-create ingest_codex_thread_turns failed for {tid}: {exc}")
-                has_codex_ui_turns = bridge_con.execute(
-                    "SELECT 1 FROM conversation_turn_ledger "
+                ui_turn_rows = bridge_con.execute(
+                    "SELECT turn_key, is_handoff_seed FROM conversation_turn_ledger "
                     "WHERE source_client = 'codex' AND session_id = ? "
-                    "AND is_handoff_seed = 0 AND turn_key NOT LIKE '%_agy_mirror_%' "
-                    "AND TRIM(user_text) != '' AND TRIM(assistant_text) != '' LIMIT 1",
+                    "AND TRIM(user_text) != '' AND TRIM(assistant_text) != ''",
                     (tid,),
-                ).fetchone() is not None
+                ).fetchall()
+                has_codex_ui_turns = any(
+                    not (int(r["is_handoff_seed"] or 0) != 0 and "agy_mirror_" not in str(r["turn_key"] or ""))
+                    for r in ui_turn_rows
+                )
                 if not has_codex_ui_turns and (
                     _is_codex_thread_turn_active_anywhere(tid, bridge_con) or is_codex_thread_writer_locked(tid)
                 ):
@@ -14769,6 +16199,8 @@ def _sync_session_lifecycle_unlocked(
                     "title": title,
                     "archived": False,
                     "tags": ["codex-sync", tag_key],
+                    "has_mutable_codex_tag": True,
+                    "fork_lineage": None,
                     "is_subagent": False,
                     "updated_epoch": float(ts),
                 }
@@ -14780,6 +16212,8 @@ def _sync_session_lifecycle_unlocked(
                     seed_mode, last_synced_codex_title, last_synced_agy_title, lifecycle_state
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active')
                 ON CONFLICT(codex_thread_id) DO UPDATE SET
+                    workspace_norm = excluded.workspace_norm,
+                    agy_project_id = excluded.agy_project_id,
                     agy_conversation_id = excluded.agy_conversation_id,
                     title = excluded.title,
                     seed_mode = excluded.seed_mode,
@@ -14789,6 +16223,10 @@ def _sync_session_lifecycle_unlocked(
                     updated_at = excluded.updated_at
                 """,
                 (tid, ws_norm, project_id, new_cid, title, ts, ts, ts, norm_seed, title, title),
+            )
+            bridge_con.execute(
+                "DELETE FROM source_versions WHERE source_client = 'codex_moved_from_ws' AND session_id = ?",
+                (tid,),
             )
             upsert_binding(
                 bridge_con,
@@ -14809,7 +16247,18 @@ def _sync_session_lifecycle_unlocked(
             owned_tids.add(tid)
             owned_agy_ids.add(new_cid)
             created_count += 1
-            actions.append({"op": "codex_created_to_agy", "codex_thread_id": tid, "agy_conversation_id": new_cid, "title": title})
+            if moved_from_ws:
+                actions.append(
+                    {
+                        "op": "codex_moved_in_to_agy",
+                        "codex_thread_id": tid,
+                        "from_workspace": moved_from_ws,
+                        "agy_conversation_id": new_cid,
+                        "title": title,
+                    }
+                )
+            else:
+                actions.append({"op": "codex_created_to_agy", "codex_thread_id": tid, "agy_conversation_id": new_cid, "title": title})
 
     # Phase C: New non-mirror Antigravity conversation -> create 1:1 Codex thread
     if sync_new_agy and ls_available:
@@ -14839,6 +16288,9 @@ def _sync_session_lifecycle_unlocked(
             ).fetchone()
             existing_tid = str(existing_bind["codex_thread_id"] or "") if existing_bind else ""
             created_fresh_codex = False
+            forked_from_codex_tid = ""
+            fork_matched_agy_k = 0
+            fork_matched_codex_idx = 0
             if existing_tid and existing_tid in codex_all and existing_tid not in owned_tids:
                 new_tid = existing_tid
                 crow_b = codex_all[new_tid]
@@ -14860,17 +16312,100 @@ def _sync_session_lifecycle_unlocked(
                     if (_is_placeholder_title(cur_a_title) and first_u_txt.strip())
                     else cur_a_title
                 )
-                created_c = codex_create_thread(
-                    ws_clean,
-                    title=create_title,
-                    first_user_message=first_u_txt,
-                    notify_desktop=False,
-                )
+                fork_lin = info.get("fork_lineage") or _read_agy_fork_lineage(cid)
+                parent_codex_tid = ""
+                if isinstance(fork_lin, dict) and fork_lin.get("parent_cid"):
+                    pm_row = bridge_con.execute(
+                        "SELECT codex_thread_id FROM agy_mirrors WHERE agy_conversation_id = ? LIMIT 1",
+                        (str(fork_lin["parent_cid"]),),
+                    ).fetchone()
+                    if pm_row and pm_row["codex_thread_id"]:
+                        cand_ptid = str(pm_row["codex_thread_id"])
+                        if cand_ptid in codex_all and not bool(codex_all[cand_ptid].get("archived")):
+                            parent_codex_tid = cand_ptid
+                created_c: dict[str, Any] = {}
+                if parent_codex_tid and isinstance(fork_lin, dict):
+                    try:
+                        p_fork_step = int(fork_lin.get("parent_fork_step_index") if fork_lin.get("parent_fork_step_index") is not None else -1)
+                        pre_fork_turns = (
+                            _extract_turns_from_agy_db_steps(cid, max_step_exclusive=p_fork_step + 1)
+                            if p_fork_step >= 0
+                            else []
+                        )
+                        k_prefork = len(pre_fork_turns)
+                        turn_k_id = ""
+                        matched_agy_k = 0
+                        matched_p_idx = 0
+                        if k_prefork > 0:
+                            p_detail = read_codex_thread_data(
+                                parent_codex_tid, last_n_turns=0, include_commands=False, bridge_con=bridge_con
+                            )
+                            p_turns = p_detail.get("turns") or []
+                            if p_turns:
+                                found_match = False
+                                for idx_pf in range(k_prefork - 1, -1, -1):
+                                    pf_t = pre_fork_turns[idx_pf]
+                                    pf_eid = str(pf_t.get("exec_id") or "")
+                                    pf_u = " ".join(str(pf_t.get("user_text") or "").split())
+                                    for p_pos in range(len(p_turns) - 1, -1, -1):
+                                        pt = p_turns[p_pos]
+                                        pt_id = str(pt.get("turn_id") or "")
+                                        pt_u_raw = str(pt.get("user_text") or "").strip()
+                                        if not pt_u_raw:
+                                            pt_u_raw = "\n\n".join(
+                                                str(e)[6:].strip()
+                                                for e in (pt.get("entries") or [])
+                                                if str(e).startswith("USER: ")
+                                            )
+                                        pt_u = " ".join(pt_u_raw.split())
+                                        if (
+                                            pf_eid.startswith("codex_mirror_")
+                                            and pt_id
+                                            and pf_eid.lower().endswith("_" + pt_id[:8].lower())
+                                        ) or (pf_u and pt_u == pf_u):
+                                            turn_k_id = pt_id
+                                            matched_agy_k = idx_pf + 1
+                                            matched_p_idx = p_pos + 1
+                                            found_match = True
+                                            break
+                                    if found_match:
+                                        break
+                                if not found_match:
+                                    pos_use = min(k_prefork, len(p_turns))
+                                    turn_k_id = str(p_turns[pos_use - 1].get("turn_id") or "")
+                                    matched_agy_k = pos_use
+                                    matched_p_idx = pos_use
+                        if k_prefork == 0 or turn_k_id:
+                            created_c = codex_fork_persistent_thread(
+                                ws_clean,
+                                parent_codex_tid,
+                                last_turn_id=turn_k_id,
+                                exclude_turns=(matched_agy_k == 0),
+                                title=create_title,
+                                first_user_message=first_u_txt,
+                                notify_desktop=False,
+                            )
+                            forked_from_codex_tid = parent_codex_tid
+                            fork_matched_agy_k = matched_agy_k
+                            fork_matched_codex_idx = matched_p_idx
+                    except Exception as exc:
+                        log_err(f"Warning: Phase C codex_fork_persistent_thread failed from {parent_codex_tid}, falling back to codex_create_thread: {exc}")
+                        created_c = {}
+                        forked_from_codex_tid = ""
+                        fork_matched_agy_k = 0
+                        fork_matched_codex_idx = 0
+                if not created_c:
+                    created_c = codex_create_thread(
+                        ws_clean,
+                        title=create_title,
+                        first_user_message=first_u_txt,
+                        notify_desktop=False,
+                    )
                 new_tid = created_c["thread_id"]
                 used_c_title = created_c["title"]
                 created_fresh_codex = True
 
-            new_tags = list(dict.fromkeys([tg for tg in info["tags"] if not tg.startswith("codex:")] + ["codex-sync", f"codex:{new_tid}"]))
+            new_tags = list(dict.fromkeys([tg for tg in info["tags"] if tg != "codex-detached" and not tg.startswith("codex:")] + ["codex-sync", f"codex:{new_tid}"]))
             call_agy_conversation_service(
                 "UpdateConversation",
                 {"conversationId": cid, "annotations": {"tags": new_tags}},
@@ -14897,6 +16432,34 @@ def _sync_session_lifecycle_unlocked(
                 notes="Auto-created Codex thread from Antigravity session",
                 update_workspace_default=False,
             )
+            if forked_from_codex_tid:
+                try:
+                    c_fork_ing = ingest_codex_thread_turns(bridge_con, new_tid, ws_clean, force=True, export_transcript=False)
+                    c_fork_top = int(c_fork_ing.get("total_turns") or fork_matched_codex_idx)
+                    c_fork_hash = str(c_fork_ing.get("last_turn_hash") or "")
+                except Exception:
+                    c_fork_top = fork_matched_codex_idx
+                    c_fork_hash = ""
+                if fork_matched_agy_k > 0:
+                    a_k_row = bridge_con.execute(
+                        "SELECT content_hash FROM conversation_turn_ledger WHERE source_client = 'antigravity' AND session_id = ? AND turn_index = ?",
+                        (cid, fork_matched_agy_k),
+                    ).fetchone()
+                    a_k_hash = str(a_k_row["content_hash"] or "") if a_k_row else ""
+                    _set_watermark(bridge_con, "codex", new_tid, "antigravity", cid, fork_matched_agy_k, ts, a_k_hash)
+                if c_fork_top > 0:
+                    _set_watermark(bridge_con, "antigravity", cid, "codex", new_tid, c_fork_top, ts, c_fork_hash)
+                    bridge_con.execute(
+                        """
+                        INSERT INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at)
+                        VALUES ('agy_fork_base_codex_idx', ?, ?, ?, ?)
+                        ON CONFLICT(source_client, session_id) DO UPDATE SET
+                            source_marker = excluded.source_marker,
+                            total_turns = excluded.total_turns,
+                            updated_at = excluded.updated_at
+                        """,
+                        (cid, new_tid, c_fork_top, ts),
+                    )
             bridge_con.commit()
             try:
                 sync_agy_turns_to_codex_rollout(
@@ -15269,7 +16832,10 @@ def _agy_parent_conversation_id(cid: str) -> str:
         return ""
     hit = _AGY_PARENT_CACHE.get(c)
     if hit is not None and time.time() - hit[0] < 60:
-        return hit[1] if hit[1] not in ("__unknown_parent__", "__swarm_or_subagent__") else ""
+        return hit[1] if hit[1] not in ("__unknown_parent__", "__swarm_or_subagent__", "__side_question__") else ""
+    if _is_agy_side_question_conversation(c):
+        _AGY_PARENT_CACHE[c] = (time.time(), "__side_question__")
+        return ""
     sum_rows, conv_parents = _load_agy_summaries_snapshot()
     srow = sum_rows.get(c)
     parent = ""
@@ -15284,7 +16850,7 @@ def _agy_parent_conversation_id(cid: str) -> str:
         _AGY_PARENT_CACHE[c] = (time.time(), parent)
     else:
         _AGY_PARENT_CACHE.pop(c, None)
-    return parent if parent not in ("__unknown_parent__", "__swarm_or_subagent__") else ""
+    return parent if parent not in ("__unknown_parent__", "__swarm_or_subagent__", "__side_question__") else ""
 
 
 def _is_agy_subagent_conversation(cid: str) -> bool:
@@ -15498,9 +17064,18 @@ def run_agy_hook(
         payload = _read_hook_stdin_json()
     conv_id = str(payload.get("conversationId") or "").strip()
 
-    # v3.9.6: Antigravity subagent conversations (e.g. the ChatGPT Fork Collaborator) never participate in bridge sync:
+    # v3.9.6 / v4.1.0: Antigravity subagent & inline side-question (`trajectory_type == 22`) conversations never participate in bridge sync:
     # they must not overwrite `active_agy_conv`, be ingested, create mirrors, or project prompts into main_tid.
     if conv_id and _is_agy_subagent_conversation(conv_id):
+        try:
+            cur_del = bridge_con.execute(
+                "DELETE FROM source_versions WHERE source_client = 'active_agy_conv' AND source_marker = ?",
+                (conv_id,),
+            )
+            if cur_del.rowcount > 0:
+                bridge_con.commit()
+        except Exception:
+            pass
         return {}
 
     if (
@@ -15696,22 +17271,38 @@ def _resolve_codex_hook_workspace(bridge_con: sqlite3.Connection, cwd: str, tid:
     clean_cwd = strip_win_extended_prefix(cwd)
     clean_tid = (tid or "").strip()
     if clean_tid:
+        routing = _load_codex_global_workspace_routing()
+        if clean_tid in routing["projectless_tids"]:
+            return ""
+        eff_routed = _resolve_codex_thread_effective_cwd(clean_tid, clean_cwd, routing=routing)
+        eff_routed_norm = normalize_path(eff_routed) if eff_routed else ""
         try:
             mrow = bridge_con.execute(
                 "SELECT workspace_norm FROM agy_mirrors WHERE codex_thread_id = ? LIMIT 1",
                 (clean_tid,),
             ).fetchone()
             if mrow and mrow["workspace_norm"]:
-                return strip_win_extended_prefix(str(mrow["workspace_norm"]))
+                m_ws_norm = normalize_path(str(mrow["workspace_norm"]))
+                if not eff_routed_norm or m_ws_norm == eff_routed_norm or match_workspace(eff_routed, m_ws_norm, mode="subtree"):
+                    if not (
+                        eff_routed_norm
+                        and eff_routed_norm != m_ws_norm
+                        and resolve_owning_agy_workspace(eff_routed) not in ("", m_ws_norm)
+                    ):
+                        return strip_win_extended_prefix(str(mrow["workspace_norm"]))
             brow = bridge_con.execute(
                 "SELECT COALESCE(NULLIF(workspace_raw, ''), workspace_norm) AS ws "
                 "FROM session_bindings WHERE codex_thread_id = ? ORDER BY updated_at DESC LIMIT 1",
                 (clean_tid,),
             ).fetchone()
             if brow and brow["ws"]:
-                return strip_win_extended_prefix(str(brow["ws"]))
+                b_ws_norm = normalize_path(str(brow["ws"]))
+                if not eff_routed_norm or b_ws_norm == eff_routed_norm:
+                    return strip_win_extended_prefix(str(brow["ws"]))
         except Exception:
             pass
+        if eff_routed:
+            clean_cwd = eff_routed
     cwd_norm = normalize_path(clean_cwd)
     if cwd_norm:
         try:
