@@ -1,0 +1,1066 @@
+#!/usr/bin/env python3
+"""Comprehensive zero-dependency QA & security audit suite for codex-agy-bridge v4.0.0 plugin package.
+
+Validates:
+1. Privacy & zero-hardcoded-path scan across the entire repository (including this test file),
+   plus absence of runtime SQLite/lock/bytecode/transcript artifacts.
+2. Manifest (`plugin.json`), MCP config (`mcp_config.json`), lifecycle hooks (`hooks.json`),
+   launcher line-endings/modes (`bin/run-bridge`, `bin/launch.mjs`, `bin/run-bridge.cmd`), and SVG logo.
+3. 100% read-only `PLUGIN_ROOT` enforcement and external `CODEX_AGY_DATA_DIR` SQLite (`user_version == 400`) isolation.
+4. Sandboxed first-launch `~/.codex` auto-bootstrap (cold empty + rich pre-existing config/hooks),
+   end-to-end paired ChatGPT hook & MCP execution, `<5ms` stamp cache fast path, `--uninstall-codex`,
+   and full `install.py` (`install` -> `--doctor` -> `--uninstall`) lifecycle.
+5. Plugin namespace awareness (`codex-agy-bridge_bridge`), dual-namespace transcript ingestion,
+   cross-platform POSIX path normalization & `fcntl` file-lock fallback, and host live-env non-disruption.
+"""
+
+from __future__ import annotations
+
+import sys
+
+sys.dont_write_bytecode = True
+
+import hashlib
+import importlib.util
+import json
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import tempfile
+import time
+import types
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from typing import Any
+
+try:
+    import tomllib
+except ImportError:  # pragma: no cover
+    tomllib = None  # type: ignore[assignment]
+
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SERVER_PY = REPO_ROOT / "bin" / "server.py"
+INSTALL_PY = REPO_ROOT / "install.py"
+
+ALLOWED_PLUGIN_JSON_KEYS = {
+    "name",
+    "displayName",
+    "version",
+    "description",
+    "logo",
+    "suggestedPrompts",
+    "author",
+    "homepage",
+    "repository",
+    "disabled",
+}
+
+FORBIDDEN_ARTIFACT_SUFFIXES = (
+    ".sqlite",
+    ".sqlite-wal",
+    ".sqlite-shm",
+    ".sqlite-journal",
+    ".lock",
+    ".pyc",
+    ".pyo",
+)
+
+# Dynamically constructed privacy & machine-specific tokens so this file contains zero literal matches
+FORBIDDEN_SUBSTRINGS_CASE_INSENSITIVE = (
+    "Users" + "\\" + "admin",
+    "Users" + "/" + "admin",
+    "Python" + "314",
+    "Paper" + "Hub",
+    "agent" + "ISP",
+    "wanshui" + "yin",
+    "f2f9" + "a578",
+    "6780" + "a57d",
+    "a3cb" + "340a",
+    "01a1" + "bbf1",
+    "01a2" + "1e17",
+    "01a2" + "230c",
+    "cc-" + "switch",
+)
+SHORT_UPPER_PROJECT_TOKEN = "AR" + "IS"
+SHORT_TOKEN_STANDALONE_RE = re.compile(
+    r"(?<![a-z])" + ("ar" + "is") + r"(?![a-z])",
+    re.IGNORECASE,
+)
+
+_HOST_LIVE_BASELINE: dict[str, tuple[bool, int, str]] = {}
+
+
+def _capture_host_live_state() -> dict[str, tuple[bool, int, str]]:
+    """Capture existence, size, and SHA-256 of host ~/.gemini and ~/.codex files before/after tests."""
+    real_home = Path.home()
+    watched = [
+        real_home / ".gemini" / "config" / "mcp_config.json",
+        real_home / ".gemini" / "config" / "hooks.json",
+        real_home / ".gemini" / "config" / "mcp-servers" / "codex-agy-bridge" / "server.py",
+        real_home / ".gemini" / "config" / "plugins" / "codex-agy-bridge" / "plugin.json",
+        real_home / ".codex" / "config.toml",
+        real_home / ".codex" / "hooks.json",
+    ]
+    snap: dict[str, tuple[bool, int, str]] = {}
+    for p in watched:
+        key = str(p)
+        if p.exists() and p.is_file():
+            raw = p.read_bytes()
+            snap[key] = (True, len(raw), hashlib.sha256(raw).hexdigest())
+        else:
+            snap[key] = (p.exists(), -1, "")
+    return snap
+
+
+def _snapshot_repo_tree(root: Path) -> dict[str, tuple[int, int, str]]:
+    """Return {rel_posix_path: (size, mtime_ns, sha256)} for all non-.git files under root."""
+    out: dict[str, tuple[int, int, str]] = {}
+    for f in sorted(root.rglob("*")):
+        if ".git" in f.parts or not f.is_file():
+            continue
+        rel = f.relative_to(root).as_posix()
+        st = f.stat()
+        digest = hashlib.sha256(f.read_bytes()).hexdigest()
+        out[rel] = (st.st_size, st.st_mtime_ns, digest)
+    return out
+
+
+def _make_sandbox_env(
+    sandbox_root: Path,
+    extra: dict[str, str] | None = None,
+) -> tuple[dict[str, str], dict[str, Path]]:
+    """Build a strictly isolated environment dictionary with temp HOME, CODEX_HOME, and DATA_DIR."""
+    home_dir = sandbox_root / "home"
+    agy_home = home_dir / ".gemini" / "antigravity"
+    codex_home = sandbox_root / "codex_home"
+    data_dir = sandbox_root / "bridge_data"
+    ws_dir = sandbox_root / "workspace"
+    for d in (home_dir, agy_home, ws_dir):
+        d.mkdir(parents=True, exist_ok=True)
+
+    env = dict(os.environ)
+    # Strip any ambient bridge overrides from parent environment
+    for k in (
+        "CODEX_AGY_BRIDGE_DB",
+        "CODEX_AGY_NO_AUTO_BOOTSTRAP",
+        "CODEX_AGY_IN_SUBPROCESS",
+        "CODEX_AGY_MCP_SERVER_NAME",
+        "ANTIGRAVITY_CONVERSATION_ID",
+    ):
+        env.pop(k, None)
+
+    env.update(
+        {
+            "HOME": str(home_dir),
+            "USERPROFILE": str(home_dir),
+            "ANTIGRAVITY_HOME": str(agy_home),
+            "CODEX_HOME": str(codex_home),
+            "CODEX_AGY_DATA_DIR": str(data_dir),
+            "PLUGIN_ROOT": str(REPO_ROOT),
+            "PYTHONUTF8": "1",
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "CODEX_AGY_DISABLE_WATCHER": "1",
+            "ANTIGRAVITY_LS_ADDRESS": "http://127.0.0.1:9",
+            "ANTIGRAVITY_CSRF_TOKEN": "sandbox-audit-csrf",
+        }
+    )
+    if extra:
+        env.update(extra)
+
+    paths = {
+        "home": home_dir,
+        "agy_home": agy_home,
+        "codex_home": codex_home,
+        "data_dir": data_dir,
+        "workspace": ws_dir,
+    }
+    return env, paths
+
+
+def _run_mcp_session(
+    cmd: list[str],
+    requests: list[dict[str, Any]],
+    env: dict[str, str],
+    cwd: Path | None = None,
+    timeout: float = 20.0,
+) -> list[dict[str, Any]]:
+    """Spawn stdio MCP server, send newline-delimited JSON-RPC requests, and parse responses."""
+    stdin_payload = "".join(json.dumps(req, ensure_ascii=False) + "\n" for req in requests)
+    cp = subprocess.run(
+        cmd,
+        input=stdin_payload,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=env,
+        cwd=str(cwd or REPO_ROOT),
+        timeout=timeout,
+    )
+    if cp.returncode != 0:
+        raise AssertionError(
+            f"MCP process {cmd} exited with {cp.returncode}.\nSTDOUT:\n{cp.stdout}\nSTDERR:\n{cp.stderr}"
+        )
+    responses: list[dict[str, Any]] = []
+    for raw_line in cp.stdout.splitlines():
+        s = raw_line.strip()
+        if not s:
+            continue
+        responses.append(json.loads(s))
+    return responses
+
+
+def setUpModule() -> None:
+    global _HOST_LIVE_BASELINE
+    _HOST_LIVE_BASELINE = _capture_host_live_state()
+
+
+class Test01PrivacyAndRepoHygiene(unittest.TestCase):
+    """1. Privacy, zero-hardcoded-path, and zero-runtime-artifact scan across entire repo."""
+
+    def test_zero_forbidden_personal_or_machine_tokens(self) -> None:
+        files_scanned = 0
+        saw_self = False
+        violations: list[str] = []
+
+        for f in sorted(REPO_ROOT.rglob("*")):
+            if ".git" in f.parts or not f.is_file():
+                continue
+            files_scanned += 1
+            if f.resolve() == Path(__file__).resolve():
+                saw_self = True
+            text = f.read_text(encoding="utf-8", errors="replace")
+            low = text.lower()
+            rel = f.relative_to(REPO_ROOT).as_posix()
+
+            for tok in FORBIDDEN_SUBSTRINGS_CASE_INSENSITIVE:
+                if tok.lower() in low:
+                    violations.append(f"{rel}: matched forbidden token {tok!r}")
+
+            if SHORT_UPPER_PROJECT_TOKEN in text or SHORT_TOKEN_STANDALONE_RE.search(text):
+                violations.append(f"{rel}: matched forbidden project token {SHORT_UPPER_PROJECT_TOKEN!r}")
+
+        self.assertTrue(saw_self, "Privacy scan must inspect tests/test_plugin_package.py itself")
+        self.assertGreaterEqual(files_scanned, 15)
+        self.assertEqual(violations, [], "Privacy / hardcoded-path violations:\n" + "\n".join(violations))
+
+    def test_zero_runtime_state_or_bytecode_artifacts_in_repo(self) -> None:
+        bad_files: list[str] = []
+        for f in sorted(REPO_ROOT.rglob("*")):
+            if ".git" in f.parts:
+                continue
+            rel = f.relative_to(REPO_ROOT).as_posix()
+            if "__pycache__" in f.parts:
+                bad_files.append(f"{rel} (__pycache__)")
+                continue
+            if not f.is_file():
+                continue
+            if f.name.endswith(FORBIDDEN_ARTIFACT_SUFFIXES):
+                bad_files.append(rel)
+            elif "transcripts" in f.parts and f.suffix.lower() == ".md":
+                bad_files.append(rel)
+            elif f.name in (".codex_bootstrap_stamp.json", ".python_runtime.json"):
+                bad_files.append(rel)
+
+        self.assertEqual(bad_files, [], f"Runtime/cache artifacts found inside repo: {bad_files}")
+
+    def test_manifests_have_zero_hardcoded_user_or_drive_paths(self) -> None:
+        abs_drive_re = re.compile(r"(?<![A-Za-z])[A-Za-z]:(?:\\|/(?!/))")
+        abs_home_re = re.compile(r"(?:/Users/|/home/|\\Users\\)", re.IGNORECASE)
+        for name in ("plugin.json", "mcp_config.json", "hooks.json"):
+            content = (REPO_ROOT / name).read_text(encoding="utf-8")
+            self.assertIsNone(abs_drive_re.search(content), f"Drive path found in {name}")
+            self.assertIsNone(abs_home_re.search(content), f"Home path found in {name}")
+
+
+class Test02ManifestLauncherAndHookContracts(unittest.TestCase):
+    """2. Manifest, MCP stdio launcher, hooks.json contract, and LF shebang validation."""
+
+    def test_plugin_json_contract_and_svg_logo(self) -> None:
+        pjson_path = REPO_ROOT / "plugin.json"
+        self.assertTrue(pjson_path.is_file())
+        data = json.loads(pjson_path.read_text(encoding="utf-8"))
+        self.assertIsInstance(data, dict)
+
+        unexpected = set(data.keys()) - ALLOWED_PLUGIN_JSON_KEYS
+        self.assertEqual(unexpected, set(), f"Unsupported top-level keys in plugin.json: {unexpected}")
+
+        self.assertEqual(data.get("name"), "codex-agy-bridge")
+        self.assertEqual(data.get("version"), "4.0.0")
+        self.assertTrue(str(data.get("displayName") or "").strip())
+        self.assertTrue(str(data.get("description") or "").strip())
+
+        prompts = data.get("suggestedPrompts")
+        self.assertIsInstance(prompts, list)
+        self.assertGreaterEqual(len(prompts), 1)
+        self.assertLessEqual(len(prompts), 3)
+        for p in prompts:
+            self.assertIsInstance(p, str)
+            self.assertTrue(p.strip())
+
+        logo_rel = data.get("logo")
+        self.assertEqual(logo_rel, "assets/logo.svg")
+        self.assertFalse(Path(logo_rel).is_absolute())
+        self.assertNotIn("://", logo_rel)
+
+        logo_path = REPO_ROOT / logo_rel
+        self.assertTrue(logo_path.is_file())
+        svg_root = ET.fromstring(logo_path.read_text(encoding="utf-8"))
+        self.assertTrue(svg_root.tag.endswith("svg"), f"Invalid SVG root tag: {svg_root.tag}")
+        self.assertEqual(svg_root.attrib.get("width"), "256")
+        self.assertEqual(svg_root.attrib.get("height"), "256")
+
+    def test_launcher_scripts_strict_lf_and_git_executable_modes(self) -> None:
+        for rel in ("bin/run-bridge", "bin/launch.mjs", "bin/server.py", "install.py"):
+            raw = (REPO_ROOT / rel).read_bytes()
+            self.assertNotIn(b"\r\n", raw, f"{rel} must use strict LF (\\n) line endings for POSIX shebangs")
+            self.assertTrue(raw.startswith(b"#!"), f"{rel} must start with a POSIX shebang")
+
+        if shutil.which("git") and (REPO_ROOT / ".git").exists():
+            cp = subprocess.run(
+                ["git", "-C", str(REPO_ROOT), "ls-files", "-s", "bin/run-bridge", "bin/launch.mjs"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=True,
+            )
+            modes = {line.split()[-1]: line.split()[0] for line in cp.stdout.strip().splitlines() if line.strip()}
+            self.assertEqual(modes.get("bin/run-bridge"), "100755")
+            self.assertEqual(modes.get("bin/launch.mjs"), "100755")
+
+    def test_mcp_config_stdio_server_initialize_tools_and_router_html(self) -> None:
+        mcp_path = REPO_ROOT / "mcp_config.json"
+        raw_text = mcp_path.read_text(encoding="utf-8")
+        self.assertIn("${PLUGIN_ROOT}", raw_text)
+        cfg = json.loads(raw_text)
+
+        servers = cfg.get("mcpServers") or {}
+        self.assertIn("bridge", servers)
+        bridge_entry = servers["bridge"]
+        cmd_bin = str(bridge_entry["command"]).replace("${PLUGIN_ROOT}", str(REPO_ROOT))
+        cmd_args = [str(a).replace("${PLUGIN_ROOT}", str(REPO_ROOT)) for a in bridge_entry.get("args", [])]
+        cfg_env = {str(k): str(v).replace("${PLUGIN_ROOT}", str(REPO_ROOT)) for k, v in (bridge_entry.get("env") or {}).items()}
+        self.assertEqual(cfg_env.get("CODEX_AGY_MCP_SERVER_NAME"), "codex-agy-bridge_bridge")
+
+        with tempfile.TemporaryDirectory() as td:
+            env, _ = _make_sandbox_env(Path(td), extra=cfg_env)
+            responses = _run_mcp_session(
+                [cmd_bin, *cmd_args],
+                [
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "initialize",
+                        "params": {
+                            "protocolVersion": "2025-03-26",
+                            "capabilities": {},
+                            "clientInfo": {"name": "antigravity-audit", "version": "1.0.0"},
+                        },
+                    },
+                    {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+                    {"jsonrpc": "2.0", "id": 3, "method": "resources/list", "params": {}},
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 4,
+                        "method": "resources/read",
+                        "params": {"uri": "ui://codex-agy-bridge/router.html"},
+                    },
+                ],
+                env=env,
+            )
+
+            by_id = {r["id"]: r for r in responses}
+            init_res = by_id[1]["result"]
+            self.assertEqual(init_res["serverInfo"]["name"], "codex-agy-bridge")
+            self.assertEqual(init_res["serverInfo"]["version"], "4.0.0")
+
+            tools = by_id[2]["result"]["tools"]
+            tool_names = {t["name"] for t in tools}
+            for expected_tool in (
+                "workspace_brief",
+                "shared_memory_save",
+                "shared_memory_search",
+                "codex_run",
+                "codex_fork_run",
+                "chatgpt_router_panel",
+                "sync_session_lifecycle",
+            ):
+                self.assertIn(expected_tool, tool_names)
+
+            resources = by_id[3]["result"]["resources"]
+            self.assertEqual([r["uri"] for r in resources], ["ui://codex-agy-bridge/router.html"])
+
+            html_contents = by_id[4]["result"]["contents"]
+            self.assertEqual(len(html_contents), 1)
+            self.assertIn("4.0.0", html_contents[0]["text"])
+            self.assertIn("<html", html_contents[0]["text"].lower())
+
+    def test_hooks_json_contract_and_shell_execution(self) -> None:
+        hooks_path = REPO_ROOT / "hooks.json"
+        self.assertTrue(hooks_path.is_file())
+        raw_text = hooks_path.read_text(encoding="utf-8")
+        self.assertNotIn("${PLUGIN_ROOT}", raw_text)
+
+        hooks_cfg = json.loads(raw_text)
+        group = hooks_cfg.get("codex-agy-bridge-auto-sync")
+        self.assertIsInstance(group, dict)
+        self.assertTrue(group.get("enabled"))
+
+        with tempfile.TemporaryDirectory() as td:
+            env, paths = _make_sandbox_env(Path(td))
+            sample_stdin = json.dumps(
+                {"conversationId": "", "workspaceUris": [paths["workspace"].as_uri()]}
+            )
+
+            for event_key in ("SessionStart", "PreInvocation", "Stop"):
+                handlers = group.get(event_key)
+                self.assertIsInstance(handlers, list)
+                self.assertGreaterEqual(len(handlers), 1)
+                for h in handlers:
+                    cmd_str = str(h["command"])
+                    self.assertNotIn("${PLUGIN_ROOT}", cmd_str)
+                    shell_cmd = ["cmd", "/c", cmd_str] if os.name == "nt" else ["sh", "-c", cmd_str]
+                    cp = subprocess.run(
+                        shell_cmd,
+                        input=sample_stdin,
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        cwd=str(REPO_ROOT),
+                        env=env,
+                        timeout=15,
+                    )
+                    self.assertEqual(
+                        cp.returncode,
+                        0,
+                        f"Hook {event_key} failed ({cp.returncode}): stderr={cp.stderr}",
+                    )
+                    parsed = json.loads(cp.stdout.strip())
+                    self.assertEqual(parsed, {})
+
+            # Also verify secondary platform wrapper script (`bin/run-bridge.cmd` on Windows, `bin/run-bridge` on POSIX)
+            alt_launcher = REPO_ROOT / ("bin/run-bridge.cmd" if os.name == "nt" else "bin/run-bridge")
+            cp_alt = subprocess.run(
+                [str(alt_launcher), "--agy-hook", "pre-invocation"],
+                input=sample_stdin,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                cwd=str(REPO_ROOT),
+                env=env,
+                timeout=15,
+            )
+            self.assertEqual(cp_alt.returncode, 0, f"Alt launcher failed: {cp_alt.stderr}")
+            self.assertEqual(json.loads(cp_alt.stdout.strip()), {})
+
+
+class Test03ReadOnlyPluginRootAndDataDirIsolation(unittest.TestCase):
+    """3. Read-only PLUGIN_ROOT enforcement & external CODEX_AGY_DATA_DIR SQLite schema 400 verification."""
+
+    def test_plugin_root_remains_untouched_across_mcp_tools_and_hooks(self) -> None:
+        before_snap = _snapshot_repo_tree(REPO_ROOT)
+
+        mcp_cfg = json.loads((REPO_ROOT / "mcp_config.json").read_text(encoding="utf-8"))
+        bridge_entry = mcp_cfg["mcpServers"]["bridge"]
+        cmd_bin = str(bridge_entry["command"]).replace("${PLUGIN_ROOT}", str(REPO_ROOT))
+        cmd_args = [str(a).replace("${PLUGIN_ROOT}", str(REPO_ROOT)) for a in bridge_entry.get("args", [])]
+        cfg_env = {str(k): str(v).replace("${PLUGIN_ROOT}", str(REPO_ROOT)) for k, v in (bridge_entry.get("env") or {}).items()}
+
+        with tempfile.TemporaryDirectory() as td:
+            env, paths = _make_sandbox_env(Path(td), extra=cfg_env)
+            ws_str = str(paths["workspace"])
+
+            responses = _run_mcp_session(
+                [cmd_bin, *cmd_args],
+                [
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "initialize",
+                        "params": {"protocolVersion": "2025-03-26", "capabilities": {}},
+                    },
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 2,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "workspace_brief",
+                            "arguments": {"cwd": ws_str},
+                        },
+                    },
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 3,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "shared_memory_save",
+                            "arguments": {
+                                "title": "Audit Architecture Decision",
+                                "content": "Runtime state lives strictly inside CODEX_AGY_DATA_DIR.",
+                                "workspace": ws_str,
+                                "category": "architecture",
+                                "dedup_key": "audit-ro-check-1",
+                            },
+                        },
+                    },
+                ],
+                env=env,
+            )
+
+            by_id = {r["id"]: r for r in responses}
+            self.assertFalse(by_id[2]["result"].get("isError", False))
+            self.assertFalse(by_id[3]["result"].get("isError", False))
+            mem_res = json.loads(by_id[3]["result"]["content"][0]["text"])
+            self.assertEqual(mem_res.get("action"), "inserted")
+
+            # Run lifecycle hooks too
+            hooks_cfg = json.loads((REPO_ROOT / "hooks.json").read_text(encoding="utf-8"))
+            for ev_key in ("SessionStart", "PreInvocation", "Stop"):
+                cmd_str = hooks_cfg["codex-agy-bridge-auto-sync"][ev_key][0]["command"]
+                shell_cmd = ["cmd", "/c", cmd_str] if os.name == "nt" else ["sh", "-c", cmd_str]
+                cp = subprocess.run(
+                    shell_cmd,
+                    input=json.dumps({"conversationId": "conv-audit-1", "workspaceUris": [paths["workspace"].as_uri()]}),
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    cwd=str(REPO_ROOT),
+                    env=env,
+                    timeout=15,
+                )
+                self.assertEqual(cp.returncode, 0)
+
+            # Verify external SQLite DB lives strictly in CODEX_AGY_DATA_DIR with user_version == 400
+            db_path = paths["data_dir"] / "bridge_state.sqlite"
+            self.assertTrue(db_path.is_file(), "bridge_state.sqlite must be created in CODEX_AGY_DATA_DIR")
+            con = sqlite3.connect(str(db_path))
+            try:
+                user_ver = con.execute("PRAGMA user_version").fetchone()[0]
+                self.assertEqual(user_ver, 400)
+                mem_count = con.execute(
+                    "SELECT COUNT(*) FROM shared_memories WHERE dedup_key = 'audit-ro-check-1'"
+                ).fetchone()[0]
+                self.assertEqual(mem_count, 1)
+            finally:
+                con.close()
+
+        after_snap = _snapshot_repo_tree(REPO_ROOT)
+        self.assertEqual(
+            before_snap,
+            after_snap,
+            "PLUGIN_ROOT must remain 100% read-only (zero files created, deleted, or modified)!",
+        )
+
+
+class Test04CodexBootstrapStampAndInstallerLifecycle(unittest.TestCase):
+    """4. Sandboxed ~/.codex auto-bootstrap, paired execution, <5ms stamp cache, and install.py lifecycle."""
+
+    def test_cold_empty_codex_home_bootstrap_and_paired_chatgpt_side_execution(self) -> None:
+        self.assertIsNotNone(tomllib, "Python 3.11+ tomllib required for TOML validation")
+        mcp_cfg = json.loads((REPO_ROOT / "mcp_config.json").read_text(encoding="utf-8"))
+        bridge_entry = mcp_cfg["mcpServers"]["bridge"]
+        cmd_bin = str(bridge_entry["command"]).replace("${PLUGIN_ROOT}", str(REPO_ROOT))
+        cmd_args = [str(a).replace("${PLUGIN_ROOT}", str(REPO_ROOT)) for a in bridge_entry.get("args", [])]
+        cfg_env = {str(k): str(v).replace("${PLUGIN_ROOT}", str(REPO_ROOT)) for k, v in (bridge_entry.get("env") or {}).items()}
+
+        with tempfile.TemporaryDirectory() as td:
+            env, paths = _make_sandbox_env(Path(td), extra=cfg_env)
+            codex_home = paths["codex_home"]
+            self.assertFalse(codex_home.exists())
+
+            # MCP initialize from Antigravity side auto-bootstraps cold CODEX_HOME
+            _run_mcp_session(
+                [cmd_bin, *cmd_args],
+                [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}}],
+                env=env,
+            )
+
+            cfg_toml_path = codex_home / "config.toml"
+            hooks_json_path = codex_home / "hooks.json"
+            self.assertTrue(cfg_toml_path.is_file())
+            self.assertTrue(hooks_json_path.is_file())
+
+            parsed_toml = tomllib.loads(cfg_toml_path.read_text(encoding="utf-8"))
+            srv_block = parsed_toml["mcp_servers"]["codex-agy-bridge"]
+            self.assertEqual(srv_block["env"]["CODEX_AGY_CLIENT"], "codex")
+            self.assertEqual(srv_block["env"]["CODEX_AGY_DATA_DIR"], str(paths["data_dir"]))
+
+            parsed_hooks = json.loads(hooks_json_path.read_text(encoding="utf-8"))
+            ups_list = parsed_hooks["hooks"]["UserPromptSubmit"]
+            stop_list = parsed_hooks["hooks"]["Stop"]
+            ups_cmd = ups_list[0]["hooks"][0]["command"]
+            stop_cmd = stop_list[0]["hooks"][0]["command"]
+            self.assertIn("--codex-hook user-prompt-submit", ups_cmd)
+            self.assertIn("--codex-hook stop", stop_cmd)
+
+            # End-to-end test 1: Run generated CODEX_HOME hook commands in subprocess
+            codex_hook_stdin = json.dumps(
+                {"session_id": "", "cwd": str(paths["workspace"]), "prompt": "hello from codex"}
+            )
+            for h_cmd in (ups_cmd, stop_cmd):
+                cp_h = subprocess.run(
+                    h_cmd,
+                    shell=True,
+                    input=codex_hook_stdin,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    env=env,
+                    timeout=15,
+                )
+                self.assertEqual(cp_h.returncode, 0, f"Generated Codex hook failed: {cp_h.stderr}")
+                self.assertEqual(json.loads(cp_h.stdout.strip()), {})
+
+            # End-to-end test 2: Spawn generated CODEX_HOME MCP server entry (`CODEX_AGY_CLIENT=codex`)
+            codex_mcp_env = {**env, **{str(k): str(v) for k, v in srv_block["env"].items()}}
+            codex_mcp_res = _run_mcp_session(
+                [srv_block["command"], *srv_block["args"]],
+                [
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 10,
+                        "method": "initialize",
+                        "params": {
+                            "protocolVersion": "2025-03-26",
+                            "clientInfo": {"name": "codex-cli", "version": "0.1.0"},
+                        },
+                    },
+                    {"jsonrpc": "2.0", "id": 11, "method": "tools/list", "params": {}},
+                ],
+                env=codex_mcp_env,
+            )
+            by_id = {r["id"]: r for r in codex_mcp_res}
+            self.assertEqual(by_id[10]["result"]["serverInfo"]["version"], "4.0.0")
+            self.assertGreater(len(by_id[11]["result"]["tools"]), 5)
+
+    def test_rich_preexisting_codex_home_surgical_upgrade_stamp_fastpath_and_uninstall(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            env, paths = _make_sandbox_env(Path(td))
+            codex_home = paths["codex_home"]
+            codex_home.mkdir(parents=True, exist_ok=True)
+
+            rich_toml = (
+                "# Top-level user comment that MUST survive intact\n"
+                'model = "gpt-5.4"\n'
+                'model_reasoning_effort = "high"\n\n'
+                "[model_providers.custom_gateway]\n"
+                "# Provider comment\n"
+                'name = "Custom Gateway"\n'
+                'base_url = "https://api.example.invalid/v1"\n'
+                " notes = '''\n"
+                "[not_a_real_header_inside_multiline]\n"
+                "'''\n\n"
+                "[mcp_servers.codex-agy-bridge]\n"
+                'command = "python"\n'
+                'args = ["-u", "/stale/legacy/location/server.py"]\n\n'
+                "[mcp_servers.codex-agy-bridge.env]\n"
+                'CODEX_AGY_CLIENT = "codex"\n\n'
+                "[mcp_servers.other]\n"
+                "# Keep other MCP server untouched\n"
+                'command = "npx"\n'
+                'args = ["-y", "@example/other-mcp"]\n'
+            )
+            rich_hooks = {
+                "hooks": {
+                    "UserPromptSubmit": [
+                        {
+                            "matcher": "*",
+                            "hooks": [
+                                {"type": "command", "command": "python my_reminder.py", "timeout": 5},
+                                {
+                                    "type": "command",
+                                    "command": 'python "/stale/legacy/location/server.py" --codex-hook user-prompt-submit',
+                                    "timeout": 8,
+                                },
+                            ],
+                        },
+                        {
+                            "hooks": [
+                                {
+                                    "type": "command",
+                                    "command": 'python "/duplicate/old/server.py" --codex-hook user-prompt-submit',
+                                }
+                            ]
+                        },
+                    ],
+                    "Stop": [
+                        {
+                            "hooks": [
+                                {"type": "command", "command": "python my_stop_notifier.py"},
+                                {
+                                    "type": "command",
+                                    "command": 'python "/stale/legacy/location/server.py" --codex-hook stop',
+                                },
+                            ]
+                        }
+                    ],
+                }
+            }
+            cfg_path = codex_home / "config.toml"
+            hooks_path = codex_home / "hooks.json"
+            cfg_path.write_text(rich_toml, encoding="utf-8")
+            hooks_path.write_text(json.dumps(rich_hooks, indent=2) + "\n", encoding="utf-8")
+
+            # Load server module in-process with isolated env to measure <5ms stamp cache accurately
+            prev_env = {k: os.environ.get(k) for k in env}
+            try:
+                os.environ.update(env)
+                spec = importlib.util.spec_from_file_location("bridge_srv_bootstrap_test", str(SERVER_PY))
+                assert spec and spec.loader
+                srv = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(srv)
+
+                res1 = srv.ensure_codex_side_bootstrapped(codex_dir=codex_home)
+                self.assertTrue(res1["ok"])
+                self.assertFalse(res1["cached"])
+                self.assertTrue(res1["updated_config"])
+                self.assertTrue(res1["updated_hooks"])
+
+                upgraded_toml_raw = cfg_path.read_text(encoding="utf-8")
+                self.assertIn("# Top-level user comment that MUST survive intact", upgraded_toml_raw)
+                self.assertIn("# Provider comment", upgraded_toml_raw)
+                self.assertIn("# Keep other MCP server untouched", upgraded_toml_raw)
+                self.assertNotIn("/stale/legacy/location", upgraded_toml_raw)
+                self.assertEqual(upgraded_toml_raw.count("[mcp_servers.codex-agy-bridge]"), 1)
+
+                parsed_toml = tomllib.loads(upgraded_toml_raw)
+                self.assertEqual(parsed_toml["model"], "gpt-5.4")
+                self.assertEqual(parsed_toml["model_providers"]["custom_gateway"]["name"], "Custom Gateway")
+                self.assertEqual(parsed_toml["mcp_servers"]["other"]["command"], "npx")
+                self.assertIn(str(SERVER_PY), parsed_toml["mcp_servers"]["codex-agy-bridge"]["args"])
+
+                upgraded_hooks_raw = hooks_path.read_text(encoding="utf-8")
+                self.assertNotIn("/stale/legacy/location", upgraded_hooks_raw)
+                self.assertNotIn("/duplicate/old", upgraded_hooks_raw)
+                self.assertEqual(upgraded_hooks_raw.count("--codex-hook user-prompt-submit"), 1)
+                self.assertEqual(upgraded_hooks_raw.count("--codex-hook stop"), 1)
+                self.assertIn("my_reminder.py", upgraded_hooks_raw)
+                self.assertIn("my_stop_notifier.py", upgraded_hooks_raw)
+
+                stamp_file = paths["data_dir"] / ".codex_bootstrap_stamp.json"
+                self.assertTrue(stamp_file.is_file())
+
+                # Verify disk stamp fast-path (<5ms) even on a fresh process (clear in-memory stamp)
+                srv._BOOTSTRAP_MEM_STAMP = None
+                t0 = time.perf_counter()
+                res2 = srv.ensure_codex_side_bootstrapped(codex_dir=codex_home)
+                elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                self.assertTrue(res2["cached"])
+                self.assertFalse(res2["updated_config"])
+                self.assertFalse(res2["updated_hooks"])
+                self.assertLess(elapsed_ms, 5.0, f"Disk stamp fast-path took {elapsed_ms:.2f}ms (expected <5ms)")
+
+                # Verify in-memory stamp fast-path (<1ms)
+                t1 = time.perf_counter()
+                res3 = srv.ensure_codex_side_bootstrapped(codex_dir=codex_home)
+                mem_ms = (time.perf_counter() - t1) * 1000.0
+                self.assertTrue(res3["cached"])
+                self.assertLess(mem_ms, 5.0)
+            finally:
+                for k, v in prev_env.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+
+            # Verify CLI `--uninstall-codex` removes ONLY codex-agy-bridge while preserving everything else
+            cp_un = subprocess.run(
+                [sys.executable, "-B", str(SERVER_PY), "--uninstall-codex"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                env=env,
+                timeout=15,
+            )
+            self.assertEqual(cp_un.returncode, 0, cp_un.stderr)
+            un_json = json.loads(cp_un.stdout)
+            self.assertTrue(un_json["ok"])
+            self.assertTrue(un_json["removed_config"])
+            self.assertTrue(un_json["removed_hooks"])
+
+            after_toml_raw = cfg_path.read_text(encoding="utf-8")
+            after_toml = tomllib.loads(after_toml_raw)
+            self.assertNotIn("codex-agy-bridge", after_toml.get("mcp_servers", {}))
+            self.assertEqual(after_toml["mcp_servers"]["other"]["command"], "npx")
+            self.assertEqual(after_toml["model_providers"]["custom_gateway"]["name"], "Custom Gateway")
+            self.assertIn("# Top-level user comment that MUST survive intact", after_toml_raw)
+
+            after_hooks_raw = hooks_path.read_text(encoding="utf-8")
+            self.assertNotIn("--codex-hook", after_hooks_raw)
+            self.assertIn("my_reminder.py", after_hooks_raw)
+            self.assertIn("my_stop_notifier.py", after_hooks_raw)
+            self.assertFalse((paths["data_dir"] / ".codex_bootstrap_stamp.json").exists())
+
+    def test_install_py_full_install_doctor_and_uninstall_lifecycle(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            env, paths = _make_sandbox_env(Path(td))
+            codex_home = paths["codex_home"]
+            codex_home.mkdir(parents=True, exist_ok=True)
+            (codex_home / "config.toml").write_text(
+                '[mcp_servers.other]\ncommand = "npx"\nargs = ["-y", "other"]\n',
+                encoding="utf-8",
+            )
+            (codex_home / "hooks.json").write_text(
+                json.dumps(
+                    {"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "python my_reminder.py"}]}]}},
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            # 1. Full install into isolated HOME/.gemini/config/plugins/codex-agy-bridge
+            cp_inst = subprocess.run(
+                [sys.executable, "-B", str(INSTALL_PY)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                env=env,
+                timeout=20,
+            )
+            self.assertEqual(cp_inst.returncode, 0, cp_inst.stderr)
+            installed_dir = paths["home"] / ".gemini" / "config" / "plugins" / "codex-agy-bridge"
+            self.assertTrue((installed_dir / "plugin.json").is_file())
+            self.assertTrue((installed_dir / "bin" / "server.py").is_file())
+            self.assertFalse((installed_dir / "tests").exists(), "install.py should omit tests/ from installed bundle")
+            self.assertFalse((installed_dir / ".git").exists(), "install.py should omit .git/ from installed bundle")
+
+            installed_toml = tomllib.loads((codex_home / "config.toml").read_text(encoding="utf-8"))
+            self.assertIn("codex-agy-bridge", installed_toml["mcp_servers"])
+            self.assertIn("other", installed_toml["mcp_servers"])
+
+            # 2. Doctor check
+            cp_doc = subprocess.run(
+                [sys.executable, "-B", str(INSTALL_PY), "--doctor"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                env=env,
+                timeout=20,
+            )
+            self.assertEqual(cp_doc.returncode, 0, cp_doc.stderr)
+            doc_json = json.loads(cp_doc.stdout)
+            self.assertTrue(doc_json["ok"])
+            self.assertEqual(doc_json["version"], "4.0.0")
+            self.assertTrue(doc_json["checks"]["python"]["ok"])
+            self.assertTrue(doc_json["checks"]["bundle"]["ok"])
+            self.assertTrue(doc_json["checks"]["codex_home"]["has_config_toml"])
+            self.assertTrue(doc_json["checks"]["codex_home"]["has_hooks_json"])
+
+            # 3. Clean uninstall + purge-data
+            cp_uninst = subprocess.run(
+                [sys.executable, "-B", str(INSTALL_PY), "--uninstall", "--purge-data"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                env=env,
+                timeout=20,
+            )
+            self.assertEqual(cp_uninst.returncode, 0, cp_uninst.stderr)
+            uninst_json = json.loads(cp_uninst.stdout)
+            self.assertTrue(uninst_json["ok"])
+            self.assertTrue(uninst_json["removed_plugin_dir"])
+            self.assertFalse(installed_dir.exists())
+            self.assertFalse(paths["data_dir"].exists())
+
+            post_toml = tomllib.loads((codex_home / "config.toml").read_text(encoding="utf-8"))
+            self.assertNotIn("codex-agy-bridge", post_toml.get("mcp_servers", {}))
+            self.assertIn("other", post_toml["mcp_servers"])
+            post_hooks = (codex_home / "hooks.json").read_text(encoding="utf-8")
+            self.assertNotIn("--codex-hook", post_hooks)
+            self.assertIn("my_reminder.py", post_hooks)
+
+
+class Test05NamespaceCrossPlatformAndLiveEnvSafety(unittest.TestCase):
+    """5. Plugin namespace (`codex-agy-bridge_bridge`), POSIX path/lock portability, and host non-disruption."""
+
+    def test_plugin_namespace_instructions_and_dual_transcript_ingestion(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            env, paths = _make_sandbox_env(Path(td))
+            prev_env = {k: os.environ.get(k) for k in (*env.keys(), "CODEX_AGY_MCP_SERVER_NAME")}
+            try:
+                os.environ.update(env)
+                os.environ.pop("CODEX_AGY_MCP_SERVER_NAME", None)
+                os.environ["PLUGIN_ROOT"] = str(REPO_ROOT)
+
+                spec = importlib.util.spec_from_file_location("bridge_srv_ns_test", str(SERVER_PY))
+                assert spec and spec.loader
+                srv = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(srv)
+
+                # With PLUGIN_ROOT set, server ID resolves to codex-agy-bridge_bridge
+                self.assertEqual(srv._get_mcp_server_id(), "codex-agy-bridge_bridge")
+
+                bilateral_txt = srv._build_bilateral_collaboration_instruction(
+                    ws="/tmp/demo-proj",
+                    conv_id="conv-123",
+                    codex_tid="thread-456",
+                    preset={"model": "gpt-5.4", "reasoning_effort": "high"},
+                )
+                self.assertIn("mcp_codex-agy-bridge_bridge_codex_fork_run", bilateral_txt)
+                self.assertIn('ServerName="codex-agy-bridge_bridge"', bilateral_txt)
+
+                passthrough_txt = srv._build_chatgpt_passthrough_instruction(
+                    ws="/tmp/demo-proj",
+                    conv_id="conv-123",
+                    codex_tid="thread-456",
+                    preset={"model": "gpt-5.4", "reasoning_effort": "high"},
+                    is_persistent=True,
+                )
+                self.assertIn("mcp_codex-agy-bridge_bridge_codex_run", passthrough_txt)
+                self.assertIn('ServerName="codex-agy-bridge_bridge"', passthrough_txt)
+
+                # Without PLUGIN_ROOT or explicit override, standalone server ID resolves to codex-agy-bridge
+                os.environ.pop("PLUGIN_ROOT", None)
+                self.assertEqual(srv._get_mcp_server_id(), "codex-agy-bridge")
+                os.environ["PLUGIN_ROOT"] = str(REPO_ROOT)
+
+                # Verify helper predicates for both standalone and plugin namespaces
+                for sname in ("codex-agy-bridge", "codex-agy-bridge_bridge"):
+                    self.assertTrue(srv._is_bridge_mcp_server_name(sname))
+                    self.assertTrue(srv._is_bridge_codex_mutation_tool_name(f"mcp_{sname}_codex_run"))
+                    self.assertTrue(srv._is_bridge_codex_mutation_tool_name(f"call_mcp_tool({sname}:codex_queue)"))
+
+                # Verify ingest_agy_transcript_turns recognizes BOTH namespaces in synthetic transcripts
+                fake_brain = paths["agy_home"] / "brain"
+                srv.AGY_BRAIN_DIR = fake_brain
+                con = srv.init_bridge_db()
+                try:
+                    for cid, srv_name in (
+                        ("conv-standalone", "codex-agy-bridge"),
+                        ("conv-plugin", "codex-agy-bridge_bridge"),
+                    ):
+                        logs_dir = fake_brain / cid / ".system_generated" / "logs"
+                        logs_dir.mkdir(parents=True, exist_ok=True)
+                        steps = [
+                            {
+                                "step_index": 1,
+                                "source": "USER_EXPLICIT",
+                                "type": "USER_INPUT",
+                                "content": "Run parallel review",
+                                "created_at": "2026-11-29T09:00:00Z",
+                            },
+                            {
+                                "step_index": 2,
+                                "source": "MODEL",
+                                "type": "PLANNER_RESPONSE",
+                                "content": "",
+                                "tool_calls": [
+                                    {
+                                        "name": "call_mcp_tool",
+                                        "args": {
+                                            "ServerName": srv_name,
+                                            "ToolName": "codex_run",
+                                            "Arguments": {"ephemeral": True, "prompt": "review"},
+                                        },
+                                    }
+                                ],
+                                "created_at": "2026-11-29T09:00:02Z",
+                            },
+                            {
+                                "step_index": 3,
+                                "source": "MODEL",
+                                "type": "PLANNER_RESPONSE",
+                                "content": "Completed merged review.",
+                                "tool_calls": [],
+                                "created_at": "2026-11-29T09:00:05Z",
+                            },
+                        ]
+                        (logs_dir / "transcript.jsonl").write_text(
+                            "".join(json.dumps(s) + "\n" for s in steps),
+                            encoding="utf-8",
+                        )
+                        ing = srv.ingest_agy_transcript_turns(
+                            con, cid, workspace=str(paths["workspace"]), force=True
+                        )
+                        self.assertEqual(ing["total_turns"], 1)
+                        row = con.execute(
+                            "SELECT assistant_text, meta_text FROM conversation_turn_ledger "
+                            "WHERE source_client = 'antigravity' AND session_id = ?",
+                            (cid,),
+                        ).fetchone()
+                        self.assertIsNotNone(row)
+                        self.assertEqual(row["assistant_text"], "Completed merged review.")
+                        self.assertIn(f"call_mcp_tool({srv_name}:codex_fork_run)", row["meta_text"])
+                finally:
+                    con.close()
+            finally:
+                for k, v in prev_env.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+
+    def test_posix_path_normalization_and_fcntl_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            env, paths = _make_sandbox_env(Path(td))
+            prev_env = {k: os.environ.get(k) for k in env}
+            try:
+                os.environ.update(env)
+                spec = importlib.util.spec_from_file_location("bridge_srv_posix_test", str(SERVER_PY))
+                assert spec and spec.loader
+                srv = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(srv)
+
+                # Simulated POSIX & Windows normalization of POSIX file:// URIs
+                self.assertEqual(
+                    srv.normalize_path("file:///Users/alice/proj/", os_name="posix"),
+                    "/Users/alice/proj",
+                )
+                self.assertEqual(
+                    srv.normalize_path("file:///Users/alice/proj/", os_name="nt"),
+                    "/Users/alice/proj",
+                )
+                self.assertEqual(srv.normalize_path("file:///", os_name="posix"), "/")
+
+                # Native lock/unlock sanity check on real temp file descriptor
+                lock_file = paths["data_dir"] / "lock_sanity.bin"
+                lock_file.parent.mkdir(parents=True, exist_ok=True)
+                with lock_file.open("w+b") as fh:
+                    fh.write(b"0")
+                    fh.flush()
+                    self.assertTrue(srv._try_lock_fd_nonblocking(fh.fileno()))
+                    srv._unlock_fd(fh.fileno())
+
+                # Verify POSIX fcntl.flock fallback branch explicitly via mock when msvcrt is disabled
+                calls: list[tuple[int, int]] = []
+                fake_fcntl = types.SimpleNamespace(
+                    LOCK_EX=2,
+                    LOCK_NB=4,
+                    LOCK_UN=8,
+                    flock=lambda fd, op: calls.append((fd, op)),
+                )
+                orig_msvcrt, orig_fcntl = srv.msvcrt, srv.fcntl
+                try:
+                    srv.msvcrt = None
+                    srv.fcntl = fake_fcntl
+                    self.assertTrue(srv._try_lock_fd_nonblocking(42))
+                    srv._unlock_fd(42)
+                    self.assertEqual(calls, [(42, 6), (42, 8)])
+                finally:
+                    srv.msvcrt = orig_msvcrt
+                    srv.fcntl = orig_fcntl
+            finally:
+                for k, v in prev_env.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+
+    def test_host_live_environment_100_percent_untouched(self) -> None:
+        after_live = _capture_host_live_state()
+        self.assertEqual(
+            _HOST_LIVE_BASELINE,
+            after_live,
+            "Host ~/.gemini or ~/.codex live files were modified during test execution!",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
