@@ -1,0 +1,161 @@
+---
+name: codex-agy-bridge
+description: >-
+  Route coding, debugging, refactoring, and code-review tasks in a workspace to
+  the user's local Codex CLI/Desktop session (ChatGPT subscription), sync
+  context with active Codex Desktop threads and memories, mirror active Codex
+  sessions into Antigravity's workspace UI, and share persistent cross-client
+  memories between Antigravity (writing/planning) and Codex (coding).
+  Use whenever the user asks Codex/GPT to handle code, wants to continue work
+  started in Codex Desktop, or asks to share/sync session context and memories
+  across Antigravity and Codex.
+---
+
+# Antigravity ↔ Codex Shared Session & Memory Workflow (v4.0.0)
+
+Antigravity is the **primary interface** for conversation, planning, research,
+and writing/drafting, while local **Codex (ChatGPT subscription)** handles
+coding, debugging, refactoring, and code review in the same workspace.
+
+> **Plugin Namespace Note**: When installed as the `codex-agy-bridge` Antigravity plugin, MCP tools are exposed under server `codex-agy-bridge_bridge` (e.g. `mcp_codex-agy-bridge_bridge_codex_run`, `mcp_codex-agy-bridge_bridge_codex_fork_run`), whereas standalone `mcp_config.json` setups expose `codex-agy-bridge`. Runtime state and full session transcripts live externally in `~/.gemini/antigravity/codex-agy-bridge/` (or `$CODEX_AGY_DATA_DIR`).
+
+## 1. Sync Valid Active Codex Sessions into Antigravity UI & Memory
+
+Sync **only valid, active Codex client sessions** (never archived, subagent,
+headless `exec`/automation, or empty threads):
+
+### A. Automatic Shared-Workspace Bidirectional Sync & Silent Mirroring
+Whenever the **same workspace directory** exists on disk and is established in **both** Antigravity (`~/.gemini/config/projects/*.json` or `conversation_summaries`) and ChatGPT / Codex (`~/.codex/.codex-global-state.json` `local-projects` / workspace roots, `config.toml` `[projects.*]`, or active interactive `state_5.sqlite` threads), `codex-agy-bridge` automatically discovers and bidirectionally syncs it with **zero manual binding**:
+- **Symmetric Initial Pairing (Order-Independent)**: Whether the folder is opened in Antigravity first and ChatGPT hours later, or ChatGPT first and Antigravity later, as soon as both clients share the workspace directory, all valid top-level non-archived sessions (`>= 1` completed Q&A turn) from **both** clients pair and sync 1:1 automatically.
+- **Single-Client Isolation & Longest-Path Ownership**: Workspaces opened in only one client never auto-create clutter in the other client; nested projects (`parent` vs. `parent/child`) route strictly to the deepest matching Antigravity workspace.
+
+Manual CLI trigger (optional, for non-shared or explicit one-off sync):
+```bash
+node "$HOME/.gemini/config/plugins/codex-agy-bridge/bin/launch.mjs" --sync-lifecycle "<workspace_cwd>"
+```
+
+- **Silent Context-First Sync**: New Codex→Antigravity mirrors default to `--seed-mode silent` (empty idle conversations created instantaneously via `ConversationService/CreateConversation` without wasting an LLM turn). Full history & Codex delta turns are injected silently into model context (`systemMessage`) via `SessionStart` / `PreInvocation` hooks and transcripts archived at `~/.gemini/antigravity/codex-agy-bridge/transcripts/<thread_id>.md` (pass `--sync-to-agy "<cwd>" --seed-mode handoff` only if an explicit visible summary turn is desired).
+- **Bidirectional Session Lifecycle & Pure Undo Rollback Sync (`sync_session_lifecycle` / `⇄ 同步会话`)**:
+  - **Create**: New active Codex session → creates 1:1 silent Antigravity conversation; new non-mirror Antigravity conversation → creates 1:1 persistent Codex session via `codex app-server --stdio` (`thread/start`).
+  - **Rename**: Renaming a conversation on either Antigravity or Codex Desktop propagates to the other client (`UpdateConversation` / `thread/name/set`).
+  - **Archive / Delete**: Archiving, unarchiving, or deleting on either client mirrors cleanly (`codex archive`/`unarchive`/`delete` ↔ `UpdateConversation`/`DeleteConversation`).
+  - **Pure `"Undo to this point"` / `thread/revert` Sync**: Clicking `"Undo to this point"` in Antigravity or reverting turns in ChatGPT (even without sending a replacement message yet) immediately truncates/reverts the 1:1 partner session, `.db`, `transcript.jsonl`, `thread_history_1.sqlite`, and turn ledger in-place with zero UUID rotation.
+- **One-Click Switch & Sync Panel**: Open the `ChatGPT 开关` MCP App (`chatgpt_router_panel`) in the right pane or top toolbar to toggle a session between ChatGPT (Codex + original preset model) and Gemini, or click `⇄ 同步会话`.
+
+### B. Full-History Retrieval & Memory-Only Sync (`codex_sync_workspace`, `codex_read_thread`)
+When inspecting history on demand or updating shared memory without spawning UI threads:
+- Call MCP `codex_sync_workspace(cwd=..., agy_conversation_id=...)` with its
+  default strict filters (`include_archived=False`, `include_exec=False`,
+  `include_subagents=False`, `skip_empty=True`, `prune_stale=True`,
+  `bind_latest=True`), which also refreshes `transcripts/<thread_id>.md`.
+- For a quick read-only overview, call `workspace_brief(cwd=...)`.
+- To inspect any part of a Codex session across ALL segments (`.jsonl` + `.jsonl.zst`),
+  call `codex_read_thread(thread_id=..., turn_start=..., turn_end=..., query=..., last_n_turns=0)`
+  or read `~/.gemini/antigravity/codex-agy-bridge/transcripts/<thread_id>.md`
+  directly via `read_file`. Also use `codex_list_threads(cwd=...)` and `codex_read_memories(cwd=...)`.
+
+## 2. Delegate Coding Tasks to the Same Codex Thread & Preset Model
+
+When the user asks for code implementation, bug fixes, test runs, refactoring,
+or specifically asks to use ChatGPT/Codex for code:
+
+1. **Two Execution Modes (Streaming vs. Standard MCP Tool)**:
+   - **Live UI Streaming Mode (`--stream-run` via `run_command`)**:
+     Recommended whenever the user wants to watch Codex's live streaming
+     thoughts, progress updates, commands, and file edits scroll in real time
+     inside the Antigravity UI terminal box:
+     ```bash
+     node "$HOME/.gemini/config/plugins/codex-agy-bridge/bin/launch.mjs" --stream-run --cwd "<workspace>" --prompt "..."
+     ```
+     (`$ANTIGRAVITY_CONVERSATION_ID` is read automatically from the shell environment.)
+   - **Standard MCP Tool Mode (`codex_run`)**: Returns `final_reply` together
+     with `prior_codex_direct_turns`, `prior_codex_direct_markdown`,
+     `reasoning_steps`, `commands_run`, `file_changes`, `stream_timeline`,
+     `formatted_stream_markdown`, `live_stream_log`, and `usage`.
+     If the target thread is currently open in Codex Desktop (`active writer`),
+     `codex_run` automatically falls back to `codex queue` + live rollout
+     tailing (`used_queue_fallback: true`) and still returns `final_reply`.
+     - **CRITICAL**: Whenever `prior_codex_direct_markdown` is non-empty, ALWAYS
+       present those prior direct Codex Desktop turns verbatim above your
+       current `final_reply` so the user sees what they directly asked/received
+       in Codex Desktop inside this Antigravity window. Also present key
+       execution steps alongside `final_reply`.
+   - **Always pass `agy_conversation_id`** (the current Antigravity conversation
+     ID, or explicit `thread_id` if known) when calling `codex_run` so the call
+     routes to that conversation's exact 1:1 bound Codex thread.
+2. **Automatic Preset Model & Effort Inheritance**:
+   - `codex_run` automatically reads the target Codex thread's preset `model`
+     and `reasoning_effort` from `~/.codex/state_5.sqlite` and runs with that
+     exact model and reasoning effort unless you explicitly override them.
+   - Default sandbox is `workspace-write`.
+   - Pass `create_new=true` only when the user explicitly wants a brand-new
+     Codex thread, or `thread_id="..."` to target another Codex thread.
+3. **Live/Busy Codex Desktop Thread (`codex_queue`)**:
+   - If the target Codex Desktop session is currently busy or you want to
+     inject a follow-up directly into the Codex Desktop queue without running a
+     blocking `codex exec resume`, call `codex_queue(cwd=..., prompt=..., agy_conversation_id=...)`.
+4. **Code Review (`codex_review`)**:
+   - For Git diff reviews, use `codex_review`.
+5. Forward the user's question directly as-is (`prompt=<raw user question>`, `auto_inject_agy_context=false` by default — do not prepend verbose history wrappers or sync banners). Shared context is already synchronized quietly via hooks and persistent memories (`shared_memory_save`).
+
+### 2.B. Same-Turn Bilateral Collaboration via Ephemeral ChatGPT Subagent (`同轮双边协作 · 零持久化分叉/新建子会话`)
+
+When the user works inside an Antigravity conversation and asks, in **one turn**, for ChatGPT/Codex to take part of the work or produce a parallel version for comparison — e.g.
+"调用ChatGPT完成…", "ChatGPT也出一版介绍", "和ChatGPT对比…", "让ChatGPT负责X，你负责Y", coding / debugging / tests / verification,
+or explanation / writing / analysis / translation / polishing sub-tasks:
+
+1. **Launch a Collaborator Subagent (`invoke_subagent`)**:
+   - Call `invoke_subagent(TypeName="self", Role="ChatGPT Fork Collaborator", Prompt=...)`.
+   - The Prompt must contain: the user's full original request, the exact sub-task assigned to ChatGPT, what the mainline (you) is doing (to avoid overlap), and the call arguments `cwd`, `agy_conversation_id` (the **parent/main** conversation ID — never the subagent's own), and `thread_id` (if a 1:1 main thread already exists).
+   - After launching `invoke_subagent` (and completing any independent mainline work), **end your turn immediately** and wait for the real subagent wakeup — never role-play or fabricate `<SYSTEM_MESSAGE>` blocks.
+2. **Subagent calls `codex_fork_run` only**:
+   - **Bound Session (`ephemeral_fork` / `ephemeral_seeded`)**: When `agy_conversation_id` already has its own 1:1 Codex main thread, `codex_fork_run` forks that thread (`thread/fork {ephemeral: true}`), injects any unprojected Antigravity delta turns, and inherits its preset model / reasoning effort.
+   - **Turn-1 Brand-New Unbound Session (`ephemeral_fresh`)**: On Turn 1 of a brand-new Antigravity session before `Stop` Hook creates its 1:1 ChatGPT thread, `codex_fork_run` never hijacks workspace-default (`agy_conversation_id=''`) bindings from older sessions; instead it launches a zero-persistence `ephemeral_fresh` subagent (`thread/start {ephemeral: true, threadSource: "subagent"}`) inheriting default Codex config settings.
+   - While `in_progress == true`, immediately call again with the returned `fork_id` and `prompt="__AWAIT__"` until `status` is `completed` / `aborted` / `failed` (`"__ABORT__"` interrupts). Then verify `file_changes`, `commands_run`, `final_reply` and return a structured report.
+3. **Merge into ONE unified answer**:
+   - The mainline works on its own part in parallel, then merges the subagent's report into a single final reply (optionally labelled "ChatGPT 子会话贡献").
+   - The Antigravity `Stop` hook creates (on Turn 1) or updates the 1:1 ChatGPT main thread with **strictly** that single unified Q&A turn (`.jsonl` + `thread_history_1.sqlite` + `state_5.sqlite` + non-destructive IPC refresh).
+
+Guarantees:
+- Both `ephemeral_fork` and Turn-1 `ephemeral_fresh` sessions are **100% zero-persistence** (`persisted: false`, `main_thread_touched: false`, 0 `state_5` rows, 0 `.jsonl` rollouts, 0 `codex.db` sidebar entries, never mirrored by lifecycle Phase B).
+- **Hard Server-Side Guard (`routed_via_ephemeral_fork`)**: Even if a model ignores `PreInvocation` and calls `codex_run` (with or without `ephemeral=true`) or `codex_queue` inside an active `"gemini"`-mode Antigravity conversation (not `/chatgpt on` and not `/chatgpt <prompt>`), the MCP server automatically intercepts and executes it synchronously via an ephemeral fork and marks `fork_routed_agy_turn` so `Stop` Hook never drops the parent's unified comparison/merged answer as an echo.
+- Antigravity subagent conversations are ignored by every bridge hook (no `active_agy_conv` overwrite, no ingest, no mirrors).
+- **Never** call `codex_run` / `codex_queue` on the bound main thread for same-turn collaboration. Plain `codex_run` (§2) is reserved for `/chatgpt on`, `/chatgpt <prompt>`, or explicit standalone pass-through delegation.
+
+## 3. Share Persistent Memories Across Both Clients (`shared_memory_save`)
+
+Whenever either client establishes something both sides need—such as:
+
+- Architectural decisions, API contracts, file/module responsibilities
+- Paper/article terminology, claims, experimental metrics, or dataset splits
+- Cross-session project syntheses, user preferences, or known pitfalls
+
+Call `shared_memory_save` with `workspace=<cwd>`, `source_client="antigravity"`,
+concise `title`, `content`, `category`, and an optional `dedup_key` (for
+idempotent updates without creating duplicate rows). Both Antigravity and Codex
+read and write this same memory store.
+
+## 4. Full-Automatic Silent Context & Bilateral DB Sync
+
+Shared conversation context, memories, and session lifecycle stay synchronized automatically without cluttering chat UIs:
+
+- **Automatic `~/.codex` First-Launch Pairing**:
+  On first MCP `initialize` or `SessionStart`, the plugin non-destructively pairs `~/.codex/config.toml` and `~/.codex/hooks.json` so Codex Desktop/CLI automatically shares memories and bidirectional context deltas.
+- **Automatic Database, Lifecycle & Hash-Tracked Turn Sync**:
+  Antigravity hooks (`SessionStart`, `PreInvocation`, `Stop`), Codex hooks
+  (`UserPromptSubmit`, `Stop`), and `workspace_brief` keep `conversation_turn_ledger`,
+  `shared_memories`, `transcripts/<id>.md`, and session lifecycle (create/rename/archive/delete)
+  automatically synchronized across both clients, including detecting in-progress
+  Codex turns whose `content_hash` updates when finished.
+- **Silent Context Injection into Model Prompt (`systemMessage`)**:
+  Whenever Codex or Antigravity adds turns or shared memories, `SessionStart` /
+  `PreInvocation` / `UserPromptSubmit` hooks inject them silently into model context
+  without appending visible sync banners on every turn (only explicit `/chatgpt on|off|status`
+  mode switches display a UI confirmation card).
+
+## 5. Codex-Style Next-Step Suggestions (`codex_next_step_suggestions`)
+
+- `workspace_brief(cwd=...)`, `build_full_codex_handoff`, and Antigravity
+  `SessionStart`/`PreInvocation` hooks automatically read Codex Desktop's live
+  next-step suggestions from `~/.codex/ambient-suggestions/*/ambient-suggestions.json`.
+- When presenting follow-up suggestions at the end of a completed turn, surface concise, directly actionable `[1]` and `[2]` options aligned with the synchronized workspace state.

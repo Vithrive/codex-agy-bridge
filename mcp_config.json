@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "bridge": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/bin/launch.mjs"
+      ],
+      "env": {
+        "PYTHONUTF8": "1",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "CODEX_AGY_CLIENT": "antigravity",
+        "CODEX_AGY_DEFAULT_SANDBOX": "workspace-write",
+        "CODEX_AGY_MCP_SERVER_NAME": "codex-agy-bridge_bridge"
+      }
+    }
+  }
+}

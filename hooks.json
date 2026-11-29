@@ -1,0 +1,26 @@
+{
+  "codex-agy-bridge-auto-sync": {
+    "enabled": true,
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node bin/launch.mjs --agy-hook session-start",
+        "timeout": 10
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node bin/launch.mjs --agy-hook pre-invocation",
+        "timeout": 10
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node bin/launch.mjs --agy-hook stop",
+        "timeout": 10
+      }
+    ]
+  }
+}

@@ -1,0 +1,236 @@
+import fs from "node:fs";
+import path from "node:path";
+import { build } from "esbuild";
+
+const uiSrcDir = path.dirname(new URL(import.meta.url).pathname).replace(/^\/([A-Za-z]:)/, "$1");
+const rootDir = path.dirname(uiSrcDir);
+const outDir = path.join(rootDir, "ui");
+fs.mkdirSync(outDir, { recursive: true });
+
+const res = await build({
+  entryPoints: [path.join(uiSrcDir, "router.ts")],
+  bundle: true,
+  minify: true,
+  format: "iife",
+  write: false,
+  target: ["es2022"],
+});
+
+const bundledJs = res.outputFiles[0].text;
+const html = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ChatGPT ⇄ Gemini 开关</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 12px;
+    background: var(--color-background-primary, #ffffff);
+    color: var(--color-text-primary, #1f2328);
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+    font-size: 13px;
+    line-height: 1.45;
+  }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11.5px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--color-background-tertiary, rgba(127,127,127,0.12));
+  }
+  .header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .header-actions {
+    display: flex;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .title-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .title { font-weight: 600; font-size: 14px; }
+  .ver-badge {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: rgba(16, 163, 127, 0.14);
+    color: #0e8c6d;
+    border: 1px solid rgba(16, 163, 127, 0.28);
+  }
+  .upd-tag {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px;
+    color: var(--color-text-secondary, #656d76);
+  }
+  .sub { font-size: 11.5px; color: var(--color-text-secondary, #656d76); margin-top: 3px; }
+  .btn-ghost {
+    border: 1px solid var(--color-border-primary, rgba(127,127,127,0.28));
+    background: var(--color-background-secondary, transparent);
+    color: var(--color-text-primary, inherit);
+    border-radius: 6px;
+    padding: 4px 9px;
+    font-size: 12px;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .btn-ghost:hover:not(:disabled) { opacity: 0.85; }
+  .alert {
+    padding: 8px 10px;
+    border-radius: 8px;
+    margin-bottom: 10px;
+    background: var(--color-background-danger, rgba(220,38,38,0.12));
+    color: var(--color-text-danger, #b91c1c);
+    font-size: 12px;
+  }
+  .banner {
+    padding: 7px 10px;
+    border-radius: 8px;
+    margin-bottom: 10px;
+    background: var(--color-background-info, rgba(59,130,246,0.1));
+    color: var(--color-text-info, #1d4ed8);
+    font-size: 12px;
+  }
+  .card {
+    border: 1px solid var(--color-border-primary, rgba(127,127,127,0.25));
+    border-radius: 10px;
+    padding: 12px;
+    background: var(--color-background-secondary, rgba(127,127,127,0.05));
+    margin-bottom: 12px;
+  }
+  .card.is-gpt {
+    border-color: var(--color-border-success, #10a37f);
+    background: rgba(16, 163, 127, 0.08);
+  }
+  .hero-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-bottom: 8px;
+  }
+  .pill {
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+  }
+  .pill-gpt { background: #10a37f; color: #fff; }
+  .pill-gem { background: var(--color-background-tertiary, rgba(127,127,127,0.18)); color: var(--color-text-primary, inherit); }
+  .badge {
+    font-size: 11px;
+    color: var(--color-text-secondary, #656d76);
+  }
+  .hero-title { font-weight: 600; font-size: 14px; margin-bottom: 5px; }
+  .meta-line {
+    font-size: 11.5px;
+    color: var(--color-text-secondary, #656d76);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-bottom: 3px;
+  }
+  .hero-actions { margin-top: 10px; }
+  .btn-toggle {
+    width: 100%;
+    border: none;
+    border-radius: 8px;
+    padding: 9px 12px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: opacity 0.12s ease;
+  }
+  .btn-toggle:disabled { opacity: 0.6; cursor: wait; }
+  .btn-active-gem {
+    background: #10a37f;
+    color: #ffffff;
+  }
+  .btn-active-gpt {
+    background: var(--color-background-tertiary, rgba(127,127,127,0.2));
+    color: var(--color-text-primary, inherit);
+    border: 1px solid var(--color-border-primary, rgba(127,127,127,0.35));
+  }
+  .section-label {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--color-text-secondary, #656d76);
+    margin: 6px 0;
+  }
+  .list { display: flex; flex-direction: column; gap: 6px; }
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--color-border-secondary, rgba(127,127,127,0.2));
+    background: var(--color-background-secondary, rgba(127,127,127,0.03));
+  }
+  .row-current {
+    border-color: var(--color-ring-primary, #3b82f6);
+  }
+  .row-info { min-width: 0; flex: 1; }
+  .row-name {
+    font-weight: 500;
+    font-size: 12.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .cur-tag {
+    font-size: 10.5px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: rgba(59,130,246,0.14);
+    color: var(--color-text-info, #2563eb);
+    margin-left: 4px;
+  }
+  .row-sub {
+    font-size: 11px;
+    color: var(--color-text-secondary, #656d76);
+    margin-top: 2px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .row-btn {
+    border-radius: 6px;
+    padding: 5px 10px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    flex-shrink: 0;
+    border: none;
+  }
+  .row-btn-gem {
+    background: rgba(16, 163, 127, 0.14);
+    color: #0e8c6d;
+  }
+  .row-btn-gpt {
+    background: #10a37f;
+    color: #ffffff;
+  }
+  .muted { color: var(--color-text-secondary, #656d76); }
+  .small { font-size: 11.5px; margin-top: 4px; }
+</style>
+</head>
+<body>
+  <div id="app"></div>
+  <script>${bundledJs}<\/script>
+</body>
+</html>
+`;
+
+fs.writeFileSync(path.join(outDir, "router_app.html"), html, "utf8");
+console.log("Built ui/router_app.html:", Buffer.byteLength(html, "utf8"), "bytes");

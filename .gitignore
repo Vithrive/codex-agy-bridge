@@ -1,0 +1,33 @@
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node / UI build dependencies
+node_modules/
+ui_src/node_modules/
+npm-debug.log*
+
+# Runtime state (always stored externally in ~/.gemini/antigravity/codex-agy-bridge/)
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+*.db
+*.lock
+.watcher_singleton.lock
+.lifecycle_sync.lock
+.codex_bootstrap_stamp.json
+.python_runtime.json
+transcripts/
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+*.swp
+*~
+.idea/
+.vscode/

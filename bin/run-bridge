@@ -1,0 +1,48 @@
+#!/bin/sh
+# POSIX zero-hardcoded-path launcher for codex-agy-bridge (v4.0.0)
+set -eu
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+SERVER_PY="$SCRIPT_DIR/server.py"
+
+check_py() {
+  cand="$1"
+  if [ -z "$cand" ]; then
+    return 1
+  fi
+  if command -v "$cand" >/dev/null 2>&1 || [ -x "$cand" ]; then
+    "$cand" -B -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)' >/dev/null 2>&1
+    return $?
+  fi
+  return 1
+}
+
+PY_BIN=""
+if [ -n "${CODEX_AGY_PYTHON:-}" ] && check_py "$CODEX_AGY_PYTHON"; then
+  PY_BIN="$CODEX_AGY_PYTHON"
+else
+  for cand in \
+    python3 \
+    python \
+    /opt/homebrew/bin/python3 \
+    /usr/local/bin/python3 \
+    /opt/local/bin/python3 \
+    "${HOME:-}/.pyenv/shims/python3" \
+    "${HOME:-}/.local/bin/python3" \
+    /usr/bin/python3
+  do
+    if check_py "$cand"; then
+      PY_BIN="$cand"
+      break
+    fi
+  done
+fi
+
+if [ -z "$PY_BIN" ]; then
+  echo "[codex-agy-bridge] Error: Python 3.10+ not found. Set CODEX_AGY_PYTHON or install Python >= 3.10." >&2
+  exit 1
+fi
+
+export PYTHONUTF8="${PYTHONUTF8:-1}"
+export PYTHONDONTWRITEBYTECODE=1
+exec "$PY_BIN" -B -u "$SERVER_PY" "$@"

@@ -1,0 +1,20 @@
+{
+  "name": "codex-agy-bridge",
+  "displayName": "Codex ↔ Antigravity Bridge",
+  "version": "4.0.0",
+  "description": "Bidirectional session, context, and memory bridge between Antigravity (Gemini) and OpenAI Codex / ChatGPT Desktop — with 1:1 shared-workspace auto-sync, /chatgpt pass-through routing, and zero-persistence subagent collaboration. (Antigravity 与 ChatGPT/Codex 双向会话同步、静默记忆共享、/chatgpt 直通与同轮分叉协作插件)",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "/chatgpt status",
+    "打开 ChatGPT 开关面板，查看并同步当前工作区的双向会话状态",
+    "用最简单的方式分析当前方案，同时调用 ChatGPT 也出一版独立评审并汇总对比"
+  ],
+  "author": {
+    "name": "codex-agy-bridge contributors"
+  },
+  "homepage": "https://github.com/your-org/codex-agy-bridge",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/your-org/codex-agy-bridge.git"
+  }
+}

@@ -1,0 +1,152 @@
+# Codex ↔ Antigravity Bridge (`codex-agy-bridge` v4.0.0)
+
+<p align="center">
+  <img src="assets/logo.svg" width="112" height="112" alt="Codex Antigravity Bridge Logo" />
+</p>
+
+**双向会话、静默上下文与共享记忆桥接插件 | Bidirectional Session, Context & Memory Bridge between Google Antigravity (Gemini) and OpenAI Codex / ChatGPT Desktop**
+
+- **零第三方 Python 依赖 / Zero Third-Party Dependencies** (`Python >= 3.10` stdlib + `Node.js`)
+- **全平台原生支持 / Cross-Platform Native** (`Windows`, `macOS`, `Linux` — zero hardcoded paths)
+- **只读插件根目录隔离 / Read-Only Plugin Root Safe** (all SQLite/lock/transcript runtime state externalized to `~/.gemini/antigravity/codex-agy-bridge/`)
+- **首次启动无损自动配对 / Automatic Non-Destructive `~/.codex` Pairing** (`config.toml` & `hooks.json`)
+
+---
+
+## ✨ 核心特性 | Key Capabilities
+
+1. **共享工作区 1:1 自动双向会话同步 (Automatic Shared-Workspace 1:1 Lifecycle Sync)**
+   - 当同一项目目录同时在 Antigravity 与 ChatGPT / Codex Desktop 中建立后，无需手动绑定即可自动完成 1:1 会话配对（顺序无关）。
+   - 双向实时同步：**新建会话 (Create)**、**会话重命名 (Rename)**、**归档/取消归档 (Archive/Unarchive)** 与 **删除 (Delete)**。
+   - 单端隔离与最长路径归属保护：仅在一端打开的目录绝不在另一端制造噪音；父子嵌套工作区精准路由至最深匹配目录。
+
+2. **纯撤回即时回滚同步 (Pure `"Undo to this point"` / `thread/revert` Rollback Sync)**
+   - 在 Antigravity 点击 `"Undo to this point"` 或在 ChatGPT 撤回历史轮次时（即使尚未输入新问题），另一端的 1:1 绑定会话、账本与本地历史库自动原地截断对齐，零会话 UUID 漂移。
+
+3. **`/chatgpt` 会话级直通与图形化开关面板 (`/chatgpt` Pass-Through & MCP App Router UI)**
+   - `/chatgpt on`：开启本会话持久 ChatGPT (Codex) 直通模式，后续直接提问即自动沿用该 Codex 会话原预设模型与推理强度 (`reasoning_effort`) 作答。
+   - `/chatgpt off`（或 `/gemini`）：一键切回 Antigravity (Gemini) 原生模式。
+   - `/chatgpt status`：查看当前路由状态、绑定会话 ID 与预设模型。
+   - `/chatgpt <prompt>` / `/gemini <prompt>`：不改变持久模式的单轮临时路由。
+   - 内置 `ChatGPT 开关` MCP App 交互面板 (`chatgpt_router_panel`)：支持浅色/深色主题自适应、一键切换与 `⇄ 同步会话`。
+
+4. **同轮双边分叉协作与零持久化隔离 (Zero-Persistence Ephemeral Subagent Collaboration)**
+   - 在同一轮对话中说出“你自己介绍同时调用 ChatGPT 也出一版对比”或“让 ChatGPT 负责实现模块 X，你负责评审 Y”时，`PreInvocation` 自动引导启动 `ChatGPT Fork Collaborator` 子代理并调用 `codex_fork_run`。
+   - 已绑定会话采用 `ephemeral_fork` 完整继承上下文；新建会话首轮采用 `ephemeral_fresh` 零持久化独立启动；同时具备服务端硬拦截保护 (`routed_via_ephemeral_fork`)，**零侧边栏残留、零写锁冲突、合并为单一完整问答同步回主会话**。
+
+5. **跨客户端持久记忆与下一步建议同步 (Shared Persistent Memory & Ambient Suggestions)**
+   - 通过 `shared_memory_save` (`dedup_key` 幂等去重) 在双端共享架构决策、术语约定与实验结论，并自动读取 `~/.codex/ambient-suggestions` 辅助生成上下文契合的下一步建议。
+
+---
+
+## 🏗️ 架构总览 | Architecture
+
+```mermaid
+flowchart LR
+    subgraph AGY["Google Antigravity (Gemini)"]
+        AUI["Chat UI + Router MCP App"]
+        AHooks["Hooks: SessionStart / PreInvocation / Stop"]
+        AMCP["Plugin MCP: codex-agy-bridge_bridge"]
+    end
+
+    subgraph DATA["External Runtime Data (~/.gemini/antigravity/codex-agy-bridge/)"]
+        DB["bridge_state.sqlite (v400)"]
+        TR["transcripts/*.md"]
+    end
+
+    subgraph CODEX["OpenAI Codex CLI / ChatGPT Desktop (~/.codex)"]
+        CHooks["Hooks: UserPromptSubmit / Stop"]
+        CMCP["MCP: codex-agy-bridge"]
+        CState["state_5.sqlite + rollouts + IPC"]
+    end
+
+    AUI <--> AMCP
+    AHooks <--> DB
+    AMCP <--> DB
+    AMCP <--> TR
+    AMCP <-->|"codex exec / queue / app-server fork"| CState
+    CHooks <--> DB
+    CMCP <--> DB
+```
+
+---
+
+## 🚀 三种安装方式 | Three Installation Ways
+
+### 前置依赖 | Prerequisites
+- **Python `>= 3.10`**（仅使用标准库，无需 `pip install`）
+- **Node.js `>= 18`** 与 **OpenAI Codex CLI / ChatGPT Desktop**（`codex` 已登录可用）
+
+### 方式一：Antigravity 插件市场一键安装 | Option 1: Antigravity Marketplace (Recommended)
+1. 在 Antigravity 的 **Customizations → Plugins** 市场中搜索 **`Codex ↔ Antigravity Bridge`** (`codex-agy-bridge`) 并点击安装。
+2. 插件启用后首次触发 MCP `initialize` 或 `SessionStart` 时，会**自动无损配对** `~/.codex/config.toml` 与 `~/.codex/hooks.json`（完整保留已有模型源、注释与自定义 Hooks）。
+
+### 方式二：直接 `git clone` 到插件目录 | Option 2: Direct `git clone`
+```bash
+git clone https://github.com/your-org/codex-agy-bridge.git ~/.gemini/config/plugins/codex-agy-bridge
+```
+克隆完成后打开 Antigravity 即可自动发现加载（并在首次会话启动时自动完成 `~/.codex` 配对），也可在对话中点击 `[codex-agy-bridge](customization://codex-agy-bridge)` 管理开关状态。
+
+### 方式三：使用 `install.py` 安装与体检脚本 | Option 3: `install.py` CLI Helper
+```bash
+# 1. 环境体检（检查 Python >= 3.10、Node.js、Codex CLI 与插件包完整性）
+python install.py --doctor
+
+# 2. 复制安装至 ~/.gemini/config/plugins/codex-agy-bridge 并立即配对 ~/.codex
+python install.py
+```
+
+> **从旧版独立配置升级提示 (Migrating from Standalone Setup)**：
+> 如果此前在 `~/.gemini/config/mcp_config.json` 或 `~/.gemini/config/hooks.json` 中手动配置过旧版独立脚本，请在启用本插件前移除那两处的重复项，统一通过 `[codex-agy-bridge](customization://codex-agy-bridge)` 插件总开关管理生命周期。
+
+---
+
+## 🛠️ 常用斜杠命令与 MCP 工具 | Slash Commands & MCP Tools
+
+### 斜杠指令 | Slash Commands
+| 指令 / Command | 作用 / Behavior |
+| :--- | :--- |
+| `/chatgpt on` | 开启当前会话的 **ChatGPT (Codex) 持久直通模式**（自动沿用原预设模型与推理强度） |
+| `/chatgpt off` / `/gemini` | 退出直通模式，恢复由 Antigravity (Gemini) 原生作答 |
+| `/chatgpt status` | 查询当前会话的路由模式、1:1 绑定 Codex 会话 ID 与预设模型 |
+| `/chatgpt <prompt>` | 仅本轮临时直通转发给绑定的 ChatGPT (Codex) 会话作答 |
+| `/gemini <prompt>` | 在持久直通模式下，仅本轮临时交由 Gemini 作答 |
+
+### 核心 MCP 工具 | Key MCP Tools (`codex-agy-bridge_bridge`)
+- `chatgpt_router_panel` / `app_set_route_mode`：打开图形化 `ChatGPT 开关` 面板、切换会话直通状态或触发双向会话同步。
+- `workspace_brief`：只读获取当前工作区绑定的 Codex 会话、近期轮次、共享记忆与下一步建议摘要。
+- `codex_run` / `codex_queue` / `codex_review`：在 1:1 绑定的 Codex 会话上执行任务、队列投递或 Git 代码审查。
+- `codex_fork_run`：启动零持久化分叉/新建临时 ChatGPT 子会话，用于同轮双边协作与并行方案对比。
+- `codex_list_threads` / `codex_read_thread` / `codex_sync_workspace` / `sync_session_lifecycle`：跨分段读取完整历史与双向会话同步。
+- `shared_memory_save` / `shared_memory_list` / `codex_read_memories`：跨端持久共享记忆读写。
+
+---
+
+## ⚙️ 环境变量 | Environment Variables
+
+| 变量名 / Variable | 默认值 / Default | 说明 / Description |
+| :--- | :--- | :--- |
+| `CODEX_AGY_DATA_DIR` | `~/.gemini/antigravity/codex-agy-bridge` | 外部可写运行态目录（存放 `bridge_state.sqlite`、`transcripts/` 与锁文件） |
+| `CODEX_HOME` | `~/.codex` | Codex 配置与本地会话目录 |
+| `CODEX_AGY_PYTHON` | *(自动探测 Python >= 3.10)* | 显式指定运行桥接服务的 Python 解释器路径 |
+| `CODEX_CLI_PATH` | *(自动探测 `codex`)* | 显式指定 `codex` 可执行文件或入口脚本路径 |
+| `CODEX_AGY_DEFAULT_SANDBOX` | `workspace-write` | 默认沙箱级别 (`read-only` / `workspace-write` / `danger-full-access`) |
+| `CODEX_AGY_NO_AUTO_BOOTSTRAP` | `0` | 设为 `1` 时禁用首次启动自动配对 `~/.codex` |
+
+---
+
+## 🧹 干净卸载 | Clean Uninstall
+
+1. **清理 `~/.codex` 配对项与插件目录**（仅移除 `[mcp_servers.codex-agy-bridge]` 与 `--codex-hook` 条目，100% 保留你的其他 MCP 服务、注释与自定义 Hooks）：
+   ```bash
+   python install.py --uninstall
+   # 如需一并清理外部缓存数据库与归档转录文件，可附加 --purge-data：
+   python install.py --uninstall --purge-data
+   ```
+2. 若通过 Antigravity 插件市场安装，也可先运行 `python bin/server.py --uninstall-codex`，随后在 Antigravity 中打开 `[codex-agy-bridge](customization://codex-agy-bridge)` 点击 **Uninstall**。
+
+---
+
+## 📄 开源协议 | License
+
+Released under the [MIT License](./LICENSE).
