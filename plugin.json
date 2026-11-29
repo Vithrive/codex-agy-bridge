@@ -10,11 +10,12 @@
     "用最简单的方式分析当前方案，同时调用 ChatGPT 也出一版独立评审并汇总对比"
   ],
   "author": {
-    "name": "codex-agy-bridge contributors"
+    "name": "Vithrive",
+    "url": "https://github.com/Vithrive"
   },
-  "homepage": "https://github.com/your-org/codex-agy-bridge",
+  "homepage": "https://github.com/Vithrive/codex-agy-bridge",
   "repository": {
     "type": "git",
-    "url": "https://github.com/your-org/codex-agy-bridge.git"
+    "url": "https://github.com/Vithrive/codex-agy-bridge.git"
   }
 }

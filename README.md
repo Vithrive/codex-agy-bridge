@@ -83,7 +83,7 @@ flowchart LR
 
 ### 方式二：直接 `git clone` 到插件目录 | Option 2: Direct `git clone`
 ```bash
-git clone https://github.com/your-org/codex-agy-bridge.git ~/.gemini/config/plugins/codex-agy-bridge
+git clone https://github.com/Vithrive/codex-agy-bridge.git ~/.gemini/config/plugins/codex-agy-bridge
 ```
 克隆完成后打开 Antigravity 即可自动发现加载（并在首次会话启动时自动完成 `~/.codex` 配对），也可在对话中点击 `[codex-agy-bridge](customization://codex-agy-bridge)` 管理开关状态。
 

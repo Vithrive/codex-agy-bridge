@@ -84,6 +84,9 @@ FORBIDDEN_SUBSTRINGS_CASE_INSENSITIVE = (
     "01a2" + "1e17",
     "01a2" + "230c",
     "cc-" + "switch",
+    "github" + "_pat_",
+    "gh" + "p_",
+    "your-" + "org",
 )
 SHORT_UPPER_PROJECT_TOKEN = "AR" + "IS"
 SHORT_TOKEN_STANDALONE_RE = re.compile(
