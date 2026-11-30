@@ -1,4 +1,4 @@
-# Codex ↔ Antigravity Bridge (`codex-agy-bridge` v4.1.0)
+# Codex ↔ Antigravity Bridge (`codex-agy-bridge` v4.1.1)
 
 <p align="center">
   <img src="assets/logo.svg" width="112" height="112" alt="Codex Antigravity Bridge Logo" />
@@ -19,7 +19,7 @@
    - 当同一项目目录同时在 Antigravity 与 ChatGPT / Codex Desktop 中建立后，无需手动绑定即可自动完成 1:1 会话配对（顺序无关）。
    - 双向实时同步：**新建会话 (Create)**、**会话重命名 (Rename)**、**归档/取消归档 (Archive/Unarchive)** 与 **删除 (Delete)**。
    - **双端分支会话完整继承 (`v4.1.0`)**：Antigravity 内联 `Side question` 弹窗严格隔离不污染主会话，点击 `"Continue in a new conversation"` 晋升为正式会话时自动通过 `thread/fork` 创建带完整前序+侧问历史的 1:1 ChatGPT 会话；在 ChatGPT Desktop 点击 `"分支到新聊天"` (`Branch in new chat`) 时自动沿跨线程 `history_base` 祖先链切片并磁盘优先物化至 Antigravity。
-   - **跨工作区移动与移出项目保护 (`v4.1.0`)**：在 ChatGPT Desktop 将会话跨工作区拖拽/移动（含空闲态 `pending -> applied` 两阶段路由）或点击 `"Remove from project"` 时，自动无损解绑原工作区主会话（Antigravity 主端绝不误删/归档）并在目标共享工作区完整物化 1:1 镜像。
+   - **跨工作区原子迁移与移出项目保护 (`v4.1.1`)**：在 ChatGPT Desktop 将会话在两个共享工作区之间拖拽/移动（含空闲态 `pending -> applied` 两阶段路由）时，先刷入未同步轮次并在目标共享工作区完整物化 1:1 镜像，确认落盘后**原子移除原工作区旧副本**（真正移动而非复制）；移往未共享目录或 `"Remove from project"` 时则无损解绑保留原会话。
    - 单端隔离与最长路径归属保护：仅在一端打开的目录绝不在另一端制造噪音；父子嵌套工作区精准路由至最深匹配目录。
 
 2. **纯撤回即时回滚同步 (Pure `"Undo to this point"` / `thread/revert` Rollback Sync)**
@@ -52,7 +52,7 @@ flowchart LR
     end
 
     subgraph DATA["External Runtime Data (~/.gemini/antigravity/codex-agy-bridge/)"]
-        DB["bridge_state.sqlite (v410)"]
+        DB["bridge_state.sqlite (v411)"]
         TR["transcripts/*.md"]
     end
 

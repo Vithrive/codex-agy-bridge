@@ -70,8 +70,8 @@ if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 SERVER_NAME = "codex-agy-bridge"
-SERVER_VERSION = "4.1.0"
-BRIDGE_DB_SCHEMA_VERSION = 410
+SERVER_VERSION = "4.1.1"
+BRIDGE_DB_SCHEMA_VERSION = 411
 DEFAULT_PROTOCOL_VERSION = "2025-03-26"
 ROUTER_APP_URI = "ui://codex-agy-bridge/router.html"
 
@@ -14919,7 +14919,8 @@ def prune_bridge_storage(bridge_con: sqlite3.Connection, vacuum: bool = False) -
         for r in bridge_con.execute("SELECT source_client, session_id, updated_at FROM source_versions").fetchall()
         if (r["source_client"] in ("codex", "rollout_segs") and r["session_id"] not in keep_tids)
         or (r["source_client"] in ("antigravity", "agy_route_mode", "lifecycle_ignored_agy", "fork_routed_agy_turn", "agy_last_cmd_kind", "agy_fork_base_codex_idx") and r["session_id"] not in keep_cids)
-        or (r["source_client"] in ("codex_queue_inflight", "codex_moved_from_ws") and (now_ts() - int(r["updated_at"] or 0)) > 3600)
+        or (r["source_client"] == "codex_queue_inflight" and (now_ts() - int(r["updated_at"] or 0)) > 3600)
+        or (r["source_client"] == "codex_moved_from_ws" and (now_ts() - int(r["updated_at"] or 0)) > 86400)
     ]
     if sv_del:
         bridge_con.executemany("DELETE FROM source_versions WHERE source_client = ? AND session_id = ?", sv_del)
@@ -15361,6 +15362,157 @@ def sync_session_lifecycle(
         _LIFECYCLE_THREAD_LOCK.release()
 
 
+def _count_agy_conv_db_steps(cid: str) -> int:
+    clean_c = (cid or "").strip()
+    if not clean_c:
+        return 0
+    db_p = AGY_CONVERSATIONS_DIR / f"{clean_c}.db"
+    if not db_p.exists():
+        return 0
+    con_ro = open_ro_sqlite(db_p)
+    if not con_ro:
+        return 0
+    try:
+        row = con_ro.execute("SELECT COUNT(*) FROM steps").fetchone()
+        return int(row[0] or 0) if row else 0
+    except Exception:
+        return 0
+    finally:
+        con_ro.close()
+
+
+def _parse_moved_from_ws_marker(raw_marker: str) -> tuple[str, str, int]:
+    s = (raw_marker or "").strip()
+    if not s:
+        return ("", "", -1)
+    if s.startswith("{"):
+        try:
+            obj = json.loads(s)
+            if isinstance(obj, dict):
+                return (
+                    normalize_path(str(obj.get("from_ws") or "")),
+                    str(obj.get("old_agy_id") or "").strip(),
+                    int(obj.get("old_steps") if obj.get("old_steps") is not None else -1),
+                )
+        except Exception:
+            pass
+    return (normalize_path(s), "", -1)
+
+
+def _delete_agy_conversation_completely(
+    bridge_con: sqlite3.Connection,
+    old_agy_id: str,
+    old_ws_norm: str = "",
+    ls_addr: str = "",
+    tok: str = "",
+    sweep_ctx: dict[str, Any] | None = None,
+) -> bool:
+    """Delete an obsolete source-workspace Antigravity mirror after its Codex thread is confirmed materialized in a new shared workspace."""
+    global _ANN_DIR_SNAP_CACHE
+    cid = (old_agy_id or "").strip()
+    if not cid:
+        return False
+    still_owned = bridge_con.execute(
+        "SELECT 1 FROM agy_mirrors WHERE agy_conversation_id = ? LIMIT 1",
+        (cid,),
+    ).fetchone()
+    if still_owned is not None:
+        return False
+
+    if ls_addr and tok:
+        try:
+            _call_agy_ls_rpc("DeleteCascadeTrajectory", {"cascadeId": cid}, ls_addr, tok, timeout=5)
+        except Exception:
+            pass
+        try:
+            call_agy_conversation_service("DeleteConversation", {"conversationId": cid}, ls_addr, tok, timeout=8)
+        except Exception:
+            pass
+
+    for sfx in ("", "-wal", "-shm"):
+        p_db = AGY_CONVERSATIONS_DIR / f"{cid}.db{sfx}"
+        for _att in range(6):
+            try:
+                p_db.unlink(missing_ok=True)
+                break
+            except OSError:
+                time.sleep(0.04)
+
+    for p_aux in (AGY_ANNOTATIONS_DIR / f"{cid}.pbtxt", TRANSCRIPTS_DIR / f"agy_{cid}.md"):
+        try:
+            p_aux.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    brain_sub = AGY_BRAIN_DIR / cid
+    if brain_sub.exists():
+        for _att in range(4):
+            shutil.rmtree(brain_sub, ignore_errors=True)
+            if not brain_sub.exists():
+                break
+            time.sleep(0.04)
+
+    if AGY_SUMMARIES_DB.exists():
+        try:
+            con_sum_w = sqlite3.connect(str(AGY_SUMMARIES_DB), timeout=5.0)
+            try:
+                con_sum_w.execute("PRAGMA busy_timeout=5000")
+                con_sum_w.execute("DELETE FROM conversation_summaries WHERE conversation_id = ?", (cid,))
+                con_sum_w.execute("DELETE FROM conversations_fts WHERE conversation_id = ?", (cid,))
+                con_sum_w.commit()
+            finally:
+                con_sum_w.close()
+        except Exception as exc:
+            log_err(f"Warning: deleting moved source summary {cid} failed: {exc}")
+
+    bridge_con.execute("DELETE FROM session_bindings WHERE agy_conversation_id = ?", (cid,))
+    bridge_con.execute("DELETE FROM sync_watermarks WHERE target_session_id = ? OR source_session_id = ?", (cid, cid))
+    bridge_con.execute(
+        "DELETE FROM conversation_turn_ledger WHERE source_client = 'antigravity' AND session_id = ?",
+        (cid,),
+    )
+    bridge_con.execute(
+        "DELETE FROM source_versions WHERE session_id = ? AND source_client IN "
+        "('antigravity', 'agy_route_mode', 'lifecycle_ignored_agy', 'fork_routed_agy_turn', 'agy_last_cmd_kind', 'agy_fork_base_codex_idx')",
+        (cid,),
+    )
+    bridge_con.execute(
+        "DELETE FROM source_versions WHERE source_client = 'active_agy_conv' AND source_marker = ?",
+        (cid,),
+    )
+
+    _AGY_TRAJ_TYPE_CACHE.pop(cid, None)
+    _AGY_FORK_LINEAGE_CACHE.pop(cid, None)
+    _AGY_DB_STEP_TURNS_CACHE.pop(cid, None)
+    _PB_ANN_MEM_CACHE.pop(cid, None)
+    _ANN_DIR_SNAP_CACHE = None
+    _invalidate_agy_state_cache(cid, bump_ls=True)
+
+    if sweep_ctx is not None:
+        g_by_pid = sweep_ctx.get("global_ls_by_pid")
+        if isinstance(g_by_pid, dict):
+            for k_pid, c_list in list(g_by_pid.items()):
+                if isinstance(c_list, list):
+                    g_by_pid[k_pid] = [c for c in c_list if str(c.get("id") or "") != cid]
+        try:
+            sweep_ctx["agy_summaries"] = _load_agy_summaries_snapshot()
+        except Exception:
+            pass
+
+    ws_n = normalize_path(old_ws_norm)
+    if ws_n:
+        db_k = _bridge_db_key(bridge_con)
+        _LIFECYCLE_MEM_SIG_CACHE.pop((db_k, ws_n), None)
+        for ws_k in [k for k in _WS_SYNC_SIG_CACHE if len(k) >= 4 and k[0] == db_k and k[3] == ws_n]:
+            _WS_SYNC_SIG_CACHE.pop(ws_k, None)
+        bridge_con.execute(
+            "DELETE FROM source_versions WHERE source_client = 'lifecycle_watch_sig' AND session_id = ?",
+            (ws_n,),
+        )
+    bridge_con.commit()
+    return True
+
+
 def _detach_agy_mirror_for_moved_or_removed_codex(
     bridge_con: sqlite3.Connection,
     mr: dict[str, Any],
@@ -15388,6 +15540,7 @@ def _detach_agy_mirror_for_moved_or_removed_codex(
         except Exception as exc:
             log_err(f"Warning: flushing Antigravity turns before detaching moved thread {tid} failed: {exc}")
 
+    old_steps_cnt = _count_agy_conv_db_steps(old_agy_id) if old_agy_id else -1
     if old_agy_id and ls_addr and tok:
         cur_tags = list(ainfo.get("tags") or []) if ainfo is not None else list(_read_agy_annotation_pbtxt(old_agy_id).get("tags") or [])
         cleaned_tags = [tg for tg in cur_tags if tg not in ("codex-sync", "codex-detached") and not str(tg).startswith("codex:")]
@@ -15411,6 +15564,15 @@ def _detach_agy_mirror_for_moved_or_removed_codex(
                 "DELETE FROM session_bindings WHERE workspace_norm = ? AND (codex_thread_id = ? OR (? != '' AND agy_conversation_id = ?))",
                 (mr_ws, tid, old_agy_id, old_agy_id),
             )
+            moved_marker = json.dumps(
+                {
+                    "from_ws": mr_ws,
+                    "old_agy_id": old_agy_id,
+                    "old_steps": old_steps_cnt,
+                    "detached_at": ts_det,
+                },
+                ensure_ascii=False,
+            )
             bridge_con.execute(
                 """
                 INSERT INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at)
@@ -15419,7 +15581,7 @@ def _detach_agy_mirror_for_moved_or_removed_codex(
                     source_marker = excluded.source_marker,
                     updated_at = excluded.updated_at
                 """,
-                (tid, mr_ws, ts_det),
+                (tid, moved_marker, ts_det),
             )
         bridge_con.execute(
             "DELETE FROM sync_watermarks WHERE target_session_id = ? AND source_session_id = '__workspace__'",
@@ -16065,14 +16227,21 @@ def _sync_session_lifecycle_unlocked(
             if tid in fork_child_ids:
                 continue
             moved_from_ws = ""
+            moved_old_agy_id = ""
+            moved_old_steps = -1
             if tid in foreign_mirror_by_tid:
                 f_mr = foreign_mirror_by_tid.pop(tid)
-                moved_from_ws = str(f_mr.get("workspace_norm") or "")
+                moved_from_ws = normalize_path(str(f_mr.get("workspace_norm") or ""))
+                moved_old_agy_id = str(f_mr.get("agy_conversation_id") or "").strip()
                 _detach_agy_mirror_for_moved_or_removed_codex(
                     bridge_con, f_mr, ls_addr=ls_addr, tok=tok, flush_agy_turns=True
                 )
+                moved_old_steps = _count_agy_conv_db_steps(moved_old_agy_id) if moved_old_agy_id else -1
                 owned_tids.discard(tid)
-                owned_agy_ids.discard(str(f_mr.get("agy_conversation_id") or ""))
+                if moved_old_agy_id:
+                    owned_agy_ids.discard(moved_old_agy_id)
+                    if tag_to_conv_id.get(tid) == moved_old_agy_id:
+                        tag_to_conv_id.pop(tid, None)
             if tid in owned_tids:
                 continue
             if not moved_from_ws:
@@ -16080,8 +16249,14 @@ def _sync_session_lifecycle_unlocked(
                     "SELECT source_marker FROM source_versions WHERE source_client = 'codex_moved_from_ws' AND session_id = ?",
                     (tid,),
                 ).fetchone()
-                if m_sv and m_sv["source_marker"] and str(m_sv["source_marker"]) != ws_norm:
-                    moved_from_ws = str(m_sv["source_marker"])
+                if m_sv and m_sv["source_marker"]:
+                    p_ws, p_old_cid, p_old_steps = _parse_moved_from_ws_marker(str(m_sv["source_marker"]))
+                    if p_ws:
+                        moved_from_ws = p_ws
+                        moved_old_agy_id = p_old_cid
+                        moved_old_steps = p_old_steps
+                        if moved_old_agy_id and tag_to_conv_id.get(tid) == moved_old_agy_id:
+                            tag_to_conv_id.pop(tid, None)
             idx_t_name = str((session_index_map.get(tid) or {}).get("thread_name") or "").strip()
             raw_t_title = t["title"]
             if _is_placeholder_title(raw_t_title) and not _is_placeholder_title(idx_t_name):
@@ -16247,6 +16422,23 @@ def _sync_session_lifecycle_unlocked(
             owned_tids.add(tid)
             owned_agy_ids.add(new_cid)
             created_count += 1
+            deleted_old_cid = ""
+            if moved_old_agy_id and moved_old_agy_id != new_cid:
+                cur_old_steps = _count_agy_conv_db_steps(moved_old_agy_id)
+                old_diverged = moved_old_steps >= 0 and cur_old_steps > moved_old_steps
+                if not old_diverged and _delete_agy_conversation_completely(
+                    bridge_con,
+                    moved_old_agy_id,
+                    old_ws_norm=moved_from_ws,
+                    ls_addr=ls_addr,
+                    tok=tok,
+                    sweep_ctx=sweep_ctx,
+                ):
+                    deleted_old_cid = moved_old_agy_id
+                    ignored_agy_ids.discard(moved_old_agy_id)
+                    agy_by_id.pop(moved_old_agy_id, None)
+                    agy_info_by_id.pop(moved_old_agy_id, None)
+                    deleted_count += 1
             if moved_from_ws:
                 actions.append(
                     {
@@ -16254,6 +16446,7 @@ def _sync_session_lifecycle_unlocked(
                         "codex_thread_id": tid,
                         "from_workspace": moved_from_ws,
                         "agy_conversation_id": new_cid,
+                        "deleted_old_agy_conversation_id": deleted_old_cid,
                         "title": title,
                     }
                 )

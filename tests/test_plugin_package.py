@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Comprehensive zero-dependency QA & security audit suite for codex-agy-bridge v4.1.0 plugin package.
+"""Comprehensive zero-dependency QA & security audit suite for codex-agy-bridge v4.1.1 plugin package.
 
 Validates:
 1. Privacy & zero-hardcoded-path scan across the entire repository (including this test file),
    plus absence of runtime SQLite/lock/bytecode/transcript artifacts.
 2. Manifest (`plugin.json`), MCP config (`mcp_config.json`), lifecycle hooks (`hooks.json`),
    launcher line-endings/modes (`bin/run-bridge`, `bin/launch.mjs`, `bin/run-bridge.cmd`), and SVG logo.
-3. 100% read-only `PLUGIN_ROOT` enforcement and external `CODEX_AGY_DATA_DIR` SQLite (`user_version == 410`) isolation.
+3. 100% read-only `PLUGIN_ROOT` enforcement and external `CODEX_AGY_DATA_DIR` SQLite (`user_version == 411`) isolation.
 4. Sandboxed first-launch `~/.codex` auto-bootstrap (cold empty + rich pre-existing config/hooks),
    end-to-end paired ChatGPT hook & MCP execution, `<5ms` stamp cache fast path, `--uninstall-codex`,
    and full `install.py` (`install` -> `--doctor` -> `--uninstall`) lifecycle.
@@ -295,7 +295,7 @@ class Test02ManifestLauncherAndHookContracts(unittest.TestCase):
         self.assertEqual(unexpected, set(), f"Unsupported top-level keys in plugin.json: {unexpected}")
 
         self.assertEqual(data.get("name"), "codex-agy-bridge")
-        self.assertEqual(data.get("version"), "4.1.0")
+        self.assertEqual(data.get("version"), "4.1.1")
         self.assertTrue(str(data.get("displayName") or "").strip())
         self.assertTrue(str(data.get("description") or "").strip())
 
@@ -381,7 +381,7 @@ class Test02ManifestLauncherAndHookContracts(unittest.TestCase):
             by_id = {r["id"]: r for r in responses}
             init_res = by_id[1]["result"]
             self.assertEqual(init_res["serverInfo"]["name"], "codex-agy-bridge")
-            self.assertEqual(init_res["serverInfo"]["version"], "4.1.0")
+            self.assertEqual(init_res["serverInfo"]["version"], "4.1.1")
 
             tools = by_id[2]["result"]["tools"]
             tool_names = {t["name"] for t in tools}
@@ -401,7 +401,7 @@ class Test02ManifestLauncherAndHookContracts(unittest.TestCase):
 
             html_contents = by_id[4]["result"]["contents"]
             self.assertEqual(len(html_contents), 1)
-            self.assertIn("4.1.0", html_contents[0]["text"])
+            self.assertIn("4.1.1", html_contents[0]["text"])
             self.assertIn("<html", html_contents[0]["text"].lower())
 
     def test_hooks_json_contract_and_shell_execution(self) -> None:
@@ -547,7 +547,7 @@ class Test03ReadOnlyPluginRootAndDataDirIsolation(unittest.TestCase):
             con = sqlite3.connect(str(db_path))
             try:
                 user_ver = con.execute("PRAGMA user_version").fetchone()[0]
-                self.assertEqual(user_ver, 410)
+                self.assertEqual(user_ver, 411)
                 mem_count = con.execute(
                     "SELECT COUNT(*) FROM shared_memories WHERE dedup_key = 'audit-ro-check-1'"
                 ).fetchone()[0]
@@ -641,7 +641,7 @@ class Test04CodexBootstrapStampAndInstallerLifecycle(unittest.TestCase):
                 env=codex_mcp_env,
             )
             by_id = {r["id"]: r for r in codex_mcp_res}
-            self.assertEqual(by_id[10]["result"]["serverInfo"]["version"], "4.1.0")
+            self.assertEqual(by_id[10]["result"]["serverInfo"]["version"], "4.1.1")
             self.assertGreater(len(by_id[11]["result"]["tools"]), 5)
 
     def test_rich_preexisting_codex_home_surgical_upgrade_stamp_fastpath_and_uninstall(self) -> None:
@@ -852,7 +852,7 @@ class Test04CodexBootstrapStampAndInstallerLifecycle(unittest.TestCase):
             self.assertEqual(cp_doc.returncode, 0, cp_doc.stderr)
             doc_json = json.loads(cp_doc.stdout)
             self.assertTrue(doc_json["ok"])
-            self.assertEqual(doc_json["version"], "4.1.0")
+            self.assertEqual(doc_json["version"], "4.1.1")
             self.assertTrue(doc_json["checks"]["python"]["ok"])
             self.assertTrue(doc_json["checks"]["bundle"]["ok"])
             self.assertTrue(doc_json["checks"]["codex_home"]["has_config_toml"])
@@ -1362,6 +1362,45 @@ class Test06V41BranchLineageAndWorkspaceMoveSandbox(unittest.TestCase):
                     srv._resolve_codex_thread_effective_cwd(tid_projectless, str(ws_alpha)),
                     "",
                 )
+
+                # v4.1.1 structured moved-from-ws marker & atomic old-mirror cleanup check
+                conv_dir = paths["agy_home"] / "conversations"
+                brain_dir = paths["agy_home"] / "brain"
+                ann_dir = paths["agy_home"] / "annotations"
+                for d in (conv_dir, brain_dir, ann_dir):
+                    d.mkdir(parents=True, exist_ok=True)
+                srv.AGY_CONVERSATIONS_DIR = conv_dir
+                srv.AGY_BRAIN_DIR = brain_dir
+                srv.AGY_ANNOTATIONS_DIR = ann_dir
+                con_mv = srv.init_bridge_db()
+                try:
+                    old_cid = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+                    (conv_dir / f"{old_cid}.db").write_bytes(b"")
+                    (ann_dir / f"{old_cid}.pbtxt").write_text('title:"Old"\n', encoding="utf-8")
+                    (brain_dir / old_cid / ".system_generated" / "logs").mkdir(parents=True, exist_ok=True)
+                    con_mv.execute(
+                        "INSERT INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, title, synced_source_updated_at, created_at, updated_at) "
+                        "VALUES (?, ?, 'pid-a', ?, 'Old', 1, 1, 1)",
+                        (tid_pending, srv.normalize_path(str(ws_alpha)), old_cid),
+                    )
+                    con_mv.commit()
+                    mr_row = dict(con_mv.execute("SELECT * FROM agy_mirrors WHERE codex_thread_id = ?", (tid_pending,)).fetchone())
+                    srv._detach_agy_mirror_for_moved_or_removed_codex(con_mv, mr_row, flush_agy_turns=False)
+                    raw_mk = con_mv.execute(
+                        "SELECT source_marker FROM source_versions WHERE source_client = 'codex_moved_from_ws' AND session_id = ?",
+                        (tid_pending,),
+                    ).fetchone()["source_marker"]
+                    p_ws, p_cid, p_steps = srv._parse_moved_from_ws_marker(raw_mk)
+                    self.assertEqual(p_ws, srv.normalize_path(str(ws_alpha)))
+                    self.assertEqual(p_cid, old_cid)
+                    self.assertEqual(p_steps, 0)
+                    deleted_ok = srv._delete_agy_conversation_completely(con_mv, old_cid, old_ws_norm=p_ws)
+                    self.assertTrue(deleted_ok)
+                    self.assertFalse((conv_dir / f"{old_cid}.db").exists())
+                    self.assertFalse((ann_dir / f"{old_cid}.pbtxt").exists())
+                    self.assertFalse((brain_dir / old_cid).exists())
+                finally:
+                    con_mv.close()
             finally:
                 for k, v in prev_env.items():
                     if v is None:
