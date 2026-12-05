@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Comprehensive zero-dependency QA & security audit suite for codex-agy-bridge v4.1.1 plugin package.
+"""Comprehensive zero-dependency QA & security audit suite for codex-agy-bridge v4.1.2 plugin package.
 
 Validates:
 1. Privacy & zero-hardcoded-path scan across the entire repository (including this test file),
    plus absence of runtime SQLite/lock/bytecode/transcript artifacts.
 2. Manifest (`plugin.json`), MCP config (`mcp_config.json`), lifecycle hooks (`hooks.json`),
    launcher line-endings/modes (`bin/run-bridge`, `bin/launch.mjs`, `bin/run-bridge.cmd`), and SVG logo.
-3. 100% read-only `PLUGIN_ROOT` enforcement and external `CODEX_AGY_DATA_DIR` SQLite (`user_version == 411`) isolation.
+3. 100% read-only `PLUGIN_ROOT` enforcement and external `CODEX_AGY_DATA_DIR` SQLite (`user_version == 412`) isolation.
 4. Sandboxed first-launch `~/.codex` auto-bootstrap (cold empty + rich pre-existing config/hooks),
    end-to-end paired ChatGPT hook & MCP execution, `<5ms` stamp cache fast path, `--uninstall-codex`,
    and full `install.py` (`install` -> `--doctor` -> `--uninstall`) lifecycle.
@@ -295,7 +295,7 @@ class Test02ManifestLauncherAndHookContracts(unittest.TestCase):
         self.assertEqual(unexpected, set(), f"Unsupported top-level keys in plugin.json: {unexpected}")
 
         self.assertEqual(data.get("name"), "codex-agy-bridge")
-        self.assertEqual(data.get("version"), "4.1.1")
+        self.assertEqual(data.get("version"), "4.1.2")
         self.assertTrue(str(data.get("displayName") or "").strip())
         self.assertTrue(str(data.get("description") or "").strip())
 
@@ -381,7 +381,7 @@ class Test02ManifestLauncherAndHookContracts(unittest.TestCase):
             by_id = {r["id"]: r for r in responses}
             init_res = by_id[1]["result"]
             self.assertEqual(init_res["serverInfo"]["name"], "codex-agy-bridge")
-            self.assertEqual(init_res["serverInfo"]["version"], "4.1.1")
+            self.assertEqual(init_res["serverInfo"]["version"], "4.1.2")
 
             tools = by_id[2]["result"]["tools"]
             tool_names = {t["name"] for t in tools}
@@ -401,7 +401,7 @@ class Test02ManifestLauncherAndHookContracts(unittest.TestCase):
 
             html_contents = by_id[4]["result"]["contents"]
             self.assertEqual(len(html_contents), 1)
-            self.assertIn("4.1.1", html_contents[0]["text"])
+            self.assertIn("4.1.2", html_contents[0]["text"])
             self.assertIn("<html", html_contents[0]["text"].lower())
 
     def test_hooks_json_contract_and_shell_execution(self) -> None:
@@ -547,7 +547,7 @@ class Test03ReadOnlyPluginRootAndDataDirIsolation(unittest.TestCase):
             con = sqlite3.connect(str(db_path))
             try:
                 user_ver = con.execute("PRAGMA user_version").fetchone()[0]
-                self.assertEqual(user_ver, 411)
+                self.assertEqual(user_ver, 412)
                 mem_count = con.execute(
                     "SELECT COUNT(*) FROM shared_memories WHERE dedup_key = 'audit-ro-check-1'"
                 ).fetchone()[0]
@@ -641,7 +641,7 @@ class Test04CodexBootstrapStampAndInstallerLifecycle(unittest.TestCase):
                 env=codex_mcp_env,
             )
             by_id = {r["id"]: r for r in codex_mcp_res}
-            self.assertEqual(by_id[10]["result"]["serverInfo"]["version"], "4.1.1")
+            self.assertEqual(by_id[10]["result"]["serverInfo"]["version"], "4.1.2")
             self.assertGreater(len(by_id[11]["result"]["tools"]), 5)
 
     def test_rich_preexisting_codex_home_surgical_upgrade_stamp_fastpath_and_uninstall(self) -> None:
@@ -852,7 +852,7 @@ class Test04CodexBootstrapStampAndInstallerLifecycle(unittest.TestCase):
             self.assertEqual(cp_doc.returncode, 0, cp_doc.stderr)
             doc_json = json.loads(cp_doc.stdout)
             self.assertTrue(doc_json["ok"])
-            self.assertEqual(doc_json["version"], "4.1.1")
+            self.assertEqual(doc_json["version"], "4.1.2")
             self.assertTrue(doc_json["checks"]["python"]["ok"])
             self.assertTrue(doc_json["checks"]["bundle"]["ok"])
             self.assertTrue(doc_json["checks"]["codex_home"]["has_config_toml"])
@@ -1401,6 +1401,169 @@ class Test06V41BranchLineageAndWorkspaceMoveSandbox(unittest.TestCase):
                     self.assertFalse((brain_dir / old_cid).exists())
                 finally:
                     con_mv.close()
+            finally:
+                for k, v in prev_env.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+
+
+class Test07V412ForkModelEffortNotices(unittest.TestCase):
+    """7. v4.1.2: one-sentence model / reasoning-effort reminders around the ChatGPT ephemeral sub-session (`codex_fork_run`)."""
+
+    def test_hook_records_model_parser_instruction_and_sandboxed_fork_notices(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            env, paths = _make_sandbox_env(Path(td))
+            prev_env = {k: os.environ.get(k) for k in env}
+            try:
+                os.environ.update(env)
+                spec = importlib.util.spec_from_file_location("bridge_srv_v412_notice_test", str(SERVER_PY))
+                assert spec and spec.loader
+                srv = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(srv)
+                self.assertEqual(srv.SERVER_VERSION, "4.1.2")
+                self.assertEqual(srv.BRIDGE_DB_SCHEMA_VERSION, 412)
+
+                # (a) modelName parser
+                resolve = srv._resolve_agy_session_model_and_effort
+                for raw, exp in (
+                    ("gemini-4-carbon-high", ("Gemini 4 Carbon", "high")),
+                    ("claude-opus-5-5-medium", ("Claude Opus 5.5", "medium")),
+                    ("gemini-4-hydrogen-xhigh", ("Gemini 4 Hydrogen", "xhigh")),
+                    ("gemini-3.8-flash-low", ("Gemini 3.8 Flash", "low")),
+                    ("gpt-oss-120b-medium", ("GPT OSS 120B", "medium")),
+                    ("auto", ("auto", "auto")),
+                ):
+                    self.assertEqual(resolve(None, "", raw), (*exp, raw))
+                self.assertEqual(resolve(None, "", ""), ("Antigravity 默认模型", "default", ""))
+
+                ws_dir = paths["workspace"]
+                ws_dir.mkdir(parents=True, exist_ok=True)
+                con = srv.init_bridge_db()
+                try:
+                    self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 412)
+                    cid = "c0ffee00-0000-4000-8000-000000000412"
+                    # (b) pre-invocation hook records `agy_conv_model` and the bilateral instruction carries both 1-sentence rules
+                    res_h = srv.run_agy_hook(
+                        con,
+                        "pre-invocation",
+                        payload={
+                            "conversationId": cid,
+                            "modelName": "gemini-4-carbon-high",
+                            "workspacePaths": [str(ws_dir)],
+                            "invocationNum": 1,
+                            "lastUserInput": "让ChatGPT负责检查脚本，你负责总结",
+                        },
+                    )
+                    row = con.execute(
+                        "SELECT source_marker FROM source_versions WHERE source_client = 'agy_conv_model' AND session_id = ?",
+                        (cid,),
+                    ).fetchone()
+                    self.assertIsNotNone(row)
+                    self.assertEqual(row[0], "gemini-4-carbon-high")
+                    self.assertEqual(resolve(con, cid), ("Gemini 4 Carbon", "high", "gemini-4-carbon-high"))
+                    inst = srv._build_bilateral_collaboration_instruction(
+                        str(ws_dir), cid, "", {}, agy_model_info=resolve(con, cid)
+                    )
+                    for needle in (
+                        "当前 Antigravity 主会话模型: `Gemini 4 Carbon`（推理强度 `high`）",
+                        "协同提示：当前调用你的 Antigravity 主会话正在使用模型 `Gemini 4 Carbon`，推理强度 `high`。",
+                        'agy_model="gemini-4-carbon-high"',
+                        "报告首行必须用一句话",
+                        "model_effort_notice",
+                        "resolved_model",
+                        "一句话",
+                    ):
+                        self.assertIn(needle, inst)
+                    if res_h:
+                        msg = res_h["injectSteps"][0]["systemMessage"]["systemMessage"]
+                        self.assertIn("Gemini 4 Carbon", msg)
+                        self.assertIn("model_effort_notice", msg)
+
+                    # (c) sandboxed codex_fork_run (fake app-server RPC) -> Reading A + Reading B notices
+                    calls: list[tuple[str, dict]] = []
+
+                    def fake_start(self_s) -> None:
+                        return None
+
+                    def fake_rpc(self_s, method, params=None, timeout=45.0):
+                        calls.append((method, dict(params or {})))
+                        if method in ("thread/fork", "thread/start"):
+                            return {"thread": {"id": f"child-{len(calls)}", "ephemeral": True, "path": None},
+                                    "model": "gpt-5.5", "reasoningEffort": "medium"}
+                        if method == "turn/start":
+                            with self_s._cv:
+                                self_s.agent_messages.append("FAKE_FORK_OK")
+                                self_s.status = "completed"
+                            return {"turn": {"id": "turn-1"}}
+                        return {}
+
+                    orig_start, orig_rpc = srv._CodexForkSession.start, srv._CodexForkSession.rpc
+                    srv._CodexForkSession.start = fake_start
+                    srv._CodexForkSession.rpc = fake_rpc
+                    try:
+                        snap = srv.codex_fork_run(
+                            con, cwd=str(ws_dir), prompt="do it", agy_conversation_id=cid,
+                            thread_id="11111111-1111-4111-8111-111111111111", timeout_seconds=5,
+                        )
+                        snap_fresh = srv.codex_fork_run(
+                            con, cwd=str(ws_dir), prompt="fresh", agy_conversation_id="unbound-cid-412",
+                            agy_model="claude-opus-5-5-medium", reasoning_effort="low", timeout_seconds=5,
+                        )
+                    finally:
+                        srv._CodexForkSession.start, srv._CodexForkSession.rpc = orig_start, orig_rpc
+                    peer = "协同提示：当前调用你的 Antigravity 主会话正在使用模型 `Gemini 4 Carbon`，推理强度 `high`。"
+                    fork_p = [p for m, p in calls if m == "thread/fork"]
+                    start_p = [p for m, p in calls if m == "thread/start"]
+                    self.assertEqual(len(fork_p), 1)
+                    self.assertIn(peer, fork_p[0]["developerInstructions"])
+                    self.assertEqual(len(start_p), 1)
+                    self.assertIn("`Claude Opus 5.5`，推理强度 `medium`", start_p[0]["developerInstructions"])
+                    self.assertEqual(snap["status"], "completed")
+                    self.assertEqual((snap["agy_main_model"], snap["agy_main_effort"]), ("Gemini 4 Carbon", "high"))
+                    self.assertEqual(snap["agy_peer_notice"], peer)
+                    self.assertEqual((snap["resolved_model"], snap["resolved_effort"]), ("gpt-5.5", "medium"))
+                    self.assertEqual(
+                        snap["model_effort_notice"],
+                        "本次协作模型信息：Antigravity 主会话使用 `Gemini 4 Carbon`（推理强度：`high`），"
+                        "ChatGPT 临时子会话使用 `gpt-5.5`（推理强度：`medium`）。",
+                    )
+                    self.assertEqual(snap_fresh["mode"], "ephemeral_fresh")
+                    self.assertEqual((snap_fresh["agy_main_model"], snap_fresh["agy_main_effort"]), ("Claude Opus 5.5", "medium"))
+                    self.assertEqual(snap_fresh["resolved_effort"], "low")
+                    self.assertIn("ChatGPT 临时子会话使用 `gpt-5.5`（推理强度：`low`）", snap_fresh["model_effort_notice"])
+                    self.assertFalse(srv._FORK_SESSIONS)
+
+                    # (d) server-side interception keeps / fills the notices
+                    seen_kwargs: dict = {}
+
+                    def fake_fork_run(bcon, **kw):
+                        seen_kwargs.update(kw)
+                        return {"ok": True, "status": "completed", "in_progress": False, "fork_id": "f-412",
+                                "resolved_model": "gpt-5.5", "resolved_effort": "low", "final_reply": "ok"}
+
+                    orig_fr = srv.codex_fork_run
+                    srv.codex_fork_run = fake_fork_run
+                    try:
+                        out = srv._maybe_intercept_codex_mutation_via_fork(
+                            "codex_run",
+                            {"cwd": str(ws_dir), "prompt": "x", "ephemeral": True, "agy_model": "gemini-4-neon-low"},
+                            con,
+                        )
+                    finally:
+                        srv.codex_fork_run = orig_fr
+                    self.assertIsNotNone(out)
+                    self.assertEqual(seen_kwargs.get("agy_model"), "gemini-4-neon-low")
+                    self.assertEqual((out["agy_main_model"], out["agy_main_effort"]), ("Gemini 4 Neon", "low"))
+                    self.assertIn("ChatGPT 临时子会话使用 `gpt-5.5`（推理强度：`low`）", out["model_effort_notice"])
+
+                    tools_def = {t["name"]: t for t in srv.get_tool_definitions()}
+                    props = tools_def["codex_fork_run"]["inputSchema"]["properties"]
+                    self.assertIn("agy_model", props)
+                    self.assertIn("agy_reasoning_effort", props)
+                finally:
+                    con.close()
             finally:
                 for k, v in prev_env.items():
                     if v is None:

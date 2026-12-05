@@ -1,4 +1,4 @@
-# Codex ↔ Antigravity Bridge (`codex-agy-bridge` v4.1.1)
+# Codex ↔ Antigravity Bridge (`codex-agy-bridge` v4.1.2)
 
 <p align="center">
   <img src="assets/logo.svg" width="112" height="112" alt="Codex Antigravity Bridge Logo" />
@@ -35,6 +35,7 @@
 4. **同轮双边分叉协作与零持久化隔离 (Zero-Persistence Ephemeral Subagent Collaboration)**
    - 在同一轮对话中说出“你自己介绍同时调用 ChatGPT 也出一版对比”或“让 ChatGPT 负责实现模块 X，你负责评审 Y”时，`PreInvocation` 自动引导启动 `ChatGPT Fork Collaborator` 子代理并调用 `codex_fork_run`。
    - 已绑定会话采用 `ephemeral_fork` 完整继承上下文；新建会话首轮采用 `ephemeral_fresh` 零持久化独立启动；同时具备服务端硬拦截保护 (`routed_via_ephemeral_fork`)，**零侧边栏残留、零写锁冲突、合并为单一完整问答同步回主会话**。
+   - **双向模型一句话提醒 (`v4.1.2`)**：调用 ChatGPT 临时子会话时，自动用一句话告知 ChatGPT 当前 Antigravity 主会话所用的模型与推理强度（`agy_peer_notice`，来自 Hook 记录的 `modelName`）；返回结果附带 `model_effort_notice`，子代理报告与主会话最终回答各用一句话提醒双方（Antigravity 主会话 / ChatGPT 临时子会话）各自的模型与推理强度。
 
 5. **跨客户端持久记忆与下一步建议同步 (Shared Persistent Memory & Ambient Suggestions)**
    - 通过 `shared_memory_save` (`dedup_key` 幂等去重) 在双端共享架构决策、术语约定与实验结论，并自动读取 `~/.codex/ambient-suggestions` 辅助生成上下文契合的下一步建议。

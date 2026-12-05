@@ -70,8 +70,8 @@ if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 SERVER_NAME = "codex-agy-bridge"
-SERVER_VERSION = "4.1.1"
-BRIDGE_DB_SCHEMA_VERSION = 411
+SERVER_VERSION = "4.1.2"
+BRIDGE_DB_SCHEMA_VERSION = 412
 DEFAULT_PROTOCOL_VERSION = "2025-03-26"
 ROUTER_APP_URI = "ui://codex-agy-bridge/router.html"
 
@@ -11176,7 +11176,10 @@ def get_tool_definitions() -> list[dict[str, Any]]:
                         "a subagent (`invoke_subagent`, Role='ChatGPT Fork Collaborator'). If the result has `in_progress=true`, "
                         "call again with `prompt='__AWAIT__'` and the returned `fork_id` until `status` is `completed`/`aborted`/"
                         "`failed` (`'__ABORT__'` interrupts). The parent merges `final_reply` into ONE unified answer; the Stop "
-                        "hook then syncs that single unified Q&A turn into the ChatGPT main thread."
+                        "hook then syncs that single unified Q&A turn into the ChatGPT main thread. The child is told in one "
+                        "sentence which model/effort the Antigravity main session uses (`agy_peer_notice`), and the result's "
+                        "`model_effort_notice` is the one-sentence reminder (both sides' model + reasoning effort) that the "
+                        "subagent report and the parent's merged reply must include."
                     ),
                     "inputSchema": {
                         "type": "object",
@@ -11193,6 +11196,8 @@ def get_tool_definitions() -> list[dict[str, Any]]:
                             },
                             "model": {"type": "string", "description": "Optional model override (defaults to the main thread preset)."},
                             "reasoning_effort": {"type": "string", "description": "Optional reasoning effort override (defaults to the main thread preset)."},
+                            "agy_model": {"type": "string", "description": "Optional: the Antigravity MAIN session's current model id (e.g. `gemini-4-carbon-high`); auto-filled from agy_conversation_id when omitted. Told to ChatGPT in one sentence."},
+                            "agy_reasoning_effort": {"type": "string", "description": "Optional: the Antigravity MAIN session's reasoning effort (e.g. `high`); parsed from agy_model / auto-filled when omitted."},
                             "timeout_seconds": {"type": "integer", "default": 110, "description": "Heartbeat window per call (<=115s)."},
                             "inject_agy_delta": {"type": "boolean", "default": True, "description": "Inject completed Antigravity turns not yet projected into the main thread."},
                         },
@@ -11647,6 +11652,8 @@ def handle_tool_call(name: str, args: dict[str, Any], bridge_con: sqlite3.Connec
             reasoning_effort=args.get("reasoning_effort"),
             timeout_seconds=int(args.get("timeout_seconds", 110)),
             inject_agy_delta=bool(args.get("inject_agy_delta", True)),
+            agy_model=args.get("agy_model"),
+            agy_reasoning_effort=args.get("agy_reasoning_effort"),
         )
         return json.dumps(res, ensure_ascii=False, indent=2)
 
@@ -11829,6 +11836,8 @@ def _maybe_intercept_codex_mutation_via_fork(
         reasoning_effort=args.get("reasoning_effort") if name == "codex_run" else None,
         timeout_seconds=first_wait,
         inject_agy_delta=True,
+        agy_model=args.get("agy_model"),
+        agy_reasoning_effort=args.get("agy_reasoning_effort"),
     )
     fid = str(snap.get("fork_id") or "")
     while snap.get("in_progress") and fid and time.monotonic() < deadline:
@@ -11864,6 +11873,20 @@ def _maybe_intercept_codex_mutation_via_fork(
     out_snap.setdefault("model", out_snap.get("resolved_model") or "")
     out_snap.setdefault("reasoning_effort", out_snap.get("resolved_effort") or "")
     out_snap.setdefault("stdout", out_snap.get("final_reply") or "")
+    if not out_snap.get("agy_main_model") or not out_snap.get("model_effort_notice"):
+        i_m, i_e, _i_raw = _resolve_agy_session_model_and_effort(
+            bridge_con, eff_agy_id, str(args.get("agy_model") or ""), str(args.get("agy_reasoning_effort") or "")
+        )
+        out_snap.setdefault("agy_main_model", i_m)
+        out_snap.setdefault("agy_main_effort", i_e)
+        out_snap.setdefault("agy_peer_notice", _build_agy_peer_notice(i_m, i_e))
+        if not out_snap.get("model_effort_notice"):
+            out_snap["model_effort_notice"] = _build_model_effort_notice(
+                str(out_snap.get("agy_main_model") or i_m),
+                str(out_snap.get("agy_main_effort") or i_e),
+                str(out_snap.get("resolved_model") or out_snap.get("model") or ""),
+                str(out_snap.get("resolved_effort") or out_snap.get("reasoning_effort") or ""),
+            )
     if eff_agy_id:
         ts_fr = now_ts()
         bridge_con.execute(
@@ -12466,6 +12489,9 @@ class _CodexForkSession:
         self.persisted = False
         self.resolved_model = ""
         self.resolved_effort = ""
+        self.agy_main_model = ""
+        self.agy_main_effort = ""
+        self.agy_peer_notice = ""
         self.injected_delta_turns = 0
         self.agent_messages: list[str] = []
         self.file_changes: list[str] = []
@@ -12670,6 +12696,12 @@ class _CodexForkSession:
             "elapsed_s": round(time.time() - self.created_at, 1),
             "resolved_model": self.resolved_model,
             "resolved_effort": self.resolved_effort,
+            "agy_main_model": self.agy_main_model,
+            "agy_main_effort": self.agy_main_effort,
+            "agy_peer_notice": self.agy_peer_notice,
+            "model_effort_notice": _build_model_effort_notice(
+                self.agy_main_model, self.agy_main_effort, self.resolved_model, self.resolved_effort
+            ),
             "injected_delta_turns": self.injected_delta_turns,
             "final_reply": self.agent_messages[-1] if self.agent_messages else "",
             "agent_messages": self.agent_messages[-6:],
@@ -12712,11 +12744,13 @@ _FORK_DEV_INSTRUCTIONS = (
     "你是主会话 {main_tid} 的临时分叉子代理（ChatGPT Fork Collaborator），由 Antigravity 在同一轮对话中调度协作。"
     "你继承了主会话的全部历史上下文。只完成本轮下发的子任务，并给出结构化结论（改动文件、执行命令、验证结果、未决风险）。"
     "不要向用户提问或请求批准；你的输出会由 Antigravity 汇总进主会话本轮的统一回答。"
+    "{agy_peer_notice}"
 )
 _FORK_FRESH_DEV_INSTRUCTIONS = (
     "你是当前新建会话 {agy_label} 的零持久化临时子代理（ChatGPT Ephemeral Collaborator），由 Antigravity 在首轮对话中调度协作。"
     "只完成本轮下发的子任务，并给出清晰结论（若有改动文件、执行命令、验证结果一并说明）。"
     "不要向用户提问或请求批准；你的输出会由 Antigravity 汇总进主会话的统一回答。"
+    "{agy_peer_notice}"
 )
 _TOML_TOP_MODEL_RE = re.compile(r'^model\s*=\s*["\']([^"\']+)["\']\s*$')
 _TOML_TOP_EFFORT_RE = re.compile(r'^model_reasoning_effort\s*=\s*["\']([^"\']+)["\']\s*$')
@@ -12755,6 +12789,161 @@ def _read_codex_default_config_preset() -> dict[str, str]:
         if m_e:
             out_fb["reasoning_effort"] = m_e.group(1).strip()
     return out_fb
+
+
+# ---------------------------------------------------------------------------
+# v4.1.2: Antigravity main-session model / reasoning-effort awareness for ChatGPT ephemeral sub-sessions
+# ---------------------------------------------------------------------------
+_AGY_EFFORT_SUFFIX_RE = re.compile(r"^(?P<base>.+?)-(?P<effort>xhigh|high|medium|low|minimal)$", re.IGNORECASE)
+_AGY_MODEL_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._\-]*$")
+_AGY_DB_MODEL_TOKEN_RE = re.compile(rb"(?<![A-Za-z0-9_.\-])((?:gemini|claude|gpt|o[134])-[a-z0-9.\-]{1,48}[a-z0-9])(?![A-Za-z0-9_.\-])")
+_AGY_MODEL_TOKEN_UPPER = {"gpt": "GPT", "oss": "OSS", "ai": "AI", "xl": "XL"}
+_AGY_DEFAULT_MODEL_LABEL = "Antigravity 默认模型"
+
+
+def _humanize_agy_model_id(base_id: str) -> str:
+    """`gemini-4-carbon` -> `Gemini 4 Carbon`, `claude-opus-5-5` -> `Claude Opus 5.5`, `gpt-oss-120b` -> `GPT OSS 120B`."""
+    b = (base_id or "").strip()
+    if not b or not _AGY_MODEL_ID_RE.match(b):
+        return b
+    toks = [t for t in b.split("-") if t]
+    merged: list[str] = []
+    for t in toks:
+        if t.isdigit() and len(t) <= 2 and merged and merged[-1].replace(".", "").isdigit() and len(merged[-1].split(".")[-1]) <= 2:
+            merged[-1] = f"{merged[-1]}.{t}"
+        else:
+            merged.append(t)
+    out: list[str] = []
+    for t in merged:
+        low = t.lower()
+        if low in _AGY_MODEL_TOKEN_UPPER:
+            out.append(_AGY_MODEL_TOKEN_UPPER[low])
+        elif t[0].isdigit():
+            out.append(t.upper())
+        else:
+            out.append(t[:1].upper() + t[1:])
+    return " ".join(out)
+
+
+def _parse_agy_model_effort(raw_model: str) -> tuple[str, str]:
+    """Split an Antigravity `modelName` (`gemini-4-carbon-high`) into (`Gemini 4 Carbon`, `high`); effort '' if absent."""
+    r = (raw_model or "").strip()
+    if not r:
+        return "", ""
+    if r.lower() == "auto":
+        return "auto", "auto"
+    m = _AGY_EFFORT_SUFFIX_RE.match(r)
+    if m and _AGY_MODEL_ID_RE.match(r.lower()):
+        return _humanize_agy_model_id(m.group("base").lower()), m.group("effort").lower()
+    return _humanize_agy_model_id(r), ""
+
+
+def _read_agy_conv_db_model(agy_cid: str) -> str:
+    """Best-effort: latest generator model id recorded in `conversations/<cid>.db` (`gen_metadata`), '' if unknown."""
+    cid = (agy_cid or "").strip()
+    if not cid:
+        return ""
+    db_p = AGY_CONVERSATIONS_DIR / f"{cid}.db"
+    if not db_p.exists():
+        return ""
+    try:
+        con = sqlite3.connect(f"file:{db_p.as_posix()}?mode=ro", uri=True, timeout=1.0)
+    except Exception:
+        return ""
+    try:
+        rows = con.execute("SELECT data FROM gen_metadata ORDER BY idx DESC LIMIT 6").fetchall()
+    except Exception:
+        rows = []
+    finally:
+        try:
+            con.close()
+        except Exception:
+            pass
+    for (blob,) in rows:
+        if isinstance(blob, str):
+            blob = blob.encode("utf-8", errors="replace")
+        if not isinstance(blob, (bytes, bytearray)):
+            continue
+        found = list(dict.fromkeys(m.decode("utf-8", errors="replace") for m in _AGY_DB_MODEL_TOKEN_RE.findall(bytes(blob))))
+        if not found or len(found) > 2:
+            continue  # a model catalog / tool-list blob, not the generator step
+        with_effort = [f for f in found if _AGY_EFFORT_SUFFIX_RE.match(f)]
+        return with_effort[0] if with_effort else found[0]
+    return ""
+
+
+def _record_agy_conv_model(bridge_con: sqlite3.Connection, conv_id: str, model_name: str) -> None:
+    """Remember the Antigravity main session's current `modelName` (from hook stdin) in `source_versions('agy_conv_model')`."""
+    cid = (conv_id or "").strip()
+    mn = (model_name or "").strip()
+    if not cid or not mn:
+        return
+    try:
+        row = bridge_con.execute(
+            "SELECT source_marker, updated_at FROM source_versions WHERE source_client = 'agy_conv_model' AND session_id = ?",
+            (cid,),
+        ).fetchone()
+        ts_m = now_ts()
+        if row and str(row[0] or "") == mn and ts_m - int(row[1] or 0) < 300:
+            return
+        bridge_con.execute(
+            """
+            INSERT INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at)
+            VALUES ('agy_conv_model', ?, ?, 0, ?)
+            ON CONFLICT(source_client, session_id) DO UPDATE SET
+                source_marker = excluded.source_marker,
+                updated_at = excluded.updated_at
+            """,
+            (cid, mn, ts_m),
+        )
+        bridge_con.commit()
+    except Exception as exc:
+        log_err(f"Warning: recording agy_conv_model for {cid} failed: {exc}")
+
+
+def _resolve_agy_session_model_and_effort(
+    bridge_con: sqlite3.Connection | None,
+    agy_cid: str,
+    explicit_agy_model: str = "",
+    explicit_agy_effort: str = "",
+) -> tuple[str, str, str]:
+    """Return (model_display, effort_display, raw_id) of the Antigravity main session.
+    Priority: explicit args -> source_versions('agy_conv_model') -> conversations/<cid>.db -> ('Antigravity 默认模型', 'default', '')."""
+    raw_id = (explicit_agy_model or "").strip()
+    cid = (agy_cid or "").strip()
+    if not raw_id and cid and bridge_con is not None:
+        try:
+            row = bridge_con.execute(
+                "SELECT source_marker FROM source_versions WHERE source_client = 'agy_conv_model' AND session_id = ?",
+                (cid,),
+            ).fetchone()
+            if row and str(row[0] or "").strip():
+                raw_id = str(row[0]).strip()
+        except Exception:
+            pass
+    if not raw_id and cid:
+        try:
+            raw_id = _read_agy_conv_db_model(cid)
+        except Exception:
+            raw_id = ""
+    model_disp, effort_parsed = _parse_agy_model_effort(raw_id)
+    effort = (explicit_agy_effort or "").strip().lower() or effort_parsed or "default"
+    if not model_disp:
+        return _AGY_DEFAULT_MODEL_LABEL, effort, ""
+    return model_disp, effort, raw_id
+
+
+def _build_agy_peer_notice(agy_m: str, agy_e: str) -> str:
+    """Reading A: one sentence telling the ChatGPT ephemeral sub-session which model/effort the Antigravity main session uses."""
+    return f"协同提示：当前调用你的 Antigravity 主会话正在使用模型 `{agy_m or _AGY_DEFAULT_MODEL_LABEL}`，推理强度 `{agy_e or 'default'}`。"
+
+
+def _build_model_effort_notice(agy_m: str, agy_e: str, c_m: str, c_e: str) -> str:
+    """Reading B: one sentence for the Antigravity main session / user naming both sides' model and effort."""
+    return (
+        f"本次协作模型信息：Antigravity 主会话使用 `{agy_m or _AGY_DEFAULT_MODEL_LABEL}`（推理强度：`{agy_e or 'default'}`），"
+        f"ChatGPT 临时子会话使用 `{c_m or 'codex-default'}`（推理强度：`{c_e or 'default'}`）。"
+    )
 
 
 def _cleanup_persisted_fork_child(child_id: str) -> None:
@@ -12910,6 +13099,8 @@ def codex_fork_run(
     reasoning_effort: str | None = None,
     timeout_seconds: int = 110,
     inject_agy_delta: bool = True,
+    agy_model: str | None = None,
+    agy_reasoning_effort: str | None = None,
 ) -> dict[str, Any]:
     """Run a same-turn collaboration sub-task in an EPHEMERAL child forked from the bound Codex main thread."""
     _reap_fork_sessions()
@@ -12980,13 +13171,21 @@ def codex_fork_run(
     if sandbox_val not in ALLOWED_SANDBOXES:
         raise ValueError(f"Invalid sandbox '{sandbox_val}'. Must be one of {sorted(ALLOWED_SANDBOXES)}")
     preset = get_codex_thread_preset(main_tid) if main_tid else _read_codex_default_config_preset()
+    # v4.1.2 Reading A: tell the ChatGPT child (1 sentence) which model / effort the Antigravity main session uses
+    agy_m, agy_e, _agy_raw = _resolve_agy_session_model_and_effort(
+        bridge_con, agy_cid, str(agy_model or ""), str(agy_reasoning_effort or "")
+    )
+    agy_peer_notice = _build_agy_peer_notice(agy_m, agy_e)
     dev_inst = (
-        _FORK_DEV_INSTRUCTIONS.format(main_tid=main_tid)
+        _FORK_DEV_INSTRUCTIONS.format(main_tid=main_tid, agy_peer_notice=agy_peer_notice)
         if main_tid
-        else _FORK_FRESH_DEV_INSTRUCTIONS.format(agy_label=agy_cid or cwd_clean)
+        else _FORK_FRESH_DEV_INSTRUCTIONS.format(agy_label=agy_cid or cwd_clean, agy_peer_notice=agy_peer_notice)
     )
 
     sess = _CodexForkSession(main_tid, agy_cid, cwd_clean)
+    sess.agy_main_model = agy_m
+    sess.agy_main_effort = agy_e
+    sess.agy_peer_notice = agy_peer_notice
     fallback_reason = ""
     try:
         sess.start()
@@ -13042,8 +13241,16 @@ def codex_fork_run(
         sess.child_id = str(th.get("id") or "").strip()
         if not sess.child_id:
             raise RuntimeError(f"fork/start returned no thread id: {str(res)[:300]}")
-        sess.resolved_model = str(res.get("model") or preset.get("model") or "")
-        sess.resolved_effort = str((reasoning_effort or "").strip() or res.get("reasoningEffort") or preset.get("reasoning_effort") or "")
+        # v4.1.2 Reading B: always-non-empty child model / effort for the one-sentence `model_effort_notice`
+        cfg_preset = _read_codex_default_config_preset()
+        sess.resolved_model = str(
+            res.get("model") or th.get("model") or (model or "").strip() or preset.get("model")
+            or cfg_preset.get("model") or "codex-default"
+        )
+        sess.resolved_effort = str(
+            (reasoning_effort or "").strip() or res.get("reasoningEffort") or th.get("reasoningEffort")
+            or preset.get("reasoning_effort") or cfg_preset.get("reasoning_effort") or "default"
+        )
         if th.get("ephemeral") is not True or th.get("path"):
             sess.persisted = True
             bridge_con.execute(
@@ -17205,9 +17412,19 @@ def _build_bilateral_collaboration_instruction(
     conv_id: str,
     codex_tid: str,
     preset: dict[str, str],
+    agy_model_info: tuple[str, str, str] | None = None,
 ) -> str:
     model_name = preset.get("model") or "Codex 会话预设默认模型"
     effort_name = preset.get("reasoning_effort") or "default"
+    if agy_model_info and agy_model_info[0]:
+        agy_m, agy_e, agy_raw = (str(agy_model_info[0]), str(agy_model_info[1] or "default"), str(agy_model_info[2] or ""))
+    else:
+        agy_m, agy_e, agy_raw = _AGY_DEFAULT_MODEL_LABEL, "default", ""
+    agy_peer_notice = _build_agy_peer_notice(agy_m, agy_e)
+    agy_args = (
+        f", agy_model=\"{agy_raw}\", agy_reasoning_effort=\"{agy_e}\"" if agy_raw else ""
+    )
+    example_notice = _build_model_effort_notice(agy_m, agy_e, "<resolved_model>", "<resolved_effort>").rstrip("。")
     if codex_tid:
         target_desc = f"`{codex_tid}`（预设 `{model_name}` / `{effort_name}`）"
         tid_arg = f", thread_id=\"{codex_tid}\""
@@ -17233,17 +17450,25 @@ def _build_bilateral_collaboration_instruction(
     return (
         "[🤝 同轮双边协作（分叉子会话模式）已触发 — Antigravity 主线 + ChatGPT 临时分叉子会话]\n"
         f"- 当前主线会话: `{conv_id}` | ChatGPT 主会话: {target_desc}\n"
+        f"- 当前 Antigravity 主会话模型: `{agy_m}`（推理强度 `{agy_e}`）\n"
         "- 执行规范：\n"
         "  1. **启动协作 Subagent**：调用 `invoke_subagent`（`TypeName=\"self\"`, `Role=\"ChatGPT Fork Collaborator\"`），"
-        "Prompt 中写明：用户本轮原始请求全文、分配给 ChatGPT 的子任务、你自己负责的部分（供其避免重复），以及下列调用参数。\n"
+        "Prompt 中写明：用户本轮原始请求全文、分配给 ChatGPT 的子任务、你自己负责的部分（供其避免重复）、下列调用参数，"
+        f"以及一句话提醒 ChatGPT 主会话所用模型与推理强度：「{agy_peer_notice}」\n"
         "  2. **Subagent 只调用分叉工具**：\n"
         f"     - `mcp_{srv_id}_codex_fork_run(cwd=\"{ws}\", agy_conversation_id=\"{conv_id}\"{tid_arg}, prompt=<给 ChatGPT 的子任务>)` "
-        f"（或 `ServerName=\"{srv_id}\"`, `ToolName=\"codex_fork_run\"`；`agy_conversation_id` 必须是上述主线会话 ID，而非 subagent 自己的 ID；不覆盖预设模型与推理强度）。{fork_behavior_desc}\n"
+        f"（或 `ServerName=\"{srv_id}\"`, `ToolName=\"codex_fork_run\"`；`agy_conversation_id` 必须是上述主线会话 ID，而非 subagent 自己的 ID；不覆盖 ChatGPT 预设模型与推理强度；"
+        f"`agy_model` / `agy_reasoning_effort` 传 Antigravity 主会话的模型与推理强度{agy_args and '（如 `' + agy_args.lstrip(', ') + '`）'}，"
+        "省略时 `codex_fork_run` 会按 `agy_conversation_id` 自动补全并用一句话告知 ChatGPT）。"
+        f"{fork_behavior_desc}\n"
         "     - 若返回 `\"in_progress\": true`，**必须立即用同一 `fork_id` 以 `prompt=\"__AWAIT__\"` 继续调用**，直到 `status` 为 `completed` / `aborted` / `failed`；"
-        "然后核对 `file_changes`、`commands_run`、`final_reply` 并向主线回传结构化报告。\n"
+        "然后核对 `file_changes`、`commands_run`、`final_reply` 并向主线回传结构化报告；"
+        "**报告首行必须用一句话**写明 ChatGPT 临时子会话实际使用的模型 `resolved_model` 与推理强度 `resolved_effort`"
+        "（直接引用返回的 `model_effort_notice`）。\n"
         f"  3. **严禁**本轮直接调用 `codex_run` / `codex_queue` 写入 ChatGPT 主会话 {forbid_target_desc}（会造成写锁冲突与主会话重复/污染）。\n"
         "  4. **并行推进与最终归并**：主线在等待期间完成你负责的部分；收到 subagent 报告后，把 ChatGPT 的成果与你的成果融合成**一份**最终回答"
-        f"（可标注“ChatGPT 子会话贡献”）。{stop_sync_desc}\n"
+        "（可标注“ChatGPT 子会话贡献”），并在最终回答中用**一句话**简单提醒 Antigravity 主会话与 ChatGPT 临时子会话各自的模型与推理强度"
+        f"（直接使用 subagent 回传的 `model_effort_notice`，形如：{example_notice}）。{stop_sync_desc}\n"
         "  5. **真实异步唤醒守则**：调用 `invoke_subagent`（及完成本轮可立即并行的独立工作）后**必须立即结束当前轮次（不再调用工具）**等待真实的 Subagent 唤醒回调，**严禁**伪造、扮演或自行输出 `<SYSTEM_MESSAGE>` 块。"
     )
 
@@ -17280,6 +17505,10 @@ def run_agy_hook(
             ensure_codex_side_bootstrapped()
         except Exception as exc:
             log_err(f"Warning: session-start auto-bootstrap failed: {exc}")
+
+    # v4.1.2: remember the top-level Antigravity main session's current model (hook stdin `modelName`)
+    if conv_id and event in ("session-start", "pre-invocation"):
+        _record_agy_conv_model(bridge_con, conv_id, str(payload.get("modelName") or payload.get("model_name") or ""))
 
     ws = _extract_agy_hook_workspace(payload, bridge_con=bridge_con, conv_id=conv_id)
 
@@ -17450,6 +17679,9 @@ def run_agy_hook(
                     conv_id=conv_id,
                     codex_tid=partner_tid,
                     preset=preset,
+                    agy_model_info=_resolve_agy_session_model_and_effort(
+                        bridge_con, conv_id, str(payload.get("modelName") or payload.get("model_name") or "")
+                    ),
                 )
 
             sys_parts = [p for p in (delta.get("text") or "", collab_inst) if p]
