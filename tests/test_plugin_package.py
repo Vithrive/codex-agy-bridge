@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Comprehensive zero-dependency QA & security audit suite for codex-agy-bridge v4.1.2 plugin package.
+"""Comprehensive zero-dependency QA & security audit suite for codex-agy-bridge v4.1.3 plugin package.
 
 Validates:
 1. Privacy & zero-hardcoded-path scan across the entire repository (including this test file),
    plus absence of runtime SQLite/lock/bytecode/transcript artifacts.
 2. Manifest (`plugin.json`), MCP config (`mcp_config.json`), lifecycle hooks (`hooks.json`),
    launcher line-endings/modes (`bin/run-bridge`, `bin/launch.mjs`, `bin/run-bridge.cmd`), and SVG logo.
-3. 100% read-only `PLUGIN_ROOT` enforcement and external `CODEX_AGY_DATA_DIR` SQLite (`user_version == 412`) isolation.
+3. 100% read-only `PLUGIN_ROOT` enforcement and external `CODEX_AGY_DATA_DIR` SQLite (`user_version == 413`) isolation.
 4. Sandboxed first-launch `~/.codex` auto-bootstrap (cold empty + rich pre-existing config/hooks),
    end-to-end paired ChatGPT hook & MCP execution, `<5ms` stamp cache fast path, `--uninstall-codex`,
    and full `install.py` (`install` -> `--doctor` -> `--uninstall`) lifecycle.
@@ -14,6 +14,9 @@ Validates:
    cross-platform POSIX path normalization & `fcntl` file-lock fallback, and host live-env non-disruption.
 6. v4.1.0 cross-thread `history_base` fork lineage, Antigravity side-question isolation & promotion `.db`
    prefix unification, and `.codex-global-state.json` two-phase workspace move & projectless routing.
+7. v4.1.2 one-sentence model / reasoning-effort reminders around ephemeral `codex_fork_run` collaboration.
+8. v4.1.3 dual-lane concurrent stdio dispatcher (zero head-of-line blocking under parallel slow requests),
+   20-thread stress burst + `<2s` clean EOF shutdown, zero idle DB handle, and non-blocking WAL checkpointing.
 """
 
 from __future__ import annotations
@@ -31,6 +34,7 @@ import shutil
 import sqlite3
 import subprocess
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -295,7 +299,7 @@ class Test02ManifestLauncherAndHookContracts(unittest.TestCase):
         self.assertEqual(unexpected, set(), f"Unsupported top-level keys in plugin.json: {unexpected}")
 
         self.assertEqual(data.get("name"), "codex-agy-bridge")
-        self.assertEqual(data.get("version"), "4.1.2")
+        self.assertEqual(data.get("version"), "4.1.3")
         self.assertTrue(str(data.get("displayName") or "").strip())
         self.assertTrue(str(data.get("description") or "").strip())
 
@@ -381,7 +385,7 @@ class Test02ManifestLauncherAndHookContracts(unittest.TestCase):
             by_id = {r["id"]: r for r in responses}
             init_res = by_id[1]["result"]
             self.assertEqual(init_res["serverInfo"]["name"], "codex-agy-bridge")
-            self.assertEqual(init_res["serverInfo"]["version"], "4.1.2")
+            self.assertEqual(init_res["serverInfo"]["version"], "4.1.3")
 
             tools = by_id[2]["result"]["tools"]
             tool_names = {t["name"] for t in tools}
@@ -401,7 +405,7 @@ class Test02ManifestLauncherAndHookContracts(unittest.TestCase):
 
             html_contents = by_id[4]["result"]["contents"]
             self.assertEqual(len(html_contents), 1)
-            self.assertIn("4.1.2", html_contents[0]["text"])
+            self.assertIn("4.1.3", html_contents[0]["text"])
             self.assertIn("<html", html_contents[0]["text"].lower())
 
     def test_hooks_json_contract_and_shell_execution(self) -> None:
@@ -466,7 +470,7 @@ class Test02ManifestLauncherAndHookContracts(unittest.TestCase):
 
 
 class Test03ReadOnlyPluginRootAndDataDirIsolation(unittest.TestCase):
-    """3. Read-only PLUGIN_ROOT enforcement & external CODEX_AGY_DATA_DIR SQLite schema 410 verification."""
+    """3. Read-only PLUGIN_ROOT enforcement & external CODEX_AGY_DATA_DIR SQLite schema 413 verification."""
 
     def test_plugin_root_remains_untouched_across_mcp_tools_and_hooks(self) -> None:
         before_snap = _snapshot_repo_tree(REPO_ROOT)
@@ -541,13 +545,13 @@ class Test03ReadOnlyPluginRootAndDataDirIsolation(unittest.TestCase):
                 )
                 self.assertEqual(cp.returncode, 0)
 
-            # Verify external SQLite DB lives strictly in CODEX_AGY_DATA_DIR with user_version == 410
+            # Verify external SQLite DB lives strictly in CODEX_AGY_DATA_DIR with user_version == 413
             db_path = paths["data_dir"] / "bridge_state.sqlite"
             self.assertTrue(db_path.is_file(), "bridge_state.sqlite must be created in CODEX_AGY_DATA_DIR")
             con = sqlite3.connect(str(db_path))
             try:
                 user_ver = con.execute("PRAGMA user_version").fetchone()[0]
-                self.assertEqual(user_ver, 412)
+                self.assertEqual(user_ver, 413)
                 mem_count = con.execute(
                     "SELECT COUNT(*) FROM shared_memories WHERE dedup_key = 'audit-ro-check-1'"
                 ).fetchone()[0]
@@ -641,7 +645,7 @@ class Test04CodexBootstrapStampAndInstallerLifecycle(unittest.TestCase):
                 env=codex_mcp_env,
             )
             by_id = {r["id"]: r for r in codex_mcp_res}
-            self.assertEqual(by_id[10]["result"]["serverInfo"]["version"], "4.1.2")
+            self.assertEqual(by_id[10]["result"]["serverInfo"]["version"], "4.1.3")
             self.assertGreater(len(by_id[11]["result"]["tools"]), 5)
 
     def test_rich_preexisting_codex_home_surgical_upgrade_stamp_fastpath_and_uninstall(self) -> None:
@@ -852,7 +856,7 @@ class Test04CodexBootstrapStampAndInstallerLifecycle(unittest.TestCase):
             self.assertEqual(cp_doc.returncode, 0, cp_doc.stderr)
             doc_json = json.loads(cp_doc.stdout)
             self.assertTrue(doc_json["ok"])
-            self.assertEqual(doc_json["version"], "4.1.2")
+            self.assertEqual(doc_json["version"], "4.1.3")
             self.assertTrue(doc_json["checks"]["python"]["ok"])
             self.assertTrue(doc_json["checks"]["bundle"]["ok"])
             self.assertTrue(doc_json["checks"]["codex_home"]["has_config_toml"])
@@ -1422,8 +1426,8 @@ class Test07V412ForkModelEffortNotices(unittest.TestCase):
                 assert spec and spec.loader
                 srv = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(srv)
-                self.assertEqual(srv.SERVER_VERSION, "4.1.2")
-                self.assertEqual(srv.BRIDGE_DB_SCHEMA_VERSION, 412)
+                self.assertEqual(srv.SERVER_VERSION, "4.1.3")
+                self.assertEqual(srv.BRIDGE_DB_SCHEMA_VERSION, 413)
 
                 # (a) modelName parser
                 resolve = srv._resolve_agy_session_model_and_effort
@@ -1442,7 +1446,7 @@ class Test07V412ForkModelEffortNotices(unittest.TestCase):
                 ws_dir.mkdir(parents=True, exist_ok=True)
                 con = srv.init_bridge_db()
                 try:
-                    self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 412)
+                    self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 413)
                     cid = "c0ffee00-0000-4000-8000-000000000412"
                     # (b) pre-invocation hook records `agy_conv_model` and the bilateral instruction carries both 1-sentence rules
                     res_h = srv.run_agy_hook(
@@ -1564,6 +1568,498 @@ class Test07V412ForkModelEffortNotices(unittest.TestCase):
                     self.assertIn("agy_reasoning_effort", props)
                 finally:
                     con.close()
+            finally:
+                for k, v in prev_env.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+
+
+class Test08ConcurrentFastLaneAndWalCheckpoint(unittest.TestCase):
+    """8. v4.1.3: concurrent fast/slow stdio dispatcher, 20-thread parallel stress burst, zero idle DB handle, and WAL checkpoint."""
+
+    def test_concurrent_fastlane_head_of_line_proof_20_thread_burst_and_wal_checkpoint(self) -> None:
+        fake_codex_mjs_source = """#!/usr/bin/env node
+import readline from "node:readline";
+
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+let seq = 0;
+
+function send(obj) {
+  process.stdout.write(JSON.stringify(obj) + "\\n");
+}
+
+rl.on("line", (line) => {
+  const s = line.trim();
+  if (!s.startsWith("{")) return;
+  let msg;
+  try {
+    msg = JSON.parse(s);
+  } catch {
+    return;
+  }
+  const id = msg.id;
+  const method = msg.method || "";
+  if (id === undefined || id === null) return;
+
+  if (method === "initialize") {
+    send({ jsonrpc: "2.0", id, result: { serverInfo: { name: "fake-codex", version: "1.0.0" } } });
+  } else if (method === "thread/start" || method === "thread/fork") {
+    seq += 1;
+    send({
+      jsonrpc: "2.0",
+      id,
+      result: {
+        thread: { id: `ephem-${process.pid}-${seq}`, ephemeral: true, path: null },
+        model: "gpt-5.5",
+        reasoningEffort: "medium",
+      },
+    });
+  } else if (method === "turn/start") {
+    const raw = JSON.stringify(msg.params || {});
+    const m = raw.match(/HOLD_MS=(\\d+)/);
+    const holdMs = m ? Number(m[1]) : 2200;
+    const turnId = `turn-${++seq}`;
+    send({ jsonrpc: "2.0", id, result: { turn: { id: turnId } } });
+    setTimeout(() => {
+      send({
+        jsonrpc: "2.0",
+        method: "item/completed",
+        params: { item: { type: "agentMessage", id: `msg-${seq}`, text: `FAKE_FORK_DONE_${holdMs}` } },
+      });
+      send({
+        jsonrpc: "2.0",
+        method: "turn/completed",
+        params: { turn: { id: turnId, status: "completed" } },
+      });
+    }, holdMs).unref();
+  } else if (method === "turn/interrupt") {
+    send({ jsonrpc: "2.0", id, result: {} });
+  } else {
+    send({ jsonrpc: "2.0", id, result: {} });
+  }
+});
+"""
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            fake_cli = td_path / "fake_codex_cli.mjs"
+            fake_cli.write_text(fake_codex_mjs_source, encoding="utf-8", newline="\n")
+
+            env, paths = _make_sandbox_env(
+                td_path,
+                extra={
+                    "CODEX_AGY_CLIENT": "antigravity",
+                    "CODEX_AGY_NO_AUTO_BOOTSTRAP": "1",
+                    "CODEX_CLI_PATH": str(fake_cli),
+                },
+            )
+            ws_str = str(paths["workspace"])
+
+            proc = subprocess.Popen(
+                [sys.executable, "-B", "-u", str(SERVER_PY)],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=env,
+                cwd=str(REPO_ROOT),
+            )
+            assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
+
+            resp_lock = threading.Lock()
+            resp_cv = threading.Condition(resp_lock)
+            responses: dict[Any, tuple[float, dict[str, Any]]] = {}
+            arrival_order: list[Any] = []
+            parse_errors: list[str] = []
+            client_write_lock = threading.Lock()
+
+            def _stdout_reader() -> None:
+                assert proc.stdout is not None
+                for raw in proc.stdout:
+                    s = raw.strip()
+                    if not s:
+                        continue
+                    ts = time.perf_counter()
+                    try:
+                        parsed = json.loads(s)
+                    except Exception as exc:
+                        with resp_cv:
+                            parse_errors.append(f"{exc}: {s[:200]}")
+                            resp_cv.notify_all()
+                        continue
+                    with resp_cv:
+                        rid = parsed.get("id")
+                        responses[rid] = (ts, parsed)
+                        arrival_order.append(rid)
+                        resp_cv.notify_all()
+
+            def _stderr_drainer() -> None:
+                assert proc.stderr is not None
+                for _ in proc.stderr:
+                    pass
+
+            reader_th = threading.Thread(target=_stdout_reader, daemon=True)
+            stderr_th = threading.Thread(target=_stderr_drainer, daemon=True)
+            reader_th.start()
+            stderr_th.start()
+
+            def _send_req(payload: dict[str, Any]) -> float:
+                line = json.dumps(payload, ensure_ascii=False) + "\n"
+                with client_write_lock:
+                    assert proc.stdin is not None
+                    t_send = time.perf_counter()
+                    proc.stdin.write(line)
+                    proc.stdin.flush()
+                    return t_send
+
+            def _wait_ids(target_ids: list[Any], timeout_s: float = 12.0) -> None:
+                deadline = time.perf_counter() + timeout_s
+                with resp_cv:
+                    while not all(tid in responses for tid in target_ids):
+                        if parse_errors:
+                            self.fail(f"Corrupted JSON-RPC stdout frame(s): {parse_errors}")
+                        rem = deadline - time.perf_counter()
+                        if rem <= 0:
+                            missing = [tid for tid in target_ids if tid not in responses]
+                            self.fail(f"Timed out waiting for response IDs {missing}; got {list(responses.keys())}")
+                        resp_cv.wait(timeout=min(rem, 0.1))
+
+            try:
+                # 0. Initialize & verify idle server holds ZERO open SQLite read/write handle on bridge_state.sqlite
+                _send_req(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 0,
+                        "method": "initialize",
+                        "params": {"protocolVersion": "2025-03-26", "capabilities": {}},
+                    }
+                )
+                _wait_ids([0], timeout_s=10.0)
+                self.assertEqual(responses[0][1]["result"]["serverInfo"]["version"], "4.1.3")
+
+                db_path = paths["data_dir"] / "bridge_state.sqlite"
+                wal_path = Path(str(db_path) + "-wal")
+                self.assertTrue(db_path.is_file())
+                ext_con = sqlite3.connect(str(db_path), timeout=2.0)
+                try:
+                    self.assertEqual(ext_con.execute("PRAGMA user_version").fetchone()[0], 413)
+                    ext_con.execute(
+                        "INSERT INTO shared_events (workspace_norm, workspace_raw, source_client, event_type, "
+                        "codex_thread_id, agy_conversation_id, summary, details, created_at) "
+                        "VALUES ('/tmp/idle', '/tmp/idle', 'audit', 'wal_probe', '', '', 'idle_probe', ?, 1)",
+                        ("P" * 16384,),
+                    )
+                    ext_con.commit()
+                    ckpt_row = ext_con.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                    self.assertIsNotNone(ckpt_row)
+                    self.assertEqual(int(ckpt_row[0]), 0, f"Idle server pinned bridge_state.sqlite-wal: {ckpt_row}")
+                finally:
+                    ext_con.close()
+                self.assertEqual(wal_path.stat().st_size if wal_path.exists() else 0, 0)
+
+                # Warm fast-lane caches once before strict <250ms latency measurement
+                _send_req(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 90,
+                        "method": "tools/call",
+                        "params": {"name": "chatgpt_router_panel", "arguments": {"cwd": ws_str}},
+                    }
+                )
+                _wait_ids([90], timeout_s=10.0)
+
+                # (a) Real Subprocess Stdio Head-of-Line Blocking Proof:
+                # Pipeline TWO concurrent slow `codex_fork_run` requests (id=1 and id=101, ~2.3s each) WITHOUT waiting,
+                # then immediately pipeline id=2 chatgpt_router_panel, id=3 app_set_route_mode toggle,
+                # id=4 resources/read, and id=5 ping!
+                t_slow1 = _send_req(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "codex_fork_run",
+                            "arguments": {
+                                "cwd": ws_str,
+                                "prompt": "slow task alpha HOLD_MS=2300",
+                                "agy_conversation_id": "conv-slow-1",
+                                "timeout_seconds": 15,
+                            },
+                        },
+                    }
+                )
+                _send_req(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 101,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "codex_fork_run",
+                            "arguments": {
+                                "cwd": ws_str,
+                                "prompt": "slow task beta HOLD_MS=2300",
+                                "agy_conversation_id": "conv-slow-2",
+                                "timeout_seconds": 15,
+                            },
+                        },
+                    }
+                )
+                # Give both slow requests ~120ms to enter codex_fork_run & block inside wait_turn()
+                time.sleep(0.12)
+
+                fast_sent: dict[int, float] = {}
+                fast_sent[2] = _send_req(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 2,
+                        "method": "tools/call",
+                        "params": {"name": "chatgpt_router_panel", "arguments": {"cwd": ws_str}},
+                    }
+                )
+                fast_sent[3] = _send_req(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 3,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "app_set_route_mode",
+                            "arguments": {
+                                "action": "toggle",
+                                "agy_conversation_id": "conv-fast-toggle-413",
+                                "cwd": ws_str,
+                            },
+                        },
+                    }
+                )
+                fast_sent[4] = _send_req(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 4,
+                        "method": "resources/read",
+                        "params": {"uri": "ui://codex-agy-bridge/router.html"},
+                    }
+                )
+                fast_sent[5] = _send_req({"jsonrpc": "2.0", "id": 5, "method": "ping", "params": {}})
+
+                _wait_ids([2, 3, 4, 5], timeout_s=2.0)
+                with resp_cv:
+                    self.assertNotIn(1, responses, "Fast requests must arrive BEFORE slow id=1 completes")
+                    self.assertNotIn(101, responses, "Fast requests must arrive BEFORE slow id=101 completes")
+
+                for fid in (2, 3, 4, 5):
+                    t_arr, f_resp = responses[fid]
+                    lat_ms = (t_arr - fast_sent[fid]) * 1000.0
+                    self.assertLess(lat_ms, 250.0, f"Fast request id={fid} took {lat_ms:.2f}ms (expected <250ms)")
+                    self.assertIn("result", f_resp, f"Unexpected error on fast id={fid}: {f_resp}")
+                    if fid in (2, 3):
+                        self.assertFalse(f_resp["result"].get("isError", False), f"Tool error on id={fid}: {f_resp}")
+
+                toggle_sc = responses[3][1]["result"].get("structuredContent") or {}
+                self.assertIn("ChatGPT (Codex)", str(toggle_sc.get("status_banner") or ""))
+                self.assertIn("4.1.3", responses[4][1]["result"]["contents"][0]["text"])
+                self.assertEqual(responses[5][1]["result"], {})
+
+                # Wait for both concurrent slow requests to finish cleanly as well
+                _wait_ids([1, 101], timeout_s=12.0)
+                for sid in (1, 101):
+                    s_ts, s_resp = responses[sid]
+                    self.assertFalse(s_resp["result"].get("isError", False), f"Slow request {sid} failed: {s_resp}")
+                    s_payload = json.loads(s_resp["result"]["content"][0]["text"])
+                    self.assertEqual(s_payload.get("status"), "completed")
+                    self.assertEqual(s_payload.get("final_reply"), "FAKE_FORK_DONE_2300")
+                    for fid in (2, 3, 4, 5):
+                        self.assertLess(
+                            arrival_order.index(fid),
+                            arrival_order.index(sid),
+                            f"id={fid} did not arrive before slow id={sid}",
+                        )
+                # Confirm the two 2.3s slow requests ran in parallel (<< 4.3s sequential sum)
+                self.assertLess(max(responses[1][0], responses[101][0]) - t_slow1, 4.2)
+
+                # (b) 20-Thread Parallel Stress Burst + <2s Clean EOF Shutdown (even with an active slow request!)
+                burst_ids = list(range(201, 221))
+                barrier = threading.Barrier(len(burst_ids))
+                burst_send_errors: list[str] = []
+
+                def _burst_sender(idx: int, req_id_b: int) -> None:
+                    kind = idx % 6
+                    if kind == 0:
+                        req_b = {
+                            "jsonrpc": "2.0",
+                            "id": req_id_b,
+                            "method": "tools/call",
+                            "params": {"name": "chatgpt_router_panel", "arguments": {"cwd": ws_str}},
+                        }
+                    elif kind == 1:
+                        req_b = {
+                            "jsonrpc": "2.0",
+                            "id": req_id_b,
+                            "method": "tools/call",
+                            "params": {
+                                "name": "app_set_route_mode",
+                                "arguments": {
+                                    "action": "toggle",
+                                    "agy_conversation_id": f"conv-burst-{idx % 3}",
+                                    "cwd": ws_str,
+                                },
+                            },
+                        }
+                    elif kind == 2:
+                        # Colliding dedup_key across threads stresses concurrent IntegrityError upsert retry!
+                        req_b = {
+                            "jsonrpc": "2.0",
+                            "id": req_id_b,
+                            "method": "tools/call",
+                            "params": {
+                                "name": "shared_memory_save",
+                                "arguments": {
+                                    "title": f"Burst Memory {idx}",
+                                    "content": f"Parallel write payload #{idx}",
+                                    "workspace": ws_str,
+                                    "category": "concurrency",
+                                    "dedup_key": f"shared-dedup-{idx % 2}",
+                                },
+                            },
+                        }
+                    elif kind == 3:
+                        req_b = {
+                            "jsonrpc": "2.0",
+                            "id": req_id_b,
+                            "method": "tools/call",
+                            "params": {
+                                "name": "shared_memory_search",
+                                "arguments": {"query": "Parallel", "workspace": ws_str, "limit": 10},
+                            },
+                        }
+                    elif kind == 4:
+                        req_b = {
+                            "jsonrpc": "2.0",
+                            "id": req_id_b,
+                            "method": "resources/read",
+                            "params": {"uri": "ui://codex-agy-bridge/router.html"},
+                        }
+                    else:
+                        req_b = {"jsonrpc": "2.0", "id": req_id_b, "method": "tools/list", "params": {}}
+                    try:
+                        barrier.wait(timeout=5.0)
+                        _send_req(req_b)
+                    except Exception as exc:  # pragma: no cover
+                        burst_send_errors.append(str(exc))
+
+                threads = [
+                    threading.Thread(target=_burst_sender, args=(i, rid), daemon=True)
+                    for i, rid in enumerate(burst_ids)
+                ]
+                for th in threads:
+                    th.start()
+                for th in threads:
+                    th.join(timeout=10.0)
+                self.assertEqual(burst_send_errors, [])
+
+                _wait_ids(burst_ids, timeout_s=12.0)
+                self.assertEqual(parse_errors, [])
+                for rid in burst_ids:
+                    _, b_resp = responses[rid]
+                    self.assertIn("result", b_resp, f"Burst id={rid} missing result: {b_resp}")
+                    if isinstance(b_resp["result"], dict) and "isError" in b_resp["result"]:
+                        self.assertFalse(
+                            b_resp["result"]["isError"],
+                            f"Burst id={rid} returned SQLITE_BUSY / tool error: {b_resp}",
+                        )
+                    raw_dump = json.dumps(b_resp, ensure_ascii=False).lower()
+                    self.assertNotIn("database is locked", raw_dump)
+                    self.assertNotIn("programmingerror", raw_dump)
+
+                # Launch a 30s slow request and immediately close stdin to prove <2s clean daemon exit (zero atexit hang)
+                _send_req(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 999,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "codex_fork_run",
+                            "arguments": {
+                                "cwd": ws_str,
+                                "prompt": "eof slow hold HOLD_MS=30000",
+                                "agy_conversation_id": "conv-eof-999",
+                                "timeout_seconds": 45,
+                            },
+                        },
+                    }
+                )
+                time.sleep(0.12)
+                t_eof = time.perf_counter()
+                proc.stdin.close()
+                rc = proc.wait(timeout=2.0)
+                eof_ms = (time.perf_counter() - t_eof) * 1000.0
+                self.assertEqual(rc, 0, f"MCP process exited non-zero on stdin EOF: {rc}")
+                self.assertLess(eof_ms, 2000.0, f"stdin close took {eof_ms:.2f}ms (expected <2000ms)")
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=3.0)
+                for stream in (proc.stdin, proc.stdout, proc.stderr):
+                    if stream is not None:
+                        try:
+                            stream.close()
+                        except Exception:
+                            pass
+                reader_th.join(timeout=2.0)
+                stderr_th.join(timeout=2.0)
+
+            # (c) Isolated WAL Auto-Checkpoint Verification (`wal_threshold_bytes=4096`, `force_if_large=True`)
+            prev_env = {k: os.environ.get(k) for k in env}
+            try:
+                os.environ.update(env)
+                spec = importlib.util.spec_from_file_location("bridge_srv_v413_wal_test", str(SERVER_PY))
+                assert spec and spec.loader
+                srv = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(srv)
+                srv._sync_runtime_paths_from_env()
+
+                db_path = paths["data_dir"] / "bridge_state.sqlite"
+                wal_path = Path(str(db_path) + "-wal")
+                # Keep an idle unpinned connection open with wal_autocheckpoint=0 so SQLite does not auto-unlink
+                # `-wal` on last-connection close, then verify `_maybe_checkpoint_bridge_wal` truncates `-wal` to 0!
+                writer = srv.init_bridge_db()
+                try:
+                    writer.execute("PRAGMA wal_autocheckpoint=0")
+                    for i in range(12):
+                        writer.execute(
+                            "INSERT INTO shared_events (workspace_norm, workspace_raw, source_client, event_type, "
+                            "codex_thread_id, agy_conversation_id, summary, details, created_at) "
+                            "VALUES (?, ?, 'wal_test', 'grow_wal', '', '', ?, ?, ?)",
+                            ("/tmp/wal", "/tmp/wal", f"grow_{i}", "W" * 3500, i + 10),
+                        )
+                    writer.commit()
+
+                    self.assertTrue(wal_path.exists())
+                    wal_before = wal_path.stat().st_size
+                    self.assertGreater(wal_before, 4096, f"Expected WAL > 4096 bytes before checkpoint, got {wal_before}")
+
+                    ckpt_res = srv._maybe_checkpoint_bridge_wal(
+                        con=None,
+                        wal_threshold_bytes=4096,
+                        min_interval_s=60.0,
+                        force_if_large=True,
+                    )
+                    self.assertTrue(ckpt_res["checked"], f"Expected WAL checkpoint to run: {ckpt_res}")
+                    self.assertFalse(ckpt_res["skipped"])
+                    self.assertEqual(ckpt_res["busy"], 0)
+                    self.assertEqual(ckpt_res["wal_bytes_after"], 0)
+                    self.assertEqual(wal_path.stat().st_size if wal_path.exists() else 0, 0)
+                finally:
+                    writer.close()
+
+                chk_con = sqlite3.connect(str(db_path), timeout=5.0)
+                try:
+                    self.assertEqual(chk_con.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+                    self.assertEqual(chk_con.execute("PRAGMA user_version").fetchone()[0], 413)
+                finally:
+                    chk_con.close()
             finally:
                 for k, v in prev_env.items():
                     if v is None:

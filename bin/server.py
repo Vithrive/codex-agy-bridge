@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cross-platform stdio MCP & lifecycle bridge between Antigravity (Gemini) and Codex (ChatGPT) — v4.1.0.
+"""Cross-platform stdio MCP & lifecycle bridge between Antigravity (Gemini) and Codex (ChatGPT) — v4.1.3.
 
 Features:
 - Zero third-party dependencies (Python 3.10+ stdlib only; Windows, macOS, and Linux).
@@ -70,8 +70,8 @@ if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 SERVER_NAME = "codex-agy-bridge"
-SERVER_VERSION = "4.1.2"
-BRIDGE_DB_SCHEMA_VERSION = 412
+SERVER_VERSION = "4.1.3"
+BRIDGE_DB_SCHEMA_VERSION = 413
 DEFAULT_PROTOCOL_VERSION = "2025-03-26"
 ROUTER_APP_URI = "ui://codex-agy-bridge/router.html"
 
@@ -446,16 +446,191 @@ def open_ro_sqlite(db_path: Path) -> sqlite3.Connection | None:
     return con
 
 
+_BRIDGE_DB_INIT_LOCK = threading.Lock()
+_LAST_WAL_CHECKPOINT_TS = 0.0
+_WAL_CHECKPOINT_LOCK = threading.Lock()
+
+
+def _commit_if_in_transaction(con: sqlite3.Connection | None) -> None:
+    if con is not None and con.in_transaction:
+        try:
+            con.commit()
+        except Exception:
+            pass
+
+
+def _maybe_checkpoint_bridge_wal(
+    con: sqlite3.Connection | None = None,
+    wal_threshold_bytes: int = 1_048_576,
+    min_interval_s: float = 60.0,
+    force_if_large: bool = False,
+) -> dict[str, Any]:
+    """Non-blocking WAL reclamation: truncates bridge_state.sqlite-wal when large without ever stalling requests."""
+    global _LAST_WAL_CHECKPOINT_TS
+    _sync_runtime_paths_from_env()
+    db_path = BRIDGE_DB
+    if con is not None:
+        try:
+            db_row = con.execute("PRAGMA database_list").fetchone()
+            if db_row and db_row[2]:
+                db_path = Path(str(db_row[2]))
+        except Exception:
+            db_path = BRIDGE_DB
+    wal_path = Path(str(db_path) + "-wal")
+    try:
+        wal_before = wal_path.stat().st_size
+    except OSError:
+        return {
+            "checked": False,
+            "skipped": True,
+            "reason": "no_wal",
+            "wal_bytes_before": 0,
+            "wal_bytes_after": 0,
+        }
+    threshold = max(0, int(wal_threshold_bytes))
+    if wal_before < threshold:
+        return {
+            "checked": False,
+            "skipped": True,
+            "reason": "below_threshold",
+            "wal_bytes_before": wal_before,
+            "wal_bytes_after": wal_before,
+        }
+    now_m = time.monotonic()
+    if not force_if_large and _LAST_WAL_CHECKPOINT_TS > 0.0 and (now_m - _LAST_WAL_CHECKPOINT_TS) < min_interval_s:
+        return {
+            "checked": False,
+            "skipped": True,
+            "reason": "throttled",
+            "wal_bytes_before": wal_before,
+            "wal_bytes_after": wal_before,
+        }
+
+    acquired = (
+        _WAL_CHECKPOINT_LOCK.acquire(timeout=0.25)
+        if force_if_large
+        else _WAL_CHECKPOINT_LOCK.acquire(blocking=False)
+    )
+    if not acquired:
+        return {
+            "checked": False,
+            "skipped": True,
+            "reason": "in_progress",
+            "wal_bytes_before": wal_before,
+            "wal_bytes_after": wal_before,
+        }
+    try:
+        try:
+            wal_before = wal_path.stat().st_size
+        except OSError:
+            return {
+                "checked": False,
+                "skipped": True,
+                "reason": "no_wal",
+                "wal_bytes_before": 0,
+                "wal_bytes_after": 0,
+            }
+        if wal_before < threshold:
+            return {
+                "checked": False,
+                "skipped": True,
+                "reason": "below_threshold",
+                "wal_bytes_before": wal_before,
+                "wal_bytes_after": wal_before,
+            }
+        now_m = time.monotonic()
+        if not force_if_large and _LAST_WAL_CHECKPOINT_TS > 0.0 and (now_m - _LAST_WAL_CHECKPOINT_TS) < min_interval_s:
+            return {
+                "checked": False,
+                "skipped": True,
+                "reason": "throttled",
+                "wal_bytes_before": wal_before,
+                "wal_bytes_after": wal_before,
+            }
+
+        own_con: sqlite3.Connection | None = None
+        use_con = con
+        mode_used = "TRUNCATE"
+        busy, log_frames, ckpt_frames = 0, 0, 0
+        try:
+            if use_con is None:
+                own_con = sqlite3.connect(str(db_path), timeout=0.05)
+                own_con.execute("PRAGMA busy_timeout=50")
+                use_con = own_con
+            else:
+                _commit_if_in_transaction(use_con)
+                use_con.execute("PRAGMA busy_timeout=50")
+
+            try:
+                row = use_con.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                if row is not None:
+                    busy, log_frames, ckpt_frames = int(row[0] or 0), int(row[1] or 0), int(row[2] or 0)
+                if busy != 0:
+                    mode_used = "PASSIVE"
+                    prow = use_con.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()
+                    if prow is not None:
+                        busy, log_frames, ckpt_frames = int(prow[0] or 0), int(prow[1] or 0), int(prow[2] or 0)
+            except sqlite3.OperationalError:
+                mode_used = "PASSIVE"
+                try:
+                    prow = use_con.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()
+                    if prow is not None:
+                        busy, log_frames, ckpt_frames = int(prow[0] or 0), int(prow[1] or 0), int(prow[2] or 0)
+                except sqlite3.OperationalError:
+                    busy = 1
+            _LAST_WAL_CHECKPOINT_TS = time.monotonic()
+        finally:
+            if own_con is not None:
+                try:
+                    own_con.close()
+                except Exception:
+                    pass
+            elif con is not None:
+                try:
+                    con.execute("PRAGMA busy_timeout=15000")
+                except Exception:
+                    pass
+
+        try:
+            wal_after = wal_path.stat().st_size if wal_path.exists() else 0
+        except OSError:
+            wal_after = 0
+        return {
+            "checked": True,
+            "skipped": False,
+            "mode": mode_used,
+            "busy": busy,
+            "log_frames": log_frames,
+            "checkpointed_frames": ckpt_frames,
+            "wal_bytes_before": wal_before,
+            "wal_bytes_after": wal_after,
+        }
+    finally:
+        _WAL_CHECKPOINT_LOCK.release()
+
+
 def init_bridge_db() -> sqlite3.Connection:
     _sync_runtime_paths_from_env()
     BRIDGE_DB.parent.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(str(BRIDGE_DB), timeout=5.0)
+    con = sqlite3.connect(str(BRIDGE_DB), timeout=15.0)
     con.row_factory = sqlite3.Row
-    con.execute("PRAGMA busy_timeout=5000")
+    con.execute("PRAGMA busy_timeout=15000")
     ver_row = con.execute("PRAGMA user_version").fetchone()
     cur_ver = int(ver_row[0] or 0) if ver_row else 0
     if cur_ver == BRIDGE_DB_SCHEMA_VERSION:
         return con
+    _BRIDGE_DB_INIT_LOCK.acquire()
+    try:
+        ver_row = con.execute("PRAGMA user_version").fetchone()
+        cur_ver = int(ver_row[0] or 0) if ver_row else 0
+        if cur_ver == BRIDGE_DB_SCHEMA_VERSION:
+            return con
+        return _migrate_bridge_db_locked(con, cur_ver)
+    finally:
+        _BRIDGE_DB_INIT_LOCK.release()
+
+
+def _migrate_bridge_db_locked(con: sqlite3.Connection, cur_ver: int) -> sqlite3.Connection:
     con.execute("PRAGMA journal_mode=WAL")
     con.executescript(
         """
@@ -691,8 +866,9 @@ def _get_codex_model_catalog_override_args(out_dir: Path) -> list[str]:
     except OSError:
         return []
     cfg_key = (str(cfg_path), int(cfg_st.st_mtime_ns), int(cfg_st.st_size))
-    if _CONFIG_CATALOG_PATH_CACHE is not None and _CONFIG_CATALOG_PATH_CACHE[0] == cfg_key:
-        raw_cat_str = _CONFIG_CATALOG_PATH_CACHE[1]
+    cfg_snap = _CONFIG_CATALOG_PATH_CACHE
+    if cfg_snap is not None and cfg_snap[0] == cfg_key:
+        raw_cat_str = cfg_snap[1]
     else:
         raw_cat_str = ""
         try:
@@ -727,8 +903,9 @@ def _get_codex_model_catalog_override_args(out_dir: Path) -> list[str]:
 
     sanitized_path = out_dir / ".sanitized_model_catalog.json"
     cat_key = (str(cat_path), int(cat_st.st_mtime_ns), int(cat_st.st_size), str(sanitized_path))
-    if _SANITIZED_CATALOG_CACHE is not None and _SANITIZED_CATALOG_CACHE[0] == cat_key:
-        cached_args = _SANITIZED_CATALOG_CACHE[1]
+    cat_snap = _SANITIZED_CATALOG_CACHE
+    if cat_snap is not None and cat_snap[0] == cat_key:
+        cached_args = cat_snap[1]
         if not cached_args or sanitized_path.exists():
             return list(cached_args)
 
@@ -1514,8 +1691,8 @@ def save_shared_memory_record(
         if existing:
             target_id = int(existing["id"])
 
-    if target_id is not None:
-        cur = con.execute(
+    def _do_update(upd_id: int) -> None:
+        cur_u = con.execute(
             """
             UPDATE shared_memories
             SET workspace_norm=?, workspace_raw=?, source_client=?, category=?,
@@ -1536,41 +1713,55 @@ def save_shared_memory_record(
                 dkey,
                 supd,
                 ts,
-                int(target_id),
+                int(upd_id),
             ),
         )
-        if cur.rowcount == 0:
-            raise ValueError(f"Memory id {target_id} not found")
+        if cur_u.rowcount == 0:
+            raise ValueError(f"Memory id {upd_id} not found")
+
+    if target_id is not None:
+        _do_update(int(target_id))
         saved_id = int(target_id)
         action = "updated"
     else:
-        cur = con.execute(
-            """
-            INSERT INTO shared_memories (
-                workspace_norm, workspace_raw, source_client, category,
-                title, content, tags_json, related_codex_thread_id,
-                related_agy_conversation_id, dedup_key, source_updated_at,
-                created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                ws_norm,
-                ws,
-                src,
-                cat,
-                title,
-                content,
-                tags_json,
-                related_codex_thread_id or "",
-                related_agy_conversation_id or "",
-                dkey,
-                supd,
-                ts,
-                ts,
-            ),
-        )
-        saved_id = int(cur.lastrowid)
-        action = "inserted"
+        try:
+            cur = con.execute(
+                """
+                INSERT INTO shared_memories (
+                    workspace_norm, workspace_raw, source_client, category,
+                    title, content, tags_json, related_codex_thread_id,
+                    related_agy_conversation_id, dedup_key, source_updated_at,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    ws_norm,
+                    ws,
+                    src,
+                    cat,
+                    title,
+                    content,
+                    tags_json,
+                    related_codex_thread_id or "",
+                    related_agy_conversation_id or "",
+                    dkey,
+                    supd,
+                    ts,
+                    ts,
+                ),
+            )
+            saved_id = int(cur.lastrowid)
+            action = "inserted"
+        except sqlite3.IntegrityError:
+            if not dkey:
+                raise
+            con.rollback()
+            raced = con.execute("SELECT id FROM shared_memories WHERE dedup_key = ?", (dkey,)).fetchone()
+            if not raced:
+                raise
+            saved_id = int(raced["id"])
+            _do_update(saved_id)
+            action = "updated"
     con.commit()
     return {
         "saved": True,
@@ -1605,7 +1796,7 @@ def _invalidate_codex_state_cache(tid: str = "") -> None:
     _CODEX_WS_DISCOVERY_CACHE = None
     clean_t = (tid or "").strip()
     if clean_t:
-        for k in [k for k in _PAIR_SYNC_SIG_CACHE if k[1] == clean_t]:
+        for k in [k for k in list(_PAIR_SYNC_SIG_CACHE.keys()) if k[1] == clean_t]:
             _PAIR_SYNC_SIG_CACHE.pop(k, None)
 
 
@@ -1623,7 +1814,7 @@ def _invalidate_agy_state_cache(cid: str = "", bump_ls: bool = False) -> None:
         _AGY_TRAJ_TYPE_CACHE.pop(clean_c, None)
         _AGY_FORK_LINEAGE_CACHE.pop(clean_c, None)
         _AGY_DB_STEP_TURNS_CACHE.pop(clean_c, None)
-        for k in [k for k in _PAIR_SYNC_SIG_CACHE if k[2] == clean_c]:
+        for k in [k for k in list(_PAIR_SYNC_SIG_CACHE.keys()) if k[2] == clean_c]:
             _PAIR_SYNC_SIG_CACHE.pop(k, None)
 
 
@@ -1733,8 +1924,9 @@ def _is_agy_summary_subagent(
 def _load_agy_summaries_snapshot() -> tuple[dict[str, dict[str, Any]], set[str]]:
     global _AGY_SUMMARIES_SNAP_CACHE
     key = (str(AGY_SUMMARIES_DB), _sqlite_db_sig(AGY_SUMMARIES_DB), _AGY_DB_MUTATION_SEQ)
-    if _AGY_SUMMARIES_SNAP_CACHE is not None and _AGY_SUMMARIES_SNAP_CACHE[0] == key:
-        return _AGY_SUMMARIES_SNAP_CACHE[1], _AGY_SUMMARIES_SNAP_CACHE[2]
+    snap = _AGY_SUMMARIES_SNAP_CACHE
+    if snap is not None and snap[0] == key:
+        return snap[1], snap[2]
     sum_rows: dict[str, dict[str, Any]] = {}
     conv_parents: set[str] = set()
     con = open_ro_sqlite(AGY_SUMMARIES_DB)
@@ -1797,8 +1989,9 @@ def _load_codex_global_workspace_routing() -> dict[str, Any]:
     gs_path = _codex_global_state_path()
     sig = _fast_str_stat_sig(str(gs_path))
     cache_key = (str(gs_path), sig)
-    if _CODEX_GLOBAL_ROUTING_CACHE is not None and _CODEX_GLOBAL_ROUTING_CACHE[0] == cache_key:
-        return _CODEX_GLOBAL_ROUTING_CACHE[1]
+    snap = _CODEX_GLOBAL_ROUTING_CACHE
+    if snap is not None and snap[0] == cache_key:
+        return snap[1]
 
     local_project_roots: dict[str, str] = {}
     projectless_tids: set[str] = set()
@@ -1960,8 +2153,9 @@ def _load_codex_threads_bundle() -> tuple[list[dict[str, Any]], dict[str, dict[s
     global _CODEX_THREADS_SNAP_CACHE
     gs_sig = _fast_str_stat_sig(str(_codex_global_state_path()))
     key = (str(CODEX_STATE_DB), _sqlite_db_sig(CODEX_STATE_DB), gs_sig, _CODEX_DB_MUTATION_SEQ)
-    if _CODEX_THREADS_SNAP_CACHE is not None and _CODEX_THREADS_SNAP_CACHE[0] == key:
-        return _CODEX_THREADS_SNAP_CACHE[1], _CODEX_THREADS_SNAP_CACHE[2], _CODEX_THREADS_SNAP_CACHE[3]
+    snap = _CODEX_THREADS_SNAP_CACHE
+    if snap is not None and snap[0] == key:
+        return snap[1], snap[2], snap[3]
     con = open_ro_sqlite(CODEX_STATE_DB)
     if con is None:
         return [], {}, []
@@ -2018,8 +2212,9 @@ def _collect_agy_workspace_data() -> tuple[set[str], set[str], dict[str, str]]:
         _projects_dir_stat_sig(AGY_PROJECTS_DIR),
         _sqlite_db_sig(AGY_SUMMARIES_DB),
     )
-    if _AGY_WS_DISCOVERY_CACHE is not None and _AGY_WS_DISCOVERY_CACHE[0] == cache_key:
-        return _AGY_WS_DISCOVERY_CACHE[1], _AGY_WS_DISCOVERY_CACHE[2], _AGY_WS_DISCOVERY_CACHE[3]
+    snap = _AGY_WS_DISCOVERY_CACHE
+    if snap is not None and snap[0] == cache_key:
+        return snap[1], snap[2], snap[3]
 
     explicit_ws: set[str] = set()
     inferred_ws: set[str] = set()
@@ -2158,8 +2353,9 @@ def _collect_codex_workspace_data() -> tuple[set[str], set[str], set[str]]:
         _fast_str_stat_sig(str(cfg_path)),
         _sqlite_db_sig(CODEX_STATE_DB),
     )
-    if _CODEX_WS_DISCOVERY_CACHE is not None and _CODEX_WS_DISCOVERY_CACHE[0] == cache_key:
-        return _CODEX_WS_DISCOVERY_CACHE[1], _CODEX_WS_DISCOVERY_CACHE[2], _CODEX_WS_DISCOVERY_CACHE[3]
+    snap = _CODEX_WS_DISCOVERY_CACHE
+    if snap is not None and snap[0] == cache_key:
+        return snap[1], snap[2], snap[3]
 
     raw_explicit: list[str] = []
     if gs_path.exists():
@@ -2685,8 +2881,9 @@ def _list_rollout_segments(
         )
         return cur_sig == cached_dir_sig
 
-    if tid and tid in _ROLLOUT_SEGMENTS_MEM_CACHE:
-        _, mem_sig, mem_paths = _ROLLOUT_SEGMENTS_MEM_CACHE[tid]
+    mem_hit = _ROLLOUT_SEGMENTS_MEM_CACHE.get(tid) if tid else None
+    if mem_hit is not None:
+        _, mem_sig, mem_paths = mem_hit
         if _cache_valid(mem_paths, mem_sig):
             return list(mem_paths)
 
@@ -2934,8 +3131,9 @@ def _get_segment_events_cached(
     file_size = int(st.st_size)
     inc_cmd = bool(include_commands)
     mem_key = (str(seg), mtime_ns, file_size, inc_cmd)
-    if mem_key in _SEGMENT_EVENTS_MEM_CACHE:
-        return _SEGMENT_EVENTS_MEM_CACHE[mem_key]
+    mem_hit = _SEGMENT_EVENTS_MEM_CACHE.get(mem_key)
+    if mem_hit is not None:
+        return mem_hit
 
     seg_label = seg.name.replace("rollout-", "")[:19]
     cached_core: list[dict[str, Any]] | None = None
@@ -8649,7 +8847,7 @@ def build_router_panel_snapshot(
     if run_lifecycle_sync:
         try:
             if cwd:
-                maybe_sync_session_lifecycle(bridge_con, cwd, min_interval_s=0, force=True, lock_timeout_s=3.0, auto_init=True)
+                maybe_sync_session_lifecycle(bridge_con, cwd, min_interval_s=0, force=True, lock_timeout_s=0.2, auto_init=True)
             else:
                 ws_rows = bridge_con.execute(
                     "SELECT DISTINCT workspace_norm AS ws FROM agy_mirrors "
@@ -8658,41 +8856,35 @@ def build_router_panel_snapshot(
                 ws_set = {str(wr["ws"]) for wr in ws_rows if wr["ws"]} | discover_shared_workspaces()
                 for target_ws in sorted(ws_set, key=lambda p: (-len(p), p)):
                     maybe_sync_session_lifecycle(
-                        bridge_con, target_ws, min_interval_s=0, force=True, lock_timeout_s=3.0, auto_init=True
+                        bridge_con, target_ws, min_interval_s=0, force=True, lock_timeout_s=0.2, auto_init=True
                     )
         except Exception:
             pass
 
-    agy_meta_map: dict[str, dict[str, Any]] = {}
-    con_sum = open_ro_sqlite(AGY_SUMMARIES_DB)
-    if con_sum:
-        try:
-            for r in con_sum.execute(
-                "SELECT conversation_id, title, last_modified_time, workspace_uris FROM conversation_summaries"
-            ):
-                uris = _parse_workspace_uris(r["workspace_uris"])
-                ws_raw = strip_win_extended_prefix(uris[0]) if uris else ""
-                agy_meta_map[str(r["conversation_id"])] = {
-                    "title": str(r["title"] or "(untitled)"),
-                    "last_modified_time": str(r["last_modified_time"] or ""),
-                    "workspace": ws_raw,
-                }
-        finally:
-            con_sum.close()
+    sum_rows, _ = _load_agy_summaries_snapshot()
+    _, codex_by_id, _ = _load_codex_threads_bundle()
 
-    codex_meta_map: dict[str, dict[str, str]] = {}
-    con_state = open_ro_sqlite(CODEX_STATE_DB)
-    if con_state:
-        try:
-            for r in con_state.execute("SELECT id, title, name, model, reasoning_effort, cwd FROM threads"):
-                codex_meta_map[str(r["id"])] = {
-                    "title": compact_title(r["name"] or r["title"], "", max_len=100),
-                    "model": str(r["model"] or ""),
-                    "reasoning_effort": str(r["reasoning_effort"] or ""),
-                    "cwd": strip_win_extended_prefix(r["cwd"] or ""),
-                }
-        finally:
-            con_state.close()
+    def _get_agy_meta(cid_k: str) -> dict[str, Any]:
+        sr = sum_rows.get(cid_k)
+        if not sr:
+            return {}
+        uris = _parse_workspace_uris(sr.get("workspace_uris"))
+        return {
+            "title": str(sr.get("title") or "(untitled)"),
+            "last_modified_time": str(sr.get("last_modified_time") or ""),
+            "workspace": strip_win_extended_prefix(uris[0]) if uris else "",
+        }
+
+    def _get_codex_meta(tid_k: str) -> dict[str, str]:
+        cr = codex_by_id.get(tid_k) if tid_k else None
+        if not cr:
+            return {}
+        return {
+            "title": compact_title(cr.get("name") or cr.get("title"), "", max_len=100),
+            "model": str(cr.get("model") or ""),
+            "reasoning_effort": str(cr.get("reasoning_effort") or ""),
+            "cwd": strip_win_extended_prefix(cr.get("cwd") or ""),
+        }
 
     archived_cids = {
         str(r["agy_conversation_id"])
@@ -8710,7 +8902,7 @@ def build_router_panel_snapshot(
             return False
         if (
             pb_chk
-            or cid_chk in agy_meta_map
+            or cid_chk in sum_rows
             or (AGY_CONVERSATIONS_DIR / f"{cid_chk}.db").exists()
             or (AGY_BRAIN_DIR / cid_chk).exists()
         ):
@@ -8757,8 +8949,8 @@ def build_router_panel_snapshot(
         if not cid or cid in seen_cids:
             continue
         seen_cids.add(cid)
-        am = agy_meta_map.get(cid) or {}
-        cm = codex_meta_map.get(tid) or {}
+        am = _get_agy_meta(cid)
+        cm = _get_codex_meta(tid)
         pb = _read_agy_annotation_pbtxt(cid)
         ws_raw = am.get("workspace") or cm.get("cwd") or str(mr["workspace_norm"] or "")
         sessions.append(
@@ -8778,12 +8970,12 @@ def build_router_panel_snapshot(
         )
 
     if active_cid and active_cid not in seen_cids and active_cid not in archived_cids:
-        am = agy_meta_map.get(active_cid) or {}
+        am = _get_agy_meta(active_cid)
         pb = _read_agy_annotation_pbtxt(active_cid)
         if not pb.get("archived"):
             ws_cand = cwd or am.get("workspace") or ""
             tid_cand = _resolve_partner_codex_id(bridge_con, ws_cand, active_cid, isolate_owned_mirrors=True) if ws_cand else ""
-            cm = codex_meta_map.get(tid_cand) or {}
+            cm = _get_codex_meta(tid_cand)
             ws_raw = ws_cand or cm.get("cwd") or ""
             sessions.insert(
                 0,
@@ -9721,6 +9913,7 @@ def _run_via_codex_queue_and_tail_rollout(
         child_env = os.environ.copy()
         child_env["PYTHONUTF8"] = "1"
         child_env["CODEX_AGY_IN_SUBPROCESS"] = "1"
+        _commit_if_in_transaction(bridge_con)
 
         q_proc = subprocess.run(
             q_cmd,
@@ -9776,6 +9969,7 @@ def _run_via_codex_queue_and_tail_rollout(
     last_lock_true_ts = time.monotonic()
     last_heartbeat_check = time.monotonic()
     deadline = time.perf_counter() + timeout_s
+    _commit_if_in_transaction(bridge_con)
 
     while time.perf_counter() < deadline:
         if rollout_file is None or not rollout_file.exists():
@@ -10266,6 +10460,7 @@ def run_codex_exec(
             f"memories={int(delta_info.get('memories_count') or 0)}"
         )
         _emit_stream(header_line, fh_tid, fh_lat)
+        _commit_if_in_transaction(bridge_con)
 
         if pre_locked:
             used_queue_fallback = True
@@ -10461,6 +10656,7 @@ def run_codex_exec(
                 threading.Thread(target=_drain_stderr_sess, args=(sess,), daemon=True).start()
                 threading.Thread(target=_exec_reader_worker, args=(sess,), daemon=True).start()
 
+            _commit_if_in_transaction(bridge_con)
             finished = sess["events_done"].wait(timeout=timeout_s)
             with sess["lock"]:
                 parsed_tid = str(sess["parsed_tid"] or parsed_tid)
@@ -10760,6 +10956,7 @@ def run_codex_queue(
     child_env["CODEX_AGY_IN_SUBPROCESS"] = "1"
     if not (active_writer and int(rollout_sync_q.get("pending_turns") or 0) > 0):
         _mark_codex_queue_inflight(bridge_con, target_tid)
+    _commit_if_in_transaction(bridge_con)
 
     proc = subprocess.run(
         cmd,
@@ -11355,7 +11552,9 @@ def handle_tool_call(name: str, args: dict[str, Any], bridge_con: sqlite3.Connec
         _resolve_agy_ls_conn(bridge_con)
         agy_id = (args.get("agy_conversation_id") or "").strip()
         auto_sync_workspace_db(bridge_con, cwd)
-        maybe_sync_session_lifecycle(bridge_con, cwd, min_interval_s=3, auto_init=True, active_agy_id=agy_id)
+        maybe_sync_session_lifecycle(
+            bridge_con, cwd, min_interval_s=3, lock_timeout_s=0.25, auto_init=True, active_agy_id=agy_id
+        )
         binding = lookup_binding(bridge_con, cwd, agy_id)
         codex_listed = list_codex_threads_data(cwd=cwd, include_archived=False, include_subagents=False, limit=10)
         agy_threads = list_agy_threads_data(cwd=cwd, limit=8)
@@ -11822,6 +12021,7 @@ def _maybe_intercept_codex_mutation_via_fork(
     if not should_intercept:
         return None
 
+    _commit_if_in_transaction(bridge_con)
     total_timeout = max(30, int(args.get("timeout_seconds") or (180 if name == "codex_run" else 120)))
     deadline = time.monotonic() + total_timeout
     first_wait = min(110, total_timeout)
@@ -12713,7 +12913,7 @@ class _CodexForkSession:
             "main_thread_touched": False,
         }
 
-    def close(self) -> None:
+    def close(self, fast: bool = False) -> None:
         with _FORK_LOCK:
             if self.child_id and _FORK_SESSIONS.get(self.child_id) is self:
                 _FORK_SESSIONS.pop(self.child_id, None)
@@ -12726,7 +12926,7 @@ class _CodexForkSession:
             except Exception:
                 pass
             try:
-                self.proc.wait(timeout=6)
+                self.proc.wait(timeout=0.3 if fast else 6)
             except Exception:
                 try:
                     self.proc.kill()
@@ -12970,7 +13170,7 @@ def _cleanup_persisted_fork_child(child_id: str) -> None:
         pass
 
 
-def _reap_fork_sessions(now: float | None = None, close_all: bool = False) -> int:
+def _reap_fork_sessions(now: float | None = None, close_all: bool = False, fast_kill: bool = False) -> int:
     """Close fork sessions whose turn finished or that were abandoned (idle > TTL). Returns number closed."""
     ts = time.time() if now is None else now
     with _FORK_LOCK:
@@ -12980,19 +13180,20 @@ def _reap_fork_sessions(now: float | None = None, close_all: bool = False) -> in
         dead = sess.proc is None or sess.proc.poll() is not None
         idle = ts - max(sess.last_activity_ts, sess.created_at) > _FORK_IDLE_TTL_S
         if close_all or dead or idle:
-            try:
-                if not dead:
-                    sess.interrupt()
-            except Exception:
-                pass
-            sess.close()
+            if not fast_kill:
+                try:
+                    if not dead:
+                        sess.interrupt()
+                except Exception:
+                    pass
+            sess.close(fast=fast_kill)
             closed += 1
     return closed
 
 
 def _close_all_fork_sessions() -> None:
     try:
-        _reap_fork_sessions(close_all=True)
+        _reap_fork_sessions(close_all=True, fast_kill=True)
     except Exception:
         pass
 
@@ -13119,11 +13320,12 @@ def codex_fork_run(
         with _FORK_LOCK:
             sess = _FORK_SESSIONS.get(fid) if fid else None
             if sess is None and not fid:
-                live = [s for s in _FORK_SESSIONS.values() if not agy_cid or s.agy_cid == agy_cid]
+                live = [s for s in list(_FORK_SESSIONS.values()) if not agy_cid or s.agy_cid == agy_cid]
                 sess = max(live, key=lambda s: s.created_at) if live else None
         if sess is None:
             return {"ok": False, "mode": "ephemeral_fork", "status": "not_found", "in_progress": False, "fork_id": fid,
                     "error": "No live fork session (already finished and destroyed, or never started)."}
+        _commit_if_in_transaction(bridge_con)
         if is_abort:
             sess.interrupt()
             snap = sess.snapshot()
@@ -13187,6 +13389,7 @@ def codex_fork_run(
     sess.agy_main_effort = agy_e
     sess.agy_peer_notice = agy_peer_notice
     fallback_reason = ""
+    _commit_if_in_transaction(bridge_con)
     try:
         sess.start()
         if main_tid:
@@ -13313,6 +13516,7 @@ def codex_fork_run(
         )
     except Exception:
         pass
+    _commit_if_in_transaction(bridge_con)
 
     sess.wait_turn(wait_s)
     snap = sess.snapshot()
@@ -14004,8 +14208,9 @@ def _read_codex_session_index_map() -> dict[str, dict[str, Any]]:
     """Read ~/.codex/session_index.jsonl (cached by file mtime+size) for accurate rename timestamps."""
     global _SESSION_INDEX_CACHE
     sig = _file_stat_sig(CODEX_SESSION_INDEX_FILE)
-    if _SESSION_INDEX_CACHE is not None and _SESSION_INDEX_CACHE[0] == sig:
-        return _SESSION_INDEX_CACHE[1]
+    snap = _SESSION_INDEX_CACHE
+    if snap is not None and snap[0] == sig:
+        return snap[1]
 
     idx_map: dict[str, dict[str, Any]] = {}
     if CODEX_SESSION_INDEX_FILE.exists():
@@ -14220,8 +14425,9 @@ def _get_agy_conv_db_stems() -> tuple[str, ...]:
     global _AGY_CONV_DB_STEMS_CACHE
     d_mtime = _dir_mtime_ns(AGY_CONVERSATIONS_DIR)
     key = (str(AGY_CONVERSATIONS_DIR), d_mtime)
-    if _AGY_CONV_DB_STEMS_CACHE is not None and _AGY_CONV_DB_STEMS_CACHE[0] == key:
-        return _AGY_CONV_DB_STEMS_CACHE[1]
+    snap = _AGY_CONV_DB_STEMS_CACHE
+    if snap is not None and snap[0] == key:
+        return snap[1]
     stems: list[str] = []
     if AGY_CONVERSATIONS_DIR.exists():
         try:
@@ -14254,8 +14460,9 @@ def _get_agy_annotations_snapshot() -> tuple[str, dict[str, tuple[int, int]]]:
                             continue
         except OSError:
             pass
-    if _ANN_DIR_SNAP_CACHE is not None and _ANN_DIR_SNAP_CACHE[0] == dir_key and _ANN_DIR_SNAP_CACHE[1] == raw_snap:
-        return _ANN_DIR_SNAP_CACHE[2], raw_snap
+    snap = _ANN_DIR_SNAP_CACHE
+    if snap is not None and snap[0] == dir_key and snap[1] == raw_snap:
+        return snap[2], raw_snap
 
     ann_sigs: list[str] = []
     for cid in sorted(raw_snap):
@@ -14278,7 +14485,7 @@ def _get_agy_annotations_snapshot() -> tuple[str, dict[str, tuple[int, int]]]:
 
     # Drop deleted .pbtxt entries from _PB_ANN_MEM_CACHE
     if len(_PB_ANN_MEM_CACHE) > len(raw_snap):
-        for dead_cid in [k for k in _PB_ANN_MEM_CACHE if k not in raw_snap]:
+        for dead_cid in [k for k in list(_PB_ANN_MEM_CACHE.keys()) if k not in raw_snap]:
             _PB_ANN_MEM_CACHE.pop(dead_cid, None)
 
     ann_hash = hashlib.sha1("|".join(ann_sigs).encode("utf-8", errors="replace")).hexdigest()[:12] if ann_sigs else ""
@@ -15710,7 +15917,7 @@ def _delete_agy_conversation_completely(
     if ws_n:
         db_k = _bridge_db_key(bridge_con)
         _LIFECYCLE_MEM_SIG_CACHE.pop((db_k, ws_n), None)
-        for ws_k in [k for k in _WS_SYNC_SIG_CACHE if len(k) >= 4 and k[0] == db_k and k[3] == ws_n]:
+        for ws_k in [k for k in list(_WS_SYNC_SIG_CACHE.keys()) if len(k) >= 4 and k[0] == db_k and k[3] == ws_n]:
             _WS_SYNC_SIG_CACHE.pop(ws_k, None)
         bridge_con.execute(
             "DELETE FROM source_versions WHERE source_client = 'lifecycle_watch_sig' AND session_id = ?",
@@ -15821,7 +16028,7 @@ def _detach_agy_mirror_for_moved_or_removed_codex(
     if mr_ws:
         db_k = _bridge_db_key(bridge_con)
         _LIFECYCLE_MEM_SIG_CACHE.pop((db_k, mr_ws), None)
-        for ws_k in [k for k in _WS_SYNC_SIG_CACHE if len(k) >= 4 and k[0] == db_k and k[3] == mr_ws]:
+        for ws_k in [k for k in list(_WS_SYNC_SIG_CACHE.keys()) if len(k) >= 4 and k[0] == db_k and k[3] == mr_ws]:
             _WS_SYNC_SIG_CACHE.pop(ws_k, None)
     bridge_con.commit()
 
@@ -17087,6 +17294,7 @@ def _start_lifecycle_watcher_daemon(stop_event: threading.Event, poll_interval_s
     """Zero-token background mtime watcher: stats DB/registry files every 0.35s and syncs shared workspaces."""
     def _worker() -> None:
         last_seen_sig = ""
+        last_wal_check_ts = time.monotonic()
         _sync_runtime_paths_from_env()
         singleton_path = DATA_DIR / ".watcher_singleton.lock"
         singleton_fh = None
@@ -17123,6 +17331,10 @@ def _start_lifecycle_watcher_daemon(stop_event: threading.Event, poll_interval_s
                 try:
                     cur_sig = _compute_lifecycle_watch_sig()
                     if not cur_sig or cur_sig == last_seen_sig:
+                        now_idle = time.monotonic()
+                        if now_idle - last_wal_check_ts >= 60.0:
+                            last_wal_check_ts = now_idle
+                            _maybe_checkpoint_bridge_wal()
                         continue
                     con_ro_ver = open_ro_sqlite(BRIDGE_DB)
                     if con_ro_ver is not None:
@@ -17191,6 +17403,10 @@ def _start_lifecycle_watcher_daemon(stop_event: threading.Event, poll_interval_s
                             last_seen_sig = cur_sig
                     finally:
                         con.close()
+                    now_after = time.monotonic()
+                    if now_after - last_wal_check_ts >= 60.0:
+                        last_wal_check_ts = now_after
+                        _maybe_checkpoint_bridge_wal()
                 except Exception as exc:
                     log_err(f"Warning: lifecycle watcher tick error: {exc}")
         finally:
@@ -17823,10 +18039,43 @@ def run_codex_hook(bridge_con: sqlite3.Connection, event: str, payload: dict[str
 # JSON-RPC 2.0 Stdio Loop & CLI Entrypoint
 # ---------------------------------------------------------------------------
 
+_STDOUT_WRITE_LOCK = threading.Lock()
+_FAST_LANE_MAX_WORKERS = 8
+_SLOW_LANE_MAX_WORKERS = 8
+_FAST_LANE_SEM = threading.Semaphore(_FAST_LANE_MAX_WORKERS)
+_SLOW_LANE_SEM = threading.Semaphore(_SLOW_LANE_MAX_WORKERS)
+_SLOW_LANE_TOOLS = frozenset(
+    {
+        "codex_run",
+        "codex_fork_run",
+        "codex_queue",
+        "codex_review",
+        "codex_sync_workspace",
+        "sync_session_lifecycle",
+    }
+)
+
+
+def _classify_tool_call_lane(tname: str, targs: dict[str, Any] | None = None) -> str:
+    """Route fast UI/read/memory tools to `fast` lane and blocking Codex/lifecycle tools to `slow` lane."""
+    clean_name = (tname or "").strip()
+    if clean_name in _SLOW_LANE_TOOLS:
+        return "slow"
+    if clean_name == "app_set_route_mode":
+        act = str((targs or {}).get("action") or "refresh").strip().lower()
+        if act == "sync_lifecycle":
+            return "slow"
+    return "fast"
+
+
 def write_jsonrpc(payload: dict[str, Any]) -> None:
-    line = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    sys.stdout.write(line + "\n")
-    sys.stdout.flush()
+    line = json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n"
+    with _STDOUT_WRITE_LOCK:
+        try:
+            sys.stdout.write(line)
+            sys.stdout.flush()
+        except (BrokenPipeError, ValueError, OSError):
+            pass
 
 
 def main() -> int:
@@ -18022,10 +18271,61 @@ def main() -> int:
                 bridge_con.close()
 
     global CLIENT_MODE
-    bridge_con = init_bridge_db()
-    _resolve_agy_ls_conn(bridge_con)
+    boot_con = init_bridge_db()
+    try:
+        _resolve_agy_ls_conn(boot_con)
+        _maybe_checkpoint_bridge_wal(boot_con, force_if_large=True)
+    finally:
+        boot_con.close()
+
     watcher_stop = threading.Event()
     watcher_started = False
+    fast_done_cv = threading.Condition()
+    active_fast_count = 0
+    fast_seq = 0
+    slow_seq = 0
+
+    def _run_dispatched_tool(req_id_w: Any, tname_w: str, targs_w: dict[str, Any], lane_w: str) -> None:
+        nonlocal active_fast_count
+        lane_sem = _FAST_LANE_SEM if lane_w == "fast" else _SLOW_LANE_SEM
+        try:
+            with lane_sem:
+                req_con: sqlite3.Connection | None = None
+                try:
+                    req_con = init_bridge_db()
+                    tool_res = handle_tool_call_result(tname_w, targs_w, req_con)
+                    write_jsonrpc(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": req_id_w,
+                            "result": tool_res,
+                        }
+                    )
+                except Exception as exc:
+                    log_err(f"Tool '{tname_w}' failed: {exc}\n{traceback.format_exc()}")
+                    write_jsonrpc(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": req_id_w,
+                            "result": {
+                                "content": [{"type": "text", "text": f"Error in {tname_w}: {exc}"}],
+                                "isError": True,
+                            },
+                        }
+                    )
+                finally:
+                    if req_con is not None:
+                        try:
+                            req_con.close()
+                        except Exception:
+                            pass
+        finally:
+            if lane_w == "fast":
+                with fast_done_cv:
+                    active_fast_count = max(0, active_fast_count - 1)
+                    if active_fast_count == 0:
+                        fast_done_cv.notify_all()
+
     try:
         while True:
             raw_line = sys.stdin.readline()
@@ -18150,29 +18450,24 @@ def main() -> int:
                         }
                     )
                 elif method == "tools/call":
-                    tname = params.get("name") or ""
-                    targs = params.get("arguments") or {}
-                    try:
-                        tool_res = handle_tool_call_result(tname, targs, bridge_con)
-                        write_jsonrpc(
-                            {
-                                "jsonrpc": "2.0",
-                                "id": req_id,
-                                "result": tool_res,
-                            }
-                        )
-                    except Exception as exc:
-                        log_err(f"Tool '{tname}' failed: {exc}\n{traceback.format_exc()}")
-                        write_jsonrpc(
-                            {
-                                "jsonrpc": "2.0",
-                                "id": req_id,
-                                "result": {
-                                    "content": [{"type": "text", "text": f"Error in {tname}: {exc}"}],
-                                    "isError": True,
-                                },
-                            }
-                        )
+                    tname = str(params.get("name") or "")
+                    raw_targs = params.get("arguments")
+                    targs = dict(raw_targs) if isinstance(raw_targs, dict) else {}
+                    lane = _classify_tool_call_lane(tname, targs)
+                    if lane == "fast":
+                        fast_seq += 1
+                        th_name = f"mcp-fast-{fast_seq}"
+                        with fast_done_cv:
+                            active_fast_count += 1
+                    else:
+                        slow_seq += 1
+                        th_name = f"mcp-slow-{slow_seq}"
+                    threading.Thread(
+                        target=_run_dispatched_tool,
+                        args=(req_id, tname, targs, lane),
+                        name=th_name,
+                        daemon=True,
+                    ).start()
                 else:
                     write_jsonrpc(
                         {
@@ -18192,7 +18487,13 @@ def main() -> int:
                 )
     finally:
         watcher_stop.set()
-        bridge_con.close()
+        eof_deadline = time.monotonic() + 1.5
+        with fast_done_cv:
+            while active_fast_count > 0:
+                rem = eof_deadline - time.monotonic()
+                if rem <= 0:
+                    break
+                fast_done_cv.wait(timeout=min(rem, 0.25))
     return 0
 
 

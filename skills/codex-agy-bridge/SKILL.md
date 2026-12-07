@@ -11,7 +11,7 @@ description: >-
   across Antigravity and Codex.
 ---
 
-# Antigravity ↔ Codex Shared Session & Memory Workflow (v4.1.0)
+# Antigravity ↔ Codex Shared Session & Memory Workflow (v4.1.3)
 
 Antigravity is the **primary interface** for conversation, planning, research,
 and writing/drafting, while local **Codex (ChatGPT subscription)** handles
@@ -43,7 +43,7 @@ node "$HOME/.gemini/config/plugins/codex-agy-bridge/bin/launch.mjs" --sync-lifec
   - **Rename**: Renaming a conversation on either Antigravity or Codex Desktop propagates to the other client (`UpdateConversation` / `thread/name/set`).
   - **Archive / Delete**: Archiving, unarchiving, or deleting in Antigravity propagates to Codex; deleting in secondary ChatGPT detaches cleanly without deleting the primary Antigravity session.
   - **Pure `"Undo to this point"` / `thread/revert` Sync**: Clicking `"Undo to this point"` in Antigravity or reverting turns in ChatGPT (even without sending a replacement message yet) immediately truncates/reverts the 1:1 partner session, `.db`, `transcript.jsonl`, `thread_history_1.sqlite`, and turn ledger in-place with zero UUID rotation.
-- **One-Click Switch & Sync Panel**: Open the `ChatGPT 开关` MCP App (`chatgpt_router_panel`) in the right pane or top toolbar to toggle a session between ChatGPT (Codex + original preset model) and Gemini, or click `⇄ 同步会话`.
+- **One-Click Switch & Sync Panel (Concurrent Non-Blocking Fast-Lane, `v4.1.3`)**: Open the `ChatGPT 开关` MCP App (`chatgpt_router_panel`) in the right pane or top toolbar to toggle a session between ChatGPT (Codex + original preset model) and Gemini, or click `⇄ 同步会话`. Protocol requests (`ping`, `resources/read`, `tools/list`) and fast UI/read/memory tools (`chatgpt_router_panel`, `app_set_route_mode` `refresh`/`toggle`/`set`) execute concurrently on an isolated fast lane (`<150ms`) with zero head-of-line blocking even while long `codex_run` / `codex_fork_run` tasks are running on the slow lane, while idle MCP processes hold zero open SQLite handles and automatically checkpoint `bridge_state.sqlite-wal`.
 
 ### B. Full-History Retrieval & Memory-Only Sync (`codex_sync_workspace`, `codex_read_thread`)
 When inspecting history on demand or updating shared memory without spawning UI threads:

@@ -1,4 +1,4 @@
-# Codex ↔ Antigravity Bridge (`codex-agy-bridge` v4.1.2)
+# Codex ↔ Antigravity Bridge (`codex-agy-bridge` v4.1.3)
 
 <p align="center">
   <img src="assets/logo.svg" width="112" height="112" alt="Codex Antigravity Bridge Logo" />
@@ -30,7 +30,7 @@
    - `/chatgpt off`（或 `/gemini`）：一键切回 Antigravity (Gemini) 原生模式。
    - `/chatgpt status`：查看当前路由状态、绑定会话 ID 与预设模型。
    - `/chatgpt <prompt>` / `/gemini <prompt>`：不改变持久模式的单轮临时路由。
-   - 内置 `ChatGPT 开关` MCP App 交互面板 (`chatgpt_router_panel`)：支持浅色/深色主题自适应、一键切换与 `⇄ 同步会话`。
+   - 内置 `ChatGPT 开关` MCP App 交互面板 (`chatgpt_router_panel`)：支持浅色/深色主题自适应、一键切换与 `⇄ 同步会话`；采用**双通道并发非阻塞调度 (`v4.1.3`)**，长耗时 `codex_run` / `codex_fork_run` 在慢通道执行期间，开关面板刷新、模式切换与只读检索走独立快通道即时响应（`<150ms`），空闲进程零 SQLite 连接驻留并自动回收 WAL 日志。
 
 4. **同轮双边分叉协作与零持久化隔离 (Zero-Persistence Ephemeral Subagent Collaboration)**
    - 在同一轮对话中说出“你自己介绍同时调用 ChatGPT 也出一版对比”或“让 ChatGPT 负责实现模块 X，你负责评审 Y”时，`PreInvocation` 自动引导启动 `ChatGPT Fork Collaborator` 子代理并调用 `codex_fork_run`。
@@ -53,7 +53,7 @@ flowchart LR
     end
 
     subgraph DATA["External Runtime Data (~/.gemini/antigravity/codex-agy-bridge/)"]
-        DB["bridge_state.sqlite (v411)"]
+        DB["bridge_state.sqlite (v413)"]
         TR["transcripts/*.md"]
     end
 
