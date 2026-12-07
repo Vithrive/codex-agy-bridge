@@ -1,5 +1,5 @@
 #!/bin/sh
-# POSIX zero-hardcoded-path launcher for codex-agy-bridge (v4.1.3)
+# POSIX zero-hardcoded-path launcher for codex-agy-bridge (v4.1.4)
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)

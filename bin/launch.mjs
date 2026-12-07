@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Cross-platform zero-hardcoded-path launcher for codex-agy-bridge (v4.1.3).
+ * Cross-platform zero-hardcoded-path launcher for codex-agy-bridge (v4.1.4).
  * Works identically on Windows (cmd.exe / CreateProcess), macOS, and Linux
  * for both mcp_config.json stdio servers and hooks.json lifecycle hooks.
  */

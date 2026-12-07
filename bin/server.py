@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cross-platform stdio MCP & lifecycle bridge between Antigravity (Gemini) and Codex (ChatGPT) — v4.1.3.
+"""Cross-platform stdio MCP & lifecycle bridge between Antigravity (Gemini) and Codex (ChatGPT) — v4.1.4.
 
 Features:
 - Zero third-party dependencies (Python 3.10+ stdlib only; Windows, macOS, and Linux).
@@ -70,8 +70,9 @@ if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 SERVER_NAME = "codex-agy-bridge"
-SERVER_VERSION = "4.1.3"
-BRIDGE_DB_SCHEMA_VERSION = 413
+SERVER_VERSION = "4.1.4"
+BRIDGE_DB_SCHEMA_VERSION = 414
+BRIDGE_SCHEMA_VERSION = BRIDGE_DB_SCHEMA_VERSION
 DEFAULT_PROTOCOL_VERSION = "2025-03-26"
 ROUTER_APP_URI = "ui://codex-agy-bridge/router.html"
 
@@ -1921,38 +1922,76 @@ def _is_agy_summary_subagent(
     return False
 
 
+_AGY_PROTO_PB_RECONCILE_CACHE: tuple[str, str, str] | None = None
+
+
 def _load_agy_summaries_snapshot() -> tuple[dict[str, dict[str, Any]], set[str]]:
-    global _AGY_SUMMARIES_SNAP_CACHE
+    global _AGY_SUMMARIES_SNAP_CACHE, _AGY_PROTO_PB_RECONCILE_CACHE
     key = (str(AGY_SUMMARIES_DB), _sqlite_db_sig(AGY_SUMMARIES_DB), _AGY_DB_MUTATION_SEQ)
     snap = _AGY_SUMMARIES_SNAP_CACHE
     if snap is not None and snap[0] == key:
-        return snap[1], snap[2]
-    sum_rows: dict[str, dict[str, Any]] = {}
-    conv_parents: set[str] = set()
-    con = open_ro_sqlite(AGY_SUMMARIES_DB)
-    if con is not None:
-        try:
-            tables = {
-                str(r[0])
-                for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
-            }
-            if "conversation_summaries" in tables:
-                for r in con.execute("SELECT * FROM conversation_summaries ORDER BY last_modified_time DESC"):
-                    d = dict(r)
-                    cid = str(d.get("conversation_id") or "").strip()
-                    if cid:
-                        sum_rows[cid] = d
-            if "conversation_parents" in tables:
-                for r in con.execute("SELECT conversation_id, parent_id FROM conversation_parents"):
-                    c_id = str(r[0] or "").strip()
-                    p_id = str(r[1] or "").strip()
-                    if c_id and p_id:
-                        conv_parents.add(c_id)
-        except Exception:
-            pass
-        finally:
-            con.close()
-    _AGY_SUMMARIES_SNAP_CACHE = (key, sum_rows, conv_parents)
+        sum_rows, conv_parents = snap[1], snap[2]
+    else:
+        sum_rows = {}
+        conv_parents = set()
+        con = open_ro_sqlite(AGY_SUMMARIES_DB)
+        if con is not None:
+            try:
+                tables = {
+                    str(r[0])
+                    for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+                }
+                if "conversation_summaries" in tables:
+                    for r in con.execute("SELECT * FROM conversation_summaries ORDER BY last_modified_time DESC"):
+                        d = dict(r)
+                        cid = str(d.get("conversation_id") or "").strip()
+                        if cid:
+                            sum_rows[cid] = d
+                if "conversation_parents" in tables:
+                    for r in con.execute("SELECT conversation_id, parent_id FROM conversation_parents"):
+                        c_id = str(r[0] or "").strip()
+                        p_id = str(r[1] or "").strip()
+                        if c_id and p_id:
+                            conv_parents.add(c_id)
+            except Exception:
+                pass
+            finally:
+                con.close()
+        _AGY_SUMMARIES_SNAP_CACHE = (key, sum_rows, conv_parents)
+
+    if sum_rows:
+        pb_proto_path = AGY_SUMMARIES_DB.parent / "agyhub_summaries_proto.pb"
+        pb_sig = _fast_str_stat_sig(str(pb_proto_path))
+        if pb_sig:
+            rec_key = (str(pb_proto_path), pb_sig, key[1])
+            if _AGY_PROTO_PB_RECONCILE_CACHE != rec_key:
+                try:
+                    pb_bytes = pb_proto_path.read_bytes()
+                    pb_keys: set[str] = set()
+                    for fnum, wtype, fval in _pb_decode_fields(pb_bytes):
+                        if fnum == 1 and wtype == 2 and isinstance(fval, bytes):
+                            for efn, efw, efv in _pb_decode_fields(fval):
+                                if efn == 1 and efw == 2 and isinstance(efv, bytes):
+                                    pb_keys.add(efv.decode("utf-8", errors="replace"))
+                                    break
+                    missing_entries: list[bytes] = []
+                    for c_id, s_row in sum_rows.items():
+                        if c_id in pb_keys:
+                            continue
+                        raw_b = s_row.get("raw_summary")
+                        if isinstance(raw_b, (bytes, bytearray)) and len(raw_b) > 0:
+                            if (AGY_CONVERSATIONS_DIR / f"{c_id}.db").exists():
+                                missing_entries.append(
+                                    _pb_field(1, 2, _pb_field(1, 2, c_id) + _pb_field(2, 2, bytes(raw_b)))
+                                )
+                    if missing_entries:
+                        tmp_pb = pb_proto_path.parent / f".{pb_proto_path.name}.tmp_{uuid.uuid4().hex[:8]}"
+                        tmp_pb.write_bytes(pb_bytes + b"".join(missing_entries))
+                        os.replace(tmp_pb, pb_proto_path)
+                        pb_sig = _fast_str_stat_sig(str(pb_proto_path))
+                except Exception:
+                    pass
+                _AGY_PROTO_PB_RECONCILE_CACHE = (str(pb_proto_path), pb_sig, key[1])
     return sum_rows, conv_parents
 
 
@@ -7637,7 +7676,7 @@ def _call_agy_ls_rpc(method: str, payload: dict[str, Any], ls_address: str, csrf
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         raw = resp.read().decode("utf-8", errors="replace")
         out = json.loads(raw) if raw.strip() else {}
-    if method not in ("GetCascadeTrajectorySteps", "LoadTrajectory"):
+    if method not in ("GetCascadeTrajectorySteps", "LoadTrajectory", "GetAllCascadeTrajectories"):
         _invalidate_agy_state_cache(
             str(payload.get("cascadeId") or payload.get("conversationId") or ""),
             bump_ls=True,
@@ -7827,6 +7866,1025 @@ def _collect_unified_turns_for_agy_ui(
     return unified, eff_max_idx
 
 
+_CJK_FTS_RUN_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]{3,}")
+
+
+def _build_cjk_fts_suffix_tokens(text: str, max_chars: int = 24000) -> str:
+    """Generate space-separated CJK suffix tokens so FTS5 unicode61 prefix queries match mid-phrase CJK terms."""
+    if not text:
+        return ""
+    seen: set[str] = set()
+    out: list[str] = []
+    total = 0
+    for m in _CJK_FTS_RUN_RE.finditer(text):
+        run = m.group(0)
+        n = len(run)
+        for i in range(1, n - 1):
+            tok = run[i : min(n, i + 12)]
+            if len(tok) >= 2 and tok not in seen:
+                seen.add(tok)
+                out.append(tok)
+                total += len(tok) + 1
+                if total >= max_chars:
+                    return " ".join(out)
+    return " ".join(out)
+
+
+def _cwd_to_agy_workspace_uris(cwd: str) -> tuple[str, str, str]:
+    """Return (plain_file_uri, vscode_encoded_file_uri, workspace_basename) for a workspace path."""
+    clean = strip_win_extended_prefix(cwd or "").strip()
+    if not clean:
+        return ("", "", "")
+    if re.match(r"^[A-Za-z]:[\\/]", clean):
+        drive = clean[0].lower()
+        rest = clean[2:].replace("\\", "/").lstrip("/")
+        parts_enc = "/".join(urllib.parse.quote(seg, safe="._-~") for seg in rest.split("/") if seg)
+        plain_uri = f"file:///{drive}:/{parts_enc}" if parts_enc else f"file:///{drive}:/"
+        enc_uri = f"file:///{drive}%3A/{parts_enc}" if parts_enc else f"file:///{drive}%3A/"
+        ws_base = rest.rstrip("/").rsplit("/", 1)[-1] if rest.rstrip("/") else f"{drive}:"
+        return (plain_uri, enc_uri, ws_base)
+    if clean.startswith("/"):
+        norm_p = "/" + "/".join(seg for seg in clean.replace("\\", "/").split("/") if seg)
+        parts_enc = "/".join(urllib.parse.quote(seg, safe="._-~") for seg in norm_p.split("/") if seg)
+        plain_uri = f"file:///{parts_enc}" if parts_enc else "file:///"
+        ws_base = norm_p.rstrip("/").rsplit("/", 1)[-1] if norm_p != "/" else "/"
+        return (plain_uri, plain_uri, ws_base)
+    try:
+        p_obj = Path(clean)
+        p_uri = p_obj.resolve().as_uri()
+        return (p_uri, p_uri, p_obj.name)
+    except Exception:
+        return ("", "", Path(clean).name)
+
+
+def _parse_iso_or_sqlite_ts_to_ns(ts_str: str, fallback_sec: int = 0) -> tuple[int, int]:
+    s = str(ts_str or "").strip()
+    if not s:
+        sec = fallback_sec if fallback_sec > 0 else now_ts()
+        return (sec, 0)
+    if s.endswith("Z"):
+        s = s[:-1]
+    for tz_sep in ("+", "-"):
+        if tz_sep in s[10:]:
+            s = s[: 10 + s[10:].index(tz_sep)]
+            break
+    s = s.replace(" ", "T")
+    nanos = 0
+    if "." in s:
+        base, frac = s.split(".", 1)
+        digits = "".join(ch for ch in frac if ch.isdigit())
+        nanos = int((digits + "000000000")[:9]) if digits else 0
+    else:
+        base = s
+    try:
+        dt_obj = dt.datetime.strptime(base, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=dt.timezone.utc)
+        return (int(dt_obj.timestamp()), nanos)
+    except Exception:
+        sec = fallback_sec if fallback_sec > 0 else now_ts()
+        return (sec, 0)
+
+
+def _fmt_agy_sqlite_ts(sec: int, nanos: int = 0) -> str:
+    eff_sec = sec if sec > 0 else now_ts()
+    base = dt.datetime.fromtimestamp(eff_sec, tz=dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    if nanos > 0:
+        frac = f"{nanos:09d}".rstrip("0")
+        return f"{base}.{frac}+00:00"
+    return f"{base}+00:00"
+
+
+def _fmt_agy_proto_iso_ts(sec: int, nanos: int = 0) -> str:
+    eff_sec = sec if sec > 0 else now_ts()
+    base = dt.datetime.fromtimestamp(eff_sec, tz=dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    if nanos > 0:
+        frac = f"{nanos:09d}".rstrip("0")
+        return f"{base}.{frac}Z"
+    return f"{base}Z"
+
+
+def _upsert_agy_proto_pb_entry(pb_path: Path, cid: str, raw_summary_blob: bytes) -> None:
+    """Atomically upsert (cid, raw_summary_blob) into agyhub_summaries_proto.pb when the file exists."""
+    global _AGY_PROTO_PB_RECONCILE_CACHE
+    if not cid or not raw_summary_blob or not pb_path.exists():
+        return
+    try:
+        cur_pb = pb_path.read_bytes()
+        kept: list[bytes] = []
+        for fnum, wtype, fval in _pb_decode_fields(cur_pb):
+            if fnum == 1 and wtype == 2 and isinstance(fval, bytes):
+                ekey = ""
+                for efn, efw, efv in _pb_decode_fields(fval):
+                    if efn == 1 and efw == 2 and isinstance(efv, bytes):
+                        ekey = efv.decode("utf-8", errors="replace")
+                        break
+                if ekey == cid:
+                    continue
+            kept.append(_pb_field(fnum, wtype, fval))
+        kept.append(_pb_field(1, 2, _pb_field(1, 2, cid) + _pb_field(2, 2, raw_summary_blob)))
+        tmp_pb = pb_path.parent / f".{pb_path.name}.tmp_{uuid.uuid4().hex[:8]}"
+        tmp_pb.write_bytes(b"".join(kept))
+        os.replace(tmp_pb, pb_path)
+        _AGY_PROTO_PB_RECONCILE_CACHE = None
+    except Exception:
+        pass
+
+
+def _delete_agy_proto_pb_entry(pb_path: Path, cid: str) -> None:
+    """Atomically delete cid from agyhub_summaries_proto.pb when intentionally deleting an obsolete mirror."""
+    global _AGY_PROTO_PB_RECONCILE_CACHE
+    if not cid or not pb_path.exists():
+        return
+    try:
+        cur_pb = pb_path.read_bytes()
+        if cid.encode("utf-8") not in cur_pb:
+            return
+        kept: list[bytes] = []
+        removed = False
+        for fnum, wtype, fval in _pb_decode_fields(cur_pb):
+            if fnum == 1 and wtype == 2 and isinstance(fval, bytes):
+                ekey = ""
+                for efn, efw, efv in _pb_decode_fields(fval):
+                    if efn == 1 and efw == 2 and isinstance(efv, bytes):
+                        ekey = efv.decode("utf-8", errors="replace")
+                        break
+                if ekey == cid:
+                    removed = True
+                    continue
+            kept.append(_pb_field(fnum, wtype, fval))
+        if removed:
+            tmp_pb = pb_path.parent / f".{pb_path.name}.tmp_{uuid.uuid4().hex[:8]}"
+            tmp_pb.write_bytes(b"".join(kept))
+            os.replace(tmp_pb, pb_path)
+            _AGY_PROTO_PB_RECONCILE_CACHE = None
+    except Exception:
+        pass
+
+
+def _snapshot_agy_summary_state(
+    agy_id: str,
+    ls_addr: str = "",
+    csrf_token: str = "",
+    include_ls: bool = False,
+) -> dict[str, Any]:
+    """Snapshot conversation_summaries, conversations_fts, conversation_parents, and optional LS trajectorySummary."""
+    sum_row: dict[str, Any] | None = None
+    fts_rows: list[dict[str, Any]] = []
+    parent_rows: list[tuple[str, str]] = []
+    has_fts_header = False
+    has_fts_body = False
+    con = open_ro_sqlite(AGY_SUMMARIES_DB)
+    if con is not None:
+        try:
+            tables = {
+                str(r[0])
+                for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+            }
+            if "conversation_summaries" in tables:
+                r_s = con.execute(
+                    "SELECT * FROM conversation_summaries WHERE conversation_id = ?",
+                    (agy_id,),
+                ).fetchone()
+                if r_s is not None:
+                    sum_row = dict(r_s)
+            if "conversations_fts" in tables:
+                for r_f in con.execute(
+                    "SELECT * FROM conversations_fts WHERE conversation_id = ?",
+                    (agy_id,),
+                ).fetchall():
+                    fd = dict(r_f)
+                    fts_rows.append(fd)
+                    try:
+                        cidx = int(fd.get("chunk_index", -99))
+                        if cidx == -1:
+                            has_fts_header = True
+                        elif cidx >= 0:
+                            has_fts_body = True
+                    except Exception:
+                        has_fts_body = True
+            if "conversation_parents" in tables:
+                for r_p in con.execute(
+                    "SELECT conversation_id, parent_id FROM conversation_parents WHERE conversation_id = ?",
+                    (agy_id,),
+                ).fetchall():
+                    if r_p[0] and r_p[1]:
+                        parent_rows.append((str(r_p[0]), str(r_p[1])))
+        except Exception:
+            pass
+        finally:
+            con.close()
+
+    ls_summary: dict[str, Any] | None = None
+    if include_ls and ls_addr and csrf_token:
+        try:
+            all_resp = _call_agy_ls_rpc("GetAllCascadeTrajectories", {}, ls_addr, csrf_token, timeout=5)
+            cand_s = (all_resp.get("trajectorySummaries") or {}).get(agy_id)
+            if isinstance(cand_s, dict):
+                ls_summary = cand_s
+        except Exception:
+            pass
+
+    return {
+        "sum_row": sum_row,
+        "fts_rows": fts_rows,
+        "parent_rows": parent_rows,
+        "has_fts_header": has_fts_header,
+        "has_fts_body": has_fts_body,
+        "ls_summary": ls_summary,
+    }
+
+
+def _resolve_agy_summary_title_and_tags(
+    bridge_con: sqlite3.Connection,
+    agy_id: str,
+    tid: str,
+    preferred_title: str = "",
+    pre_sum_row: dict[str, Any] | None = None,
+    pre_ls_summary: dict[str, Any] | None = None,
+    fallback_first_user: str = "",
+) -> tuple[str, list[str]]:
+    pb_info = _read_agy_annotation_pbtxt(agy_id)
+    mr_row = bridge_con.execute(
+        "SELECT title FROM agy_mirrors WHERE agy_conversation_id = ? OR codex_thread_id = ? ORDER BY CASE WHEN agy_conversation_id = ? THEN 0 ELSE 1 END LIMIT 1",
+        (agy_id, tid, agy_id),
+    ).fetchone()
+    sb_row = bridge_con.execute(
+        "SELECT title FROM session_bindings WHERE agy_conversation_id = ? AND TRIM(COALESCE(title, '')) != '' LIMIT 1",
+        (agy_id,),
+    ).fetchone()
+
+    ls_ann = (pre_ls_summary.get("annotations") or {}) if isinstance(pre_ls_summary, dict) else {}
+    codex_title = ""
+    if tid:
+        try:
+            _, codex_by_id, _ = _load_codex_threads_bundle()
+            cr = codex_by_id.get(tid)
+            if cr:
+                codex_title = compact_title(cr.get("name") or cr.get("title"), "", max_len=100)
+        except Exception:
+            pass
+
+    candidates = [
+        preferred_title,
+        pb_info.get("title"),
+        mr_row["title"] if mr_row else "",
+        pre_sum_row.get("title") if isinstance(pre_sum_row, dict) else "",
+        ls_ann.get("title") if isinstance(ls_ann, dict) else "",
+        pre_ls_summary.get("summary") if isinstance(pre_ls_summary, dict) else "",
+        sb_row["title"] if sb_row else "",
+        codex_title,
+        compact_title(fallback_first_user, "", max_len=100) if fallback_first_user else "",
+    ]
+    resolved_title = ""
+    for c in candidates:
+        s = str(c or "").strip()
+        if s and s != "(untitled)":
+            resolved_title = s
+            break
+    if not resolved_title:
+        resolved_title = "ChatGPT Sync"
+
+    raw_tags: list[str] = []
+    for t_src in (
+        pb_info.get("tags") or [],
+        (ls_ann.get("tags") or []) if isinstance(ls_ann, dict) else [],
+    ):
+        for tg in t_src:
+            t_s = str(tg or "").strip()
+            if t_s and not t_s.startswith("codex:"):
+                raw_tags.append(t_s)
+    raw_tags.append("codex-sync")
+    if tid:
+        raw_tags.append(f"codex:{tid}")
+    resolved_tags = list(dict.fromkeys(raw_tags))
+    return (resolved_title, resolved_tags)
+
+
+def _extract_agy_db_fts_and_meta(db_path: Path, agy_id: str, fallback_sec: int = 0) -> dict[str, Any]:
+    """Read-only extraction of trajectory metadata, step timestamps, previews, and chunked FTS5 payloads from <agy_id>.db."""
+    eff_fb_sec = fallback_sec if fallback_sec > 0 else now_ts()
+    traj_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"agy_traj:{agy_id}"))
+    tmeta_raw = b""
+    total_steps = 0
+    created_sec, created_nanos = (eff_fb_sec, 0)
+    last_mod_sec, last_mod_nanos = (eff_fb_sec, 0)
+    last_u_sec, last_u_nanos = (eff_fb_sec, 0)
+    last_u_step_idx = -1
+    first_user_text = ""
+    last_user_preview = ""
+    chunks_map: dict[int, dict[str, Any]] = {}
+
+    con = open_ro_sqlite(db_path)
+    if con is not None:
+        try:
+            tm_row = con.execute("SELECT trajectory_id FROM trajectory_meta LIMIT 1").fetchone()
+            if tm_row and tm_row[0]:
+                traj_id = str(tm_row[0])
+            tb_row = con.execute("SELECT data FROM trajectory_metadata_blob WHERE id = 'main'").fetchone()
+            if tb_row and tb_row[0]:
+                tmeta_raw = _maybe_decompress_agy_blob(tb_row[0], 0)
+                for fnum, wtype, fval in _pb_decode_fields(tmeta_raw):
+                    if fnum == 2 and wtype == 2 and isinstance(fval, bytes):
+                        t_s, t_n = (0, 0)
+                        for tfn, tfw, tfv in _pb_decode_fields(fval):
+                            if tfn == 1 and tfw == 0 and isinstance(tfv, int):
+                                t_s = int(tfv)
+                            elif tfn == 2 and tfw == 0 and isinstance(tfv, int):
+                                t_n = int(tfv)
+                        if t_s > 0:
+                            created_sec, created_nanos = (t_s, t_n)
+
+            step_rows = con.execute(
+                "SELECT idx, step_type, step_format, metadata, step_payload FROM steps ORDER BY idx ASC"
+            ).fetchall()
+            total_steps = len(step_rows)
+            saw_first_ts = False
+            max_step_ns = 0
+            max_u_ns = 0
+
+            for idx_r, stype_r, sfmt_r, meta_b, pay_b in step_rows:
+                s_idx = int(idx_r)
+                stype = int(stype_r or 0)
+                sfmt = int(sfmt_r or 0)
+                m_raw = _maybe_decompress_agy_blob(meta_b, 0)
+                p_raw = _maybe_decompress_agy_blob(pay_b, sfmt)
+
+                step_sec, step_nanos = (0, 0)
+                for fnum, wtype, fval in _pb_decode_fields(m_raw):
+                    if fnum in (1, 8, 32) and wtype == 2 and isinstance(fval, bytes):
+                        t_s, t_n = (0, 0)
+                        for tfn, tfw, tfv in _pb_decode_fields(fval):
+                            if tfn == 1 and tfw == 0 and isinstance(tfv, int):
+                                t_s = int(tfv)
+                            elif tfn == 2 and tfw == 0 and isinstance(tfv, int):
+                                t_n = int(tfv)
+                        if t_s > 0 and (t_s * 1_000_000_000 + t_n) > (step_sec * 1_000_000_000 + step_nanos):
+                            step_sec, step_nanos = (t_s, t_n)
+
+                if step_sec > 0:
+                    ns_cur = step_sec * 1_000_000_000 + step_nanos
+                    if not saw_first_ts:
+                        saw_first_ts = True
+                        if created_sec == eff_fb_sec and created_nanos == 0:
+                            created_sec, created_nanos = (step_sec, step_nanos)
+                    if ns_cur >= max_step_ns:
+                        max_step_ns = ns_cur
+                        last_mod_sec, last_mod_nanos = (step_sec, step_nanos)
+
+                c_idx = max(0, s_idx) // 100
+                ch = chunks_map.get(c_idx)
+                if ch is None:
+                    ch = {
+                        "chunk_index": c_idx,
+                        "first_step": s_idx,
+                        "last_step": s_idx,
+                        "u_offsets": [],
+                        "u_parts": [],
+                        "u_bytes_len": 0,
+                        "a_offsets": [],
+                        "a_parts": [],
+                        "a_bytes_len": 0,
+                    }
+                    chunks_map[c_idx] = ch
+                else:
+                    if s_idx < ch["first_step"]:
+                        ch["first_step"] = s_idx
+                    if s_idx > ch["last_step"]:
+                        ch["last_step"] = s_idx
+
+                if stype == 14:
+                    raw_u = ""
+                    chunk_parts: list[str] = []
+                    for pf_n, pf_w, pf_v in _pb_decode_fields(p_raw):
+                        if pf_n == 19 and pf_w == 2 and isinstance(pf_v, bytes):
+                            for uf_n, uf_w, uf_v in _pb_decode_fields(pf_v):
+                                if uf_n == 2 and uf_w == 2 and isinstance(uf_v, bytes):
+                                    raw_u = uf_v.decode("utf-8", errors="replace")
+                                elif uf_n == 3 and uf_w == 2 and isinstance(uf_v, bytes):
+                                    for cf_n, cf_w, cf_v in _pb_decode_fields(uf_v):
+                                        if cf_n == 1 and cf_w == 2 and isinstance(cf_v, bytes):
+                                            chunk_parts.append(cf_v.decode("utf-8", errors="replace"))
+                    if not raw_u and chunk_parts:
+                        raw_u = "".join(chunk_parts)
+                    clean_u = _strip_user_request_wrappers(raw_u).strip()
+                    if clean_u:
+                        if not first_user_text:
+                            first_user_text = clean_u
+                        last_user_preview = truncate_text(" ".join(clean_u.split()), 140)
+                        last_u_step_idx = s_idx
+                        if step_sec > 0:
+                            ns_u = step_sec * 1_000_000_000 + step_nanos
+                            if ns_u >= max_u_ns:
+                                max_u_ns = ns_u
+                                last_u_sec, last_u_nanos = (step_sec, step_nanos)
+                        piece = clean_u + "\n"
+                        ch["u_offsets"].append([s_idx, ch["u_bytes_len"]])
+                        ch["u_parts"].append(piece)
+                        ch["u_bytes_len"] += len(piece.encode("utf-8"))
+                elif stype == 15:
+                    resp_1 = ""
+                    resp_8 = ""
+                    for pf_n, pf_w, pf_v in _pb_decode_fields(p_raw):
+                        if pf_n == 20 and pf_w == 2 and isinstance(pf_v, bytes):
+                            for rf_n, rf_w, rf_v in _pb_decode_fields(pf_v):
+                                if rf_n == 1 and rf_w == 2 and isinstance(rf_v, bytes):
+                                    resp_1 = rf_v.decode("utf-8", errors="replace")
+                                elif rf_n == 8 and rf_w == 2 and isinstance(rf_v, bytes):
+                                    resp_8 = rf_v.decode("utf-8", errors="replace")
+                    raw_a = (resp_8 if resp_8 else resp_1).strip()
+                    piece = raw_a + "\n"
+                    ch["a_offsets"].append([s_idx, ch["a_bytes_len"]])
+                    ch["a_parts"].append(piece)
+                    ch["a_bytes_len"] += len(piece.encode("utf-8"))
+
+            if max_u_ns == 0 and max_step_ns > 0:
+                last_u_sec, last_u_nanos = (last_mod_sec, last_mod_nanos)
+            if last_u_step_idx < 0 and total_steps >= 2:
+                last_u_step_idx = total_steps - 2
+        except Exception:
+            pass
+        finally:
+            con.close()
+
+    fts_chunks: list[dict[str, Any]] = []
+    for c_idx in sorted(chunks_map.keys()):
+        ch = chunks_map[c_idx]
+        u_body = "".join(ch["u_parts"])
+        a_body = "".join(ch["a_parts"])
+        u_off = json.dumps(ch["u_offsets"], separators=(",", ":")).encode("utf-8") if ch["u_offsets"] else None
+        a_off = json.dumps(ch["a_offsets"], separators=(",", ":")).encode("utf-8") if ch["a_offsets"] else None
+        fts_chunks.append(
+            {
+                "chunk_index": c_idx,
+                "chunk_first_step": ch["first_step"],
+                "chunk_last_step": ch["last_step"],
+                "user_step_byte_offsets": u_off,
+                "agent_step_byte_offsets": a_off,
+                "user_body": u_body,
+                "agent_body": a_body,
+                "cjk_tokens": _build_cjk_fts_suffix_tokens(u_body + "\n" + a_body),
+            }
+        )
+
+    return {
+        "traj_id": traj_id,
+        "tmeta_raw": tmeta_raw,
+        "total_steps": total_steps,
+        "created_sec": created_sec,
+        "created_nanos": created_nanos,
+        "last_mod_sec": last_mod_sec,
+        "last_mod_nanos": last_mod_nanos,
+        "last_u_sec": last_u_sec,
+        "last_u_nanos": last_u_nanos,
+        "last_u_step_idx": last_u_step_idx,
+        "first_user_text": first_user_text,
+        "last_user_preview": last_user_preview,
+        "fts_chunks": fts_chunks,
+    }
+
+
+def _ensure_agy_summaries_db_schema(con_sum: sqlite3.Connection) -> set[str]:
+    tables = {
+        str(r[0])
+        for r in con_sum.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+    }
+    if "conversation_summaries" not in tables:
+        con_sum.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS `conversation_summaries` (
+                `conversation_id` text,
+                `title` text NOT NULL DEFAULT "",
+                `preview` text NOT NULL DEFAULT "",
+                `step_count` integer NOT NULL DEFAULT 0,
+                `last_modified_time` datetime NOT NULL,
+                `workspace_uris` text NOT NULL,
+                `status` text NOT NULL DEFAULT "",
+                `source` text NOT NULL DEFAULT "",
+                `project_id` text NOT NULL DEFAULT "",
+                `agent_name` text NOT NULL DEFAULT "",
+                `parent_conversation_id` text NOT NULL DEFAULT "",
+                `nesting_depth` integer NOT NULL DEFAULT 0,
+                `battle_id` text NOT NULL DEFAULT "",
+                `winning_conversation_id` text NOT NULL DEFAULT "",
+                `not_fully_idle` numeric NOT NULL DEFAULT false,
+                `killed` numeric NOT NULL DEFAULT false,
+                `last_user_input_time` datetime NOT NULL,
+                `last_user_input_step_index` integer NOT NULL DEFAULT -1,
+                `app_data_dir` text NOT NULL DEFAULT "",
+                `raw_summary` blob,
+                `group_id` text NOT NULL DEFAULT "",
+                PRIMARY KEY (`conversation_id`)
+            );
+            CREATE INDEX IF NOT EXISTS `idx_conversation_summaries_last_modified_time` ON `conversation_summaries`(`last_modified_time`);
+            CREATE INDEX IF NOT EXISTS `idx_conversation_summaries_last_user_input_time` ON `conversation_summaries`(`last_user_input_time`);
+            """
+        )
+        tables.add("conversation_summaries")
+    if "conversations_fts" not in tables:
+        con_sum.execute(
+            """
+            CREATE VIRTUAL TABLE IF NOT EXISTS conversations_fts USING fts5(
+                conversation_id UNINDEXED,
+                chunk_index UNINDEXED,
+                chunk_first_step UNINDEXED,
+                chunk_last_step UNINDEXED,
+                last_modified_time UNINDEXED,
+                step_count UNINDEXED,
+                last_step_created_at UNINDEXED,
+                archived UNINDEXED,
+                user_step_byte_offsets UNINDEXED,
+                agent_step_byte_offsets UNINDEXED,
+                title,
+                workspace,
+                project,
+                user_body,
+                agent_body,
+                tokenize = 'unicode61 remove_diacritics 2',
+                prefix = '1 2 3'
+            )
+            """
+        )
+        tables.add("conversations_fts")
+    if "conversation_parents" not in tables:
+        con_sum.execute(
+            "CREATE TABLE IF NOT EXISTS conversation_parents (conversation_id TEXT PRIMARY KEY, parent_id TEXT NOT NULL) WITHOUT ROWID"
+        )
+        tables.add("conversation_parents")
+    return tables
+
+
+def _upsert_agy_summary_and_fts(
+    bridge_con: sqlite3.Connection,
+    agy_id: str,
+    tid: str,
+    cwd: str,
+    project_id: str,
+    total_db_steps: int,
+    db_path: Path,
+    pre_snap: dict[str, Any] | None = None,
+    preferred_title: str = "",
+    is_rollback: bool = False,
+) -> tuple[bytes, dict[str, Any], str, list[str]]:
+    """Schema-aware UPSERT of conversation_summaries, conversations_fts, conversation_parents, and agyhub_summaries_proto.pb."""
+    snap = pre_snap or {}
+    pre_sum_row: dict[str, Any] | None = snap.get("sum_row") if isinstance(snap.get("sum_row"), dict) else None
+    pre_ls_summary: dict[str, Any] | None = snap.get("ls_summary") if isinstance(snap.get("ls_summary"), dict) else None
+    pre_parent_rows: list[tuple[str, str]] = list(snap.get("parent_rows") or [])
+
+    db_meta = _extract_agy_db_fts_and_meta(db_path, agy_id, fallback_sec=now_ts()) if db_path.exists() else {
+        "traj_id": str(uuid.uuid5(uuid.NAMESPACE_URL, f"agy_traj:{agy_id}")),
+        "tmeta_raw": b"",
+        "total_steps": total_db_steps,
+        "created_sec": now_ts(),
+        "created_nanos": 0,
+        "last_mod_sec": now_ts(),
+        "last_mod_nanos": 0,
+        "last_u_sec": now_ts(),
+        "last_u_nanos": 0,
+        "last_u_step_idx": max(0, total_db_steps - 2) if total_db_steps >= 2 else -1,
+        "first_user_text": "",
+        "last_user_preview": "",
+        "fts_chunks": [],
+    }
+
+    eff_steps = int(total_db_steps if total_db_steps >= 0 else int(db_meta["total_steps"]))
+    if not is_rollback and pre_sum_row is not None:
+        try:
+            eff_steps = max(eff_steps, int(pre_sum_row.get("step_count") or 0))
+        except Exception:
+            pass
+
+    title, tags = _resolve_agy_summary_title_and_tags(
+        bridge_con,
+        agy_id,
+        tid,
+        preferred_title=preferred_title,
+        pre_sum_row=pre_sum_row,
+        pre_ls_summary=pre_ls_summary,
+        fallback_first_user=str(db_meta.get("first_user_text") or ""),
+    )
+
+    plain_uri, enc_uri, ws_basename = _cwd_to_agy_workspace_uris(cwd)
+    pre_ws_uris = str(pre_sum_row.get("workspace_uris") or "").strip() if pre_sum_row else ""
+    if pre_ws_uris and pre_ws_uris != "[]":
+        workspace_uris_json = pre_ws_uris
+        parsed_u = _parse_workspace_uris(pre_ws_uris)
+        if parsed_u and not plain_uri:
+            plain_uri, enc_uri, ws_basename = _cwd_to_agy_workspace_uris(normalize_path(parsed_u[0]))
+        elif parsed_u and not ws_basename:
+            ws_basename = Path(normalize_path(parsed_u[0])).name
+    else:
+        workspace_uris_json = json.dumps([enc_uri]) if enc_uri else "[]"
+
+    eff_pid = str(
+        project_id
+        or (pre_sum_row.get("project_id") if pre_sum_row else "")
+        or resolve_agy_project_id(cwd)
+        or ""
+    ).strip()
+    if not eff_pid:
+        mr_pid = bridge_con.execute(
+            "SELECT agy_project_id FROM agy_mirrors WHERE agy_conversation_id = ? OR codex_thread_id = ? LIMIT 1",
+            (agy_id, tid),
+        ).fetchone()
+        if mr_pid and mr_pid["agy_project_id"]:
+            eff_pid = str(mr_pid["agy_project_id"]).strip()
+
+    lmt_sec, lmt_nanos = int(db_meta["last_mod_sec"]), int(db_meta["last_mod_nanos"])
+    luit_sec, luit_nanos = int(db_meta["last_u_sec"]), int(db_meta["last_u_nanos"])
+    ct_sec, ct_nanos = int(db_meta["created_sec"]), int(db_meta["created_nanos"])
+    if pre_sum_row and eff_steps == int(pre_sum_row.get("step_count") or -1) and not is_rollback:
+        if pre_sum_row.get("last_modified_time"):
+            p_s, p_n = _parse_iso_or_sqlite_ts_to_ns(str(pre_sum_row["last_modified_time"]), lmt_sec)
+            if (p_s * 1_000_000_000 + p_n) > (lmt_sec * 1_000_000_000 + lmt_nanos):
+                lmt_sec, lmt_nanos = (p_s, p_n)
+        if pre_sum_row.get("last_user_input_time"):
+            pu_s, pu_n = _parse_iso_or_sqlite_ts_to_ns(str(pre_sum_row["last_user_input_time"]), luit_sec)
+            if (pu_s * 1_000_000_000 + pu_n) > (luit_sec * 1_000_000_000 + luit_nanos):
+                luit_sec, luit_nanos = (pu_s, pu_n)
+
+    last_u_idx = int(db_meta["last_u_step_idx"])
+    if last_u_idx < 0 and eff_steps >= 2:
+        last_u_idx = eff_steps - 2
+
+    last_prev_db = str(db_meta.get("last_user_preview") or "").strip()
+    pre_prev = str(pre_sum_row.get("preview") or "").strip() if pre_sum_row else ""
+    if is_rollback:
+        preview_val = last_prev_db or title
+    else:
+        preview_val = pre_prev if (pre_prev and pre_prev != "(untitled)") else (last_prev_db or title)
+
+    pb_ann = _read_agy_annotation_pbtxt(agy_id)
+    luvt_sec, luvt_nanos = (0, 0)
+    if pre_ls_summary and isinstance(pre_ls_summary.get("annotations"), dict):
+        luvt_str = str(pre_ls_summary["annotations"].get("lastUserViewTime") or "").strip()
+        if luvt_str:
+            luvt_sec, luvt_nanos = _parse_iso_or_sqlite_ts_to_ns(luvt_str, 0)
+    if luvt_sec == 0 and pb_ann.get("last_user_view_sec"):
+        luvt_sec = int(pb_ann.get("last_user_view_sec") or 0)
+
+    traj_id = str(db_meta["traj_id"])
+    tmeta_raw = bytes(db_meta["tmeta_raw"] or b"")
+    ws_meta_msg = (_pb_field(1, 2, plain_uri) + _pb_field(3, 2, b"")) if plain_uri else b""
+    if not tmeta_raw:
+        init_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"agy_init:{agy_id}"))
+        tmeta_parts = []
+        if ws_meta_msg:
+            tmeta_parts.append(_pb_field(1, 2, ws_meta_msg))
+        tmeta_parts.append(_pb_field(2, 2, _pb_ts(ct_sec, ct_nanos)))
+        tmeta_parts.append(_pb_field(3, 2, init_id))
+        tmeta_parts.append(_pb_field(6, 2, agy_id))
+        if enc_uri:
+            tmeta_parts.append(_pb_field(7, 2, enc_uri))
+        if eff_pid:
+            tmeta_parts.append(_pb_field(18, 2, eff_pid))
+        tmeta_parts.append(_pb_field(25, 0, 1))
+        tmeta_raw = b"".join(tmeta_parts)
+
+    extra_top_fields: list[bytes] = []
+    extra_ann_fields: list[bytes] = []
+    pre_raw_b = pre_sum_row.get("raw_summary") if pre_sum_row else None
+    if isinstance(pre_raw_b, (bytes, bytearray)) and len(pre_raw_b) > 0:
+        replaced_top = {1, 2, 3, 4, 5, 7, 9, 10, 15, 16, 17, 22, 28}
+        for fnum, wtype, fval in _pb_decode_fields(bytes(pre_raw_b)):
+            if fnum == 7 and wtype == 2 and isinstance(fval, bytes):
+                for tfn, tfw, tfv in _pb_decode_fields(fval):
+                    if tfn == 1 and tfw == 0 and isinstance(tfv, int) and int(tfv) > 0:
+                        ct_sec = int(tfv)
+                    elif tfn == 2 and tfw == 0 and isinstance(tfv, int):
+                        ct_nanos = int(tfv)
+            elif fnum == 15 and wtype == 2 and isinstance(fval, bytes):
+                for afn, afw, afv in _pb_decode_fields(fval):
+                    if afn not in (1, 3):
+                        if afn == 7 and luvt_sec > 0:
+                            continue
+                        extra_ann_fields.append(_pb_field(afn, afw, afv))
+            elif fnum not in replaced_top:
+                extra_top_fields.append(_pb_field(fnum, wtype, fval))
+
+    ann_msg_parts = [_pb_field(1, 2, title)] + [_pb_field(3, 2, tg) for tg in tags]
+    if luvt_sec > 0:
+        ann_msg_parts.append(_pb_field(7, 2, _pb_ts(luvt_sec, luvt_nanos)))
+    ann_msg_parts.extend(extra_ann_fields)
+    ann_msg = b"".join(ann_msg_parts)
+
+    raw_parts = [
+        _pb_field(1, 2, title),
+        _pb_field(2, 0, max(0, eff_steps)),
+        _pb_field(3, 2, _pb_ts(lmt_sec, lmt_nanos)),
+        _pb_field(4, 2, traj_id),
+        _pb_field(5, 0, 1),
+        _pb_field(7, 2, _pb_ts(ct_sec, ct_nanos)),
+    ]
+    if ws_meta_msg:
+        raw_parts.append(_pb_field(9, 2, ws_meta_msg))
+    raw_parts.append(_pb_field(10, 2, _pb_ts(luit_sec, luit_nanos)))
+    raw_parts.append(_pb_field(15, 2, ann_msg))
+    if last_u_idx >= 0:
+        raw_parts.append(_pb_field(16, 0, last_u_idx))
+    raw_parts.append(_pb_field(17, 2, tmeta_raw))
+    raw_parts.extend(extra_top_fields)
+    raw_parts.append(_pb_field(22, 0, 4))
+    raw_parts.append(_pb_field(28, 0, 4))
+    raw_summary_blob = b"".join(raw_parts)
+
+    summary_json: dict[str, Any] = dict(pre_ls_summary) if isinstance(pre_ls_summary, dict) else {}
+    summary_json.update(
+        {
+            "summary": title,
+            "stepCount": max(0, eff_steps),
+            "lastModifiedTime": _fmt_agy_proto_iso_ts(lmt_sec, lmt_nanos),
+            "trajectoryId": traj_id,
+            "status": "CASCADE_RUN_STATUS_IDLE",
+            "createdTime": summary_json.get("createdTime") or _fmt_agy_proto_iso_ts(ct_sec, ct_nanos),
+            "lastUserInputTime": _fmt_agy_proto_iso_ts(luit_sec, luit_nanos),
+            "trajectoryType": summary_json.get("trajectoryType") or "CORTEX_TRAJECTORY_TYPE_CASCADE",
+        }
+    )
+    if last_u_idx >= 0:
+        summary_json["lastUserInputStepIndex"] = last_u_idx
+    if plain_uri and not summary_json.get("workspaces"):
+        summary_json["workspaces"] = [{"workspaceFolderAbsoluteUri": plain_uri, "repository": {}}]
+    ann_json = dict(summary_json.get("annotations") or {})
+    ann_json["title"] = title
+    ann_json["tags"] = tags
+    if luvt_sec > 0 and "lastUserViewTime" not in ann_json:
+        ann_json["lastUserViewTime"] = _fmt_agy_proto_iso_ts(luvt_sec, luvt_nanos)
+    summary_json["annotations"] = ann_json
+    tmeta_json = dict(summary_json.get("trajectoryMetadata") or {})
+    tmeta_json.setdefault("createdAt", _fmt_agy_proto_iso_ts(ct_sec, ct_nanos))
+    tmeta_json.setdefault("initializationStateId", str(uuid.uuid5(uuid.NAMESPACE_URL, f"agy_init:{agy_id}")))
+    tmeta_json["rootConversationId"] = agy_id
+    if enc_uri:
+        tmeta_json["workspaceUris"] = _parse_workspace_uris(workspace_uris_json) or [enc_uri]
+    if plain_uri and not tmeta_json.get("workspaces"):
+        tmeta_json["workspaces"] = [{"workspaceFolderAbsoluteUri": plain_uri, "repository": {}}]
+    if eff_pid:
+        tmeta_json["projectId"] = eff_pid
+    tmeta_json.setdefault("interactionMode", "INTERACTION_MODE_INTERACTIVE")
+    summary_json["trajectoryMetadata"] = tmeta_json
+
+    if AGY_SUMMARIES_DB.exists():
+        try:
+            con_sum_w = sqlite3.connect(str(AGY_SUMMARIES_DB), timeout=5.0)
+            try:
+                con_sum_w.execute("PRAGMA busy_timeout=5000")
+                tables = _ensure_agy_summaries_db_schema(con_sum_w)
+                actual_sum_cols = [
+                    str(r[1])
+                    for r in con_sum_w.execute("PRAGMA table_info(conversation_summaries)").fetchall()
+                ]
+                lmt_sqlite = _fmt_agy_sqlite_ts(lmt_sec, lmt_nanos)
+                luit_sqlite = _fmt_agy_sqlite_ts(luit_sec, luit_nanos)
+
+                base_vals: dict[str, Any] = dict(pre_sum_row) if pre_sum_row else {}
+                base_vals.update(
+                    {
+                        "conversation_id": agy_id,
+                        "title": title,
+                        "preview": preview_val,
+                        "step_count": max(0, eff_steps),
+                        "last_modified_time": lmt_sqlite,
+                        "workspace_uris": workspace_uris_json,
+                        "status": str((pre_sum_row or {}).get("status") or "CASCADE_RUN_STATUS_IDLE") or "CASCADE_RUN_STATUS_IDLE",
+                        "source": str((pre_sum_row or {}).get("source") or ""),
+                        "project_id": eff_pid,
+                        "agent_name": str((pre_sum_row or {}).get("agent_name") or ""),
+                        "parent_conversation_id": str((pre_sum_row or {}).get("parent_conversation_id") or ""),
+                        "nesting_depth": int((pre_sum_row or {}).get("nesting_depth") or 0),
+                        "battle_id": str((pre_sum_row or {}).get("battle_id") or ""),
+                        "winning_conversation_id": str((pre_sum_row or {}).get("winning_conversation_id") or ""),
+                        "not_fully_idle": int((pre_sum_row or {}).get("not_fully_idle") or 0),
+                        "killed": int((pre_sum_row or {}).get("killed") or 0),
+                        "last_user_input_time": luit_sqlite,
+                        "last_user_input_step_index": last_u_idx,
+                        "app_data_dir": str((pre_sum_row or {}).get("app_data_dir") or "antigravity") or "antigravity",
+                        "raw_summary": raw_summary_blob,
+                        "group_id": str((pre_sum_row or {}).get("group_id") or ""),
+                    }
+                )
+                if base_vals["status"] == "CASCADE_RUN_STATUS_RUNNING":
+                    base_vals["status"] = "CASCADE_RUN_STATUS_IDLE"
+
+                ins_cols = [c for c in actual_sum_cols if c in base_vals]
+                if "conversation_id" in ins_cols:
+                    placeholders = ", ".join("?" for _ in ins_cols)
+                    upd_clauses: list[str] = []
+                    for col_nm in ins_cols:
+                        if col_nm == "conversation_id":
+                            continue
+                        if col_nm == "step_count" and not is_rollback:
+                            upd_clauses.append("step_count = MAX(conversation_summaries.step_count, excluded.step_count)")
+                        elif col_nm in ("group_id", "parent_conversation_id", "project_id"):
+                            upd_clauses.append(
+                                f"{col_nm} = CASE WHEN excluded.{col_nm} != '' THEN excluded.{col_nm} ELSE conversation_summaries.{col_nm} END"
+                            )
+                        elif col_nm == "workspace_uris":
+                            upd_clauses.append(
+                                "workspace_uris = CASE WHEN excluded.workspace_uris != '' AND excluded.workspace_uris != '[]' "
+                                "THEN excluded.workspace_uris ELSE conversation_summaries.workspace_uris END"
+                            )
+                        else:
+                            upd_clauses.append(f"{col_nm} = excluded.{col_nm}")
+                    sql_upsert = (
+                        f"INSERT INTO conversation_summaries ({', '.join(ins_cols)}) "
+                        f"VALUES ({placeholders}) "
+                        f"ON CONFLICT(conversation_id) DO UPDATE SET {', '.join(upd_clauses)}"
+                    )
+                    con_sum_w.execute(sql_upsert, tuple(base_vals[c] for c in ins_cols))
+
+                if "conversations_fts" in tables:
+                    actual_fts_cols = [
+                        str(r[1])
+                        for r in con_sum_w.execute("PRAGMA table_info(conversations_fts)").fetchall()
+                    ]
+                    if "conversation_id" in actual_fts_cols:
+                        con_sum_w.execute("DELETE FROM conversations_fts WHERE conversation_id = ?", (agy_id,))
+                        lmt_ns = lmt_sec * 1_000_000_000 + lmt_nanos
+                        hdr_map: dict[str, Any] = {
+                            "conversation_id": agy_id,
+                            "chunk_index": -1,
+                            "chunk_first_step": 0,
+                            "chunk_last_step": 0,
+                            "last_modified_time": lmt_ns,
+                            "step_count": max(0, eff_steps),
+                            "last_step_created_at": lmt_ns,
+                            "archived": 0,
+                            "user_step_byte_offsets": "",
+                            "agent_step_byte_offsets": "",
+                            "title": title,
+                            "workspace": ws_basename,
+                            "project": ws_basename,
+                            "user_body": "",
+                            "agent_body": "",
+                        }
+                        f_cols = [c for c in actual_fts_cols if c in hdr_map]
+                        f_ph = ", ".join("?" for _ in f_cols)
+                        con_sum_w.execute(
+                            f"INSERT INTO conversations_fts ({', '.join(f_cols)}) VALUES ({f_ph})",
+                            tuple(hdr_map[c] for c in f_cols),
+                        )
+                        for ch in db_meta["fts_chunks"]:
+                            body_map: dict[str, Any] = {
+                                "conversation_id": agy_id,
+                                "chunk_index": int(ch["chunk_index"]),
+                                "chunk_first_step": int(ch["chunk_first_step"]),
+                                "chunk_last_step": int(ch["chunk_last_step"]),
+                                "last_modified_time": 0,
+                                "step_count": 0,
+                                "last_step_created_at": 0,
+                                "archived": 0,
+                                "user_step_byte_offsets": ch["user_step_byte_offsets"],
+                                "agent_step_byte_offsets": ch["agent_step_byte_offsets"],
+                                "title": "",
+                                "workspace": "",
+                                "project": str(ch.get("cjk_tokens") or ""),
+                                "user_body": str(ch["user_body"]),
+                                "agent_body": str(ch["agent_body"]),
+                            }
+                            b_cols = [c for c in actual_fts_cols if c in body_map]
+                            b_ph = ", ".join("?" for _ in b_cols)
+                            con_sum_w.execute(
+                                f"INSERT INTO conversations_fts ({', '.join(b_cols)}) VALUES ({b_ph})",
+                                tuple(body_map[c] for c in b_cols),
+                            )
+
+                if pre_parent_rows and "conversation_parents" in tables:
+                    con_sum_w.executemany(
+                        "INSERT OR IGNORE INTO conversation_parents (conversation_id, parent_id) VALUES (?, ?)",
+                        pre_parent_rows,
+                    )
+
+                con_sum_w.commit()
+                _upsert_agy_proto_pb_entry(
+                    AGY_SUMMARIES_DB.parent / "agyhub_summaries_proto.pb",
+                    agy_id,
+                    raw_summary_blob,
+                )
+                _invalidate_agy_state_cache(agy_id)
+            finally:
+                con_sum_w.close()
+        except Exception as exc:
+            log_err(f"Warning: upserting conversation_summaries.db failed for {agy_id}: {exc}")
+
+    return (raw_summary_blob, summary_json, title, tags)
+
+
+def _push_agy_ls_summary_and_annotations(
+    agy_id: str,
+    summary_json: dict[str, Any],
+    title: str,
+    tags: list[str],
+    ls_addr: str,
+    csrf_token: str,
+) -> None:
+    """Best-effort post-reload / post-heal JetboxWriteSummary + UpdateConversationAnnotations + UpdateConversation sync."""
+    if not agy_id or not ls_addr or not csrf_token:
+        return
+    eff_summary = dict(summary_json or {})
+    try:
+        all_resp = _call_agy_ls_rpc("GetAllCascadeTrajectories", {}, ls_addr, csrf_token, timeout=5)
+        live_s = (all_resp.get("trajectorySummaries") or {}).get(agy_id)
+        if isinstance(live_s, dict) and live_s:
+            merged_s = dict(live_s)
+            if title:
+                merged_s["summary"] = title
+            if eff_summary.get("stepCount") is not None:
+                merged_s["stepCount"] = max(int(live_s.get("stepCount") or 0), int(eff_summary["stepCount"]))
+            ann_m = dict(merged_s.get("annotations") or {})
+            if title:
+                ann_m["title"] = title
+            if tags:
+                ann_m["tags"] = tags
+            merged_s["annotations"] = ann_m
+            eff_summary = merged_s
+    except Exception:
+        pass
+
+    try:
+        _call_agy_ls_rpc(
+            "JetboxWriteSummary",
+            {"cascadeId": agy_id, "summary": eff_summary},
+            ls_addr,
+            csrf_token,
+            timeout=5,
+        )
+    except Exception:
+        pass
+
+    ann_payload: dict[str, Any] = {}
+    if title:
+        ann_payload["title"] = title
+    if tags:
+        ann_payload["tags"] = tags
+    if ann_payload:
+        try:
+            _call_agy_ls_rpc(
+                "UpdateConversationAnnotations",
+                {"cascadeId": agy_id, "annotations": ann_payload, "mergeAnnotations": True},
+                ls_addr,
+                csrf_token,
+                timeout=5,
+            )
+        except Exception:
+            pass
+        try:
+            call_agy_conversation_service(
+                "UpdateConversation",
+                {"conversationId": agy_id, "annotations": ann_payload},
+                ls_addr,
+                csrf_token,
+            )
+        except Exception:
+            pass
+
+
+def _maybe_self_heal_agy_summary_store(
+    bridge_con: sqlite3.Connection,
+    agy_id: str,
+    tid: str,
+    cwd: str,
+    project_id: str = "",
+    ls_addr: str = "",
+    csrf_token: str = "",
+    preferred_title: str = "",
+) -> bool:
+    """Self-heal missing conversation_summaries / conversations_fts / JetboxWriteSummary for an existing <agy_id>.db."""
+    if not agy_id or not AGY_SUMMARIES_DB.exists():
+        return False
+    db_path = AGY_CONVERSATIONS_DIR / f"{agy_id}.db"
+    if not db_path.exists():
+        return False
+    db_steps = _count_agy_conv_db_steps(agy_id)
+    if db_steps <= 0:
+        return False
+    snap = _snapshot_agy_summary_state(agy_id, ls_addr, csrf_token, include_ls=False)
+    if snap["sum_row"] is not None and snap["has_fts_header"] and snap["has_fts_body"]:
+        return False
+    if ls_addr and csrf_token and snap["ls_summary"] is None:
+        try:
+            all_resp = _call_agy_ls_rpc("GetAllCascadeTrajectories", {}, ls_addr, csrf_token, timeout=5)
+            cand_s = (all_resp.get("trajectorySummaries") or {}).get(agy_id)
+            if isinstance(cand_s, dict):
+                snap["ls_summary"] = cand_s
+        except Exception:
+            pass
+    _, summary_json, res_title, res_tags = _upsert_agy_summary_and_fts(
+        bridge_con,
+        agy_id,
+        tid,
+        cwd,
+        project_id,
+        db_steps,
+        db_path,
+        pre_snap=snap,
+        preferred_title=preferred_title,
+        is_rollback=False,
+    )
+    if ls_addr and csrf_token:
+        _push_agy_ls_summary_and_annotations(agy_id, summary_json, res_title, res_tags, ls_addr, csrf_token)
+    return True
+
+
 def sync_codex_turns_to_agy_conversation(
     bridge_con: sqlite3.Connection,
     cwd: str,
@@ -7837,6 +8895,7 @@ def sync_codex_turns_to_agy_conversation(
     project_id: str = "",
     load_if_unloaded: bool = True,
     force_unified_refresh: bool = False,
+    preferred_title: str = "",
 ) -> dict[str, Any]:
     """Materialize unified Codex + Antigravity turns in-place into Antigravity's conversation DB & transcript (zero UUID rotation)."""
     tid = (codex_thread_id or "").strip()
@@ -7846,23 +8905,21 @@ def sync_codex_turns_to_agy_conversation(
     if not agy_id:
         return {"ok": True, "written": 0}
 
-    mr_mode_row = bridge_con.execute(
-        "SELECT seed_mode FROM agy_mirrors WHERE codex_thread_id = ? AND agy_conversation_id = ?",
-        (tid, agy_id),
-    ).fetchone()
-    if mr_mode_row and str(mr_mode_row["seed_mode"] or "") == "handoff":
-        return {"ok": True, "written": 0, "agy_conversation_id": agy_id}
-
     is_agy_busy = False
     con_busy_chk = open_ro_sqlite(AGY_SUMMARIES_DB)
     if con_busy_chk:
         try:
-            brow_chk = con_busy_chk.execute(
-                "SELECT status FROM conversation_summaries WHERE conversation_id = ?",
-                (agy_id,),
-            ).fetchone()
-            if brow_chk and str(brow_chk["status"] or "") == "CASCADE_RUN_STATUS_RUNNING":
-                is_agy_busy = True
+            tables_b = {
+                str(r[0])
+                for r in con_busy_chk.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+            }
+            if "conversation_summaries" in tables_b:
+                brow_chk = con_busy_chk.execute(
+                    "SELECT status FROM conversation_summaries WHERE conversation_id = ?",
+                    (agy_id,),
+                ).fetchone()
+                if brow_chk and str(brow_chk["status"] or "") == "CASCADE_RUN_STATUS_RUNNING":
+                    is_agy_busy = True
         finally:
             con_busy_chk.close()
     if not is_agy_busy and ls_addr and csrf_token:
@@ -7874,6 +8931,16 @@ def sync_codex_turns_to_agy_conversation(
             pass
     if is_agy_busy:
         return {"ok": True, "written": 0, "agy_conversation_id": agy_id, "deferred_busy": True}
+
+    mr_mode_row = bridge_con.execute(
+        "SELECT seed_mode FROM agy_mirrors WHERE codex_thread_id = ? AND agy_conversation_id = ?",
+        (tid, agy_id),
+    ).fetchone()
+    if mr_mode_row and str(mr_mode_row["seed_mode"] or "") == "handoff":
+        healed_h = _maybe_self_heal_agy_summary_store(
+            bridge_con, agy_id, tid, cwd, project_id=project_id, ls_addr=ls_addr, csrf_token=csrf_token, preferred_title=preferred_title
+        )
+        return {"ok": True, "written": 0, "agy_conversation_id": agy_id, "self_healed_summary": healed_h}
 
     ingest_codex_thread_turns(bridge_con, tid, cwd, export_transcript=False)
     rev_flag_row = bridge_con.execute(
@@ -7891,7 +8958,10 @@ def sync_codex_turns_to_agy_conversation(
 
     unified_turns, max_codex_idx = _collect_unified_turns_for_agy_ui(bridge_con, cwd, tid, agy_id)
     if not codex_just_reverted and not reverted_tids_set and (not unified_turns or max_codex_idx == 0):
-        return {"ok": True, "written": 0, "agy_conversation_id": agy_id}
+        healed_e0 = _maybe_self_heal_agy_summary_store(
+            bridge_con, agy_id, tid, cwd, project_id=project_id, ls_addr=ls_addr, csrf_token=csrf_token, preferred_title=preferred_title
+        )
+        return {"ok": True, "written": 0, "agy_conversation_id": agy_id, "self_healed_summary": healed_e0}
 
     fork_base_c_idx = 0
     fb_row = bridge_con.execute(
@@ -7910,14 +8980,20 @@ def sync_codex_turns_to_agy_conversation(
         and (AGY_CONVERSATIONS_DIR / f"{agy_id}.db").exists()
     ):
         if max_codex_idx <= fork_base_c_idx:
-            return {"ok": True, "written": 0, "agy_conversation_id": agy_id}
+            healed_fb0 = _maybe_self_heal_agy_summary_store(
+                bridge_con, agy_id, tid, cwd, project_id=project_id, ls_addr=ls_addr, csrf_token=csrf_token, preferred_title=preferred_title
+            )
+            return {"ok": True, "written": 0, "agy_conversation_id": agy_id, "self_healed_summary": healed_fb0}
         unified_turns = [
             it
             for it in unified_turns
             if str(it.get("origin")) == "codex" and int(it.get("codex_turn_index") or 0) > fork_base_c_idx
         ]
         if not unified_turns:
-            return {"ok": True, "written": 0, "agy_conversation_id": agy_id}
+            healed_fb1 = _maybe_self_heal_agy_summary_store(
+                bridge_con, agy_id, tid, cwd, project_id=project_id, ls_addr=ls_addr, csrf_token=csrf_token, preferred_title=preferred_title
+            )
+            return {"ok": True, "written": 0, "agy_conversation_id": agy_id, "self_healed_summary": healed_fb1}
 
     AGY_CONVERSATIONS_DIR.mkdir(parents=True, exist_ok=True)
     db_path = AGY_CONVERSATIONS_DIR / f"{agy_id}.db"
@@ -8011,6 +9087,7 @@ def sync_codex_turns_to_agy_conversation(
     saved_traj_id = ""
     saved_tmeta_blob: bytes | None = None
     saved_parent_refs: list[tuple[int, bytes]] = []
+    pre_unload_snap: dict[str, Any] | None = None
     needs_append_ram_reload = False
     if (
         not needs_inplace_rebuild
@@ -8045,12 +9122,16 @@ def sync_codex_turns_to_agy_conversation(
         and csrf_token
         and (len(ls_steps) > len(unified_turns) * 2 or not _is_agy_conv_currently_viewed(agy_id))
     ) or needs_append_ram_reload:
-        # v3.9.9 / v4.1.0: Atomically unload stale LS RAM trajectory on the SAME UUID while protecting brain/<agy_id>, .pbtxt, and (for append) .db
-        pb_info = _read_agy_annotation_pbtxt(agy_id)
-        mr_t_row = bridge_con.execute("SELECT title FROM agy_mirrors WHERE agy_conversation_id = ?", (agy_id,)).fetchone()
-        saved_ann_title = str(pb_info.get("title") or (mr_t_row["title"] if mr_t_row else "") or "").strip()
-        saved_ann_tags = list(
-            dict.fromkeys([t for t in (pb_info.get("tags") or []) if not str(t).startswith("codex:")] + ["codex-sync", f"codex:{tid}"])
+        # v4.1.4: Pre-unload snapshot of conversation_summaries, conversations_fts, conversation_parents, and LS trajectorySummary
+        pre_unload_snap = _snapshot_agy_summary_state(agy_id, ls_addr, csrf_token, include_ls=True)
+        saved_ann_title, saved_ann_tags = _resolve_agy_summary_title_and_tags(
+            bridge_con,
+            agy_id,
+            tid,
+            preferred_title=preferred_title,
+            pre_sum_row=pre_unload_snap.get("sum_row"),
+            pre_ls_summary=pre_unload_snap.get("ls_summary"),
+            fallback_first_user=str(unified_turns[0].get("user_text") or "") if unified_turns else "",
         )
         pb_file = AGY_ANNOTATIONS_DIR / f"{agy_id}.pbtxt"
         pb_bak_bytes = pb_file.read_bytes() if pb_file.exists() else None
@@ -8356,43 +9437,46 @@ def sync_codex_turns_to_agy_conversation(
                         af.write("\n")
                     af.write("\n".join(add_lines) + "\n")
 
-    # Update conversation_summaries step_count cleanly (direct assignment on rollback; MAX on normal append)
-    if (written_turns > 0 or is_new_db or needs_inplace_rebuild) and AGY_SUMMARIES_DB.exists():
-        try:
-            con_sum_w = sqlite3.connect(str(AGY_SUMMARIES_DB), timeout=5.0)
+    # v4.1.4: Complete schema-aware SummaryStore + FTS5 UPSERT & automatic self-heal (even when written_turns == 0)
+    cur_summary_snap = (
+        pre_unload_snap
+        if pre_unload_snap is not None
+        else (_snapshot_agy_summary_state(agy_id, ls_addr, csrf_token, include_ls=False) if AGY_SUMMARIES_DB.exists() else None)
+    )
+    needs_summary_self_heal = bool(
+        total_db_steps > 0
+        and AGY_SUMMARIES_DB.exists()
+        and cur_summary_snap is not None
+        and (
+            cur_summary_snap.get("sum_row") is None
+            or not cur_summary_snap.get("has_fts_header")
+            or not cur_summary_snap.get("has_fts_body")
+        )
+    )
+    upserted_summary_json: dict[str, Any] = {}
+    resolved_sum_title = saved_ann_title
+    resolved_sum_tags = list(saved_ann_tags)
+    if reloaded_ls_ram_same_uuid or written_turns > 0 or is_new_db or needs_inplace_rebuild or needs_summary_self_heal:
+        if needs_summary_self_heal and cur_summary_snap is not None and cur_summary_snap.get("ls_summary") is None and ls_addr and csrf_token:
             try:
-                con_sum_w.execute("PRAGMA busy_timeout=5000")
-                last_u_idx = max(0, total_db_steps - 2) if total_db_steps >= 2 else -1
-                last_prev = (
-                    truncate_text(" ".join(str(unified_turns[-1]["user_text"] or "").split()), 140)
-                    if unified_turns
-                    else ""
-                )
-                now_dt_str = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S+00:00")
-                if needs_inplace_rebuild:
-                    con_sum_w.execute(
-                        "UPDATE conversation_summaries SET step_count = ?, "
-                        "last_user_input_step_index = ?, "
-                        "preview = CASE WHEN ? != '' THEN ? ELSE preview END, "
-                        "last_modified_time = ? "
-                        "WHERE conversation_id = ?",
-                        (total_db_steps, last_u_idx, last_prev, last_prev, now_dt_str, agy_id),
-                    )
-                else:
-                    con_sum_w.execute(
-                        "UPDATE conversation_summaries SET step_count = MAX(step_count, ?), "
-                        "last_user_input_step_index = CASE WHEN ? >= 0 AND last_user_input_step_index < 0 THEN ? ELSE last_user_input_step_index END, "
-                        "preview = CASE WHEN preview = '' OR preview = title THEN ? ELSE preview END, "
-                        "last_modified_time = ? "
-                        "WHERE conversation_id = ?",
-                        (total_db_steps, last_u_idx, last_u_idx, last_prev, now_dt_str, agy_id),
-                    )
-                con_sum_w.commit()
-                _invalidate_agy_state_cache(agy_id)
-            finally:
-                con_sum_w.close()
-        except Exception as exc:
-            log_err(f"Warning: updating conversation_summaries.db failed for {agy_id}: {exc}")
+                all_sh = _call_agy_ls_rpc("GetAllCascadeTrajectories", {}, ls_addr, csrf_token, timeout=5)
+                cand_sh = (all_sh.get("trajectorySummaries") or {}).get(agy_id)
+                if isinstance(cand_sh, dict):
+                    cur_summary_snap["ls_summary"] = cand_sh
+            except Exception:
+                pass
+        _, upserted_summary_json, resolved_sum_title, resolved_sum_tags = _upsert_agy_summary_and_fts(
+            bridge_con,
+            agy_id,
+            tid,
+            cwd,
+            eff_pid,
+            total_db_steps,
+            db_path,
+            pre_snap=cur_summary_snap,
+            preferred_title=preferred_title or saved_ann_title,
+            is_rollback=needs_inplace_rebuild,
+        )
 
     if needs_inplace_rebuild:
         ts_rb = now_ts()
@@ -8500,6 +9584,7 @@ def sync_codex_turns_to_agy_conversation(
         bridge_con.commit()
         ram_mat_row = {"source_marker": tid, "total_turns": 0}
 
+    ls_summary_pushed = False
     if (load_if_unloaded or reloaded_ls_ram_same_uuid) and ls_addr and csrf_token:
         try:
             if total_db_steps > 0:
@@ -8510,42 +9595,31 @@ def sync_codex_turns_to_agy_conversation(
                         pass
                     st_resp2 = _call_agy_ls_rpc("GetCascadeTrajectorySteps", {"cascadeId": agy_id}, ls_addr, csrf_token, timeout=5)
                     ls_steps = st_resp2.get("steps") or []
-                if reloaded_ls_ram_same_uuid and (saved_ann_title or saved_ann_tags):
-                    ann_payload: dict[str, Any] = {}
-                    if saved_ann_title:
-                        ann_payload["title"] = saved_ann_title
-                    if saved_ann_tags:
-                        ann_payload["tags"] = saved_ann_tags
-                    try:
-                        call_agy_conversation_service(
-                            "UpdateConversation",
-                            {"conversationId": agy_id, "annotations": ann_payload},
-                            ls_addr,
-                            csrf_token,
-                        )
-                    except Exception:
-                        pass
+                if reloaded_ls_ram_same_uuid or needs_summary_self_heal or is_new_db:
+                    _push_agy_ls_summary_and_annotations(
+                        agy_id,
+                        upserted_summary_json,
+                        resolved_sum_title,
+                        resolved_sum_tags,
+                        ls_addr,
+                        csrf_token,
+                    )
+                    ls_summary_pushed = True
             elif reloaded_ls_ram_same_uuid:
                 try:
                     _call_agy_ls_rpc("LoadTrajectory", {"cascadeId": agy_id}, ls_addr, csrf_token, timeout=5)
                 except Exception:
                     pass
                 ls_steps = []
-                if saved_ann_title or saved_ann_tags:
-                    ann_payload0: dict[str, Any] = {}
-                    if saved_ann_title:
-                        ann_payload0["title"] = saved_ann_title
-                    if saved_ann_tags:
-                        ann_payload0["tags"] = saved_ann_tags
-                    try:
-                        call_agy_conversation_service(
-                            "UpdateConversation",
-                            {"conversationId": agy_id, "annotations": ann_payload0},
-                            ls_addr,
-                            csrf_token,
-                        )
-                    except Exception:
-                        pass
+                _push_agy_ls_summary_and_annotations(
+                    agy_id,
+                    upserted_summary_json,
+                    resolved_sum_title,
+                    resolved_sum_tags,
+                    ls_addr,
+                    csrf_token,
+                )
+                ls_summary_pushed = True
 
             if len(ls_steps) > 0 or reloaded_ls_ram_same_uuid:
                 bridge_con.execute(
@@ -8574,6 +9648,16 @@ def sync_codex_turns_to_agy_conversation(
         except Exception as exc:
             log_err(f"Warning: LS step verification for {agy_id} failed: {exc}")
 
+    if not ls_summary_pushed and needs_summary_self_heal and ls_addr and csrf_token:
+        _push_agy_ls_summary_and_annotations(
+            agy_id,
+            upserted_summary_json,
+            resolved_sum_title,
+            resolved_sum_tags,
+            ls_addr,
+            csrf_token,
+        )
+
     if ram_verified and max_codex_idx > 0:
         ts_ram = now_ts()
         bridge_con.execute(
@@ -8596,6 +9680,7 @@ def sync_codex_turns_to_agy_conversation(
         "total_db_steps": total_db_steps,
         "ram_verified": ram_verified,
         "rebuilt_inplace": needs_inplace_rebuild,
+        "self_healed_summary": needs_summary_self_heal,
     }
 
 
@@ -15876,6 +16961,7 @@ def _delete_agy_conversation_completely(
                 con_sum_w.commit()
             finally:
                 con_sum_w.close()
+            _delete_agy_proto_pb_entry(AGY_SUMMARIES_DB.parent / "agyhub_summaries_proto.pb", cid)
         except Exception as exc:
             log_err(f"Warning: deleting moved source summary {cid} failed: {exc}")
 
@@ -16747,6 +17833,7 @@ def _sync_session_lifecycle_unlocked(
                             csrf_token=tok,
                             project_id=project_id,
                             load_if_unloaded=True,
+                            preferred_title=title,
                         )
                         if mat.get("ok") and int(mat.get("written") or 0) > 0:
                             call_agy_conversation_service(

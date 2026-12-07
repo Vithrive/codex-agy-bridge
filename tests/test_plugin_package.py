@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Comprehensive zero-dependency QA & security audit suite for codex-agy-bridge v4.1.3 plugin package.
+"""Comprehensive zero-dependency QA & security audit suite for codex-agy-bridge v4.1.4 plugin package.
 
 Validates:
 1. Privacy & zero-hardcoded-path scan across the entire repository (including this test file),
    plus absence of runtime SQLite/lock/bytecode/transcript artifacts.
 2. Manifest (`plugin.json`), MCP config (`mcp_config.json`), lifecycle hooks (`hooks.json`),
    launcher line-endings/modes (`bin/run-bridge`, `bin/launch.mjs`, `bin/run-bridge.cmd`), and SVG logo.
-3. 100% read-only `PLUGIN_ROOT` enforcement and external `CODEX_AGY_DATA_DIR` SQLite (`user_version == 413`) isolation.
+3. 100% read-only `PLUGIN_ROOT` enforcement and external `CODEX_AGY_DATA_DIR` SQLite (`user_version == 414`) isolation.
 4. Sandboxed first-launch `~/.codex` auto-bootstrap (cold empty + rich pre-existing config/hooks),
    end-to-end paired ChatGPT hook & MCP execution, `<5ms` stamp cache fast path, `--uninstall-codex`,
    and full `install.py` (`install` -> `--doctor` -> `--uninstall`) lifecycle.
@@ -17,6 +17,10 @@ Validates:
 7. v4.1.2 one-sentence model / reasoning-effort reminders around ephemeral `codex_fork_run` collaboration.
 8. v4.1.3 dual-lane concurrent stdio dispatcher (zero head-of-line blocking under parallel slow requests),
    20-thread stress burst + `<2s` clean EOF shutdown, zero idle DB handle, and non-blocking WAL checkpointing.
+9. v4.1.4 SummaryStore (`conversation_summaries`, `conversations_fts`, `agyhub_summaries_proto.pb`),
+   `JetboxWriteSummary`, and `UpdateConversationAnnotations` preservation across same-UUID
+   `DeleteCascadeTrajectory` + `LoadTrajectory` reloads (`needs_append_ram_reload` & `needs_inplace_rebuild`)
+   and `written_turns == 0` automatic self-healing.
 """
 
 from __future__ import annotations
@@ -299,7 +303,7 @@ class Test02ManifestLauncherAndHookContracts(unittest.TestCase):
         self.assertEqual(unexpected, set(), f"Unsupported top-level keys in plugin.json: {unexpected}")
 
         self.assertEqual(data.get("name"), "codex-agy-bridge")
-        self.assertEqual(data.get("version"), "4.1.3")
+        self.assertEqual(data.get("version"), "4.1.4")
         self.assertTrue(str(data.get("displayName") or "").strip())
         self.assertTrue(str(data.get("description") or "").strip())
 
@@ -385,7 +389,7 @@ class Test02ManifestLauncherAndHookContracts(unittest.TestCase):
             by_id = {r["id"]: r for r in responses}
             init_res = by_id[1]["result"]
             self.assertEqual(init_res["serverInfo"]["name"], "codex-agy-bridge")
-            self.assertEqual(init_res["serverInfo"]["version"], "4.1.3")
+            self.assertEqual(init_res["serverInfo"]["version"], "4.1.4")
 
             tools = by_id[2]["result"]["tools"]
             tool_names = {t["name"] for t in tools}
@@ -405,7 +409,7 @@ class Test02ManifestLauncherAndHookContracts(unittest.TestCase):
 
             html_contents = by_id[4]["result"]["contents"]
             self.assertEqual(len(html_contents), 1)
-            self.assertIn("4.1.3", html_contents[0]["text"])
+            self.assertIn("4.1.4", html_contents[0]["text"])
             self.assertIn("<html", html_contents[0]["text"].lower())
 
     def test_hooks_json_contract_and_shell_execution(self) -> None:
@@ -470,7 +474,7 @@ class Test02ManifestLauncherAndHookContracts(unittest.TestCase):
 
 
 class Test03ReadOnlyPluginRootAndDataDirIsolation(unittest.TestCase):
-    """3. Read-only PLUGIN_ROOT enforcement & external CODEX_AGY_DATA_DIR SQLite schema 413 verification."""
+    """3. Read-only PLUGIN_ROOT enforcement & external CODEX_AGY_DATA_DIR SQLite schema 414 verification."""
 
     def test_plugin_root_remains_untouched_across_mcp_tools_and_hooks(self) -> None:
         before_snap = _snapshot_repo_tree(REPO_ROOT)
@@ -545,13 +549,13 @@ class Test03ReadOnlyPluginRootAndDataDirIsolation(unittest.TestCase):
                 )
                 self.assertEqual(cp.returncode, 0)
 
-            # Verify external SQLite DB lives strictly in CODEX_AGY_DATA_DIR with user_version == 413
+            # Verify external SQLite DB lives strictly in CODEX_AGY_DATA_DIR with user_version == 414
             db_path = paths["data_dir"] / "bridge_state.sqlite"
             self.assertTrue(db_path.is_file(), "bridge_state.sqlite must be created in CODEX_AGY_DATA_DIR")
             con = sqlite3.connect(str(db_path))
             try:
                 user_ver = con.execute("PRAGMA user_version").fetchone()[0]
-                self.assertEqual(user_ver, 413)
+                self.assertEqual(user_ver, 414)
                 mem_count = con.execute(
                     "SELECT COUNT(*) FROM shared_memories WHERE dedup_key = 'audit-ro-check-1'"
                 ).fetchone()[0]
@@ -645,7 +649,7 @@ class Test04CodexBootstrapStampAndInstallerLifecycle(unittest.TestCase):
                 env=codex_mcp_env,
             )
             by_id = {r["id"]: r for r in codex_mcp_res}
-            self.assertEqual(by_id[10]["result"]["serverInfo"]["version"], "4.1.3")
+            self.assertEqual(by_id[10]["result"]["serverInfo"]["version"], "4.1.4")
             self.assertGreater(len(by_id[11]["result"]["tools"]), 5)
 
     def test_rich_preexisting_codex_home_surgical_upgrade_stamp_fastpath_and_uninstall(self) -> None:
@@ -856,7 +860,7 @@ class Test04CodexBootstrapStampAndInstallerLifecycle(unittest.TestCase):
             self.assertEqual(cp_doc.returncode, 0, cp_doc.stderr)
             doc_json = json.loads(cp_doc.stdout)
             self.assertTrue(doc_json["ok"])
-            self.assertEqual(doc_json["version"], "4.1.3")
+            self.assertEqual(doc_json["version"], "4.1.4")
             self.assertTrue(doc_json["checks"]["python"]["ok"])
             self.assertTrue(doc_json["checks"]["bundle"]["ok"])
             self.assertTrue(doc_json["checks"]["codex_home"]["has_config_toml"])
@@ -1426,8 +1430,9 @@ class Test07V412ForkModelEffortNotices(unittest.TestCase):
                 assert spec and spec.loader
                 srv = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(srv)
-                self.assertEqual(srv.SERVER_VERSION, "4.1.3")
-                self.assertEqual(srv.BRIDGE_DB_SCHEMA_VERSION, 413)
+                self.assertEqual(srv.SERVER_VERSION, "4.1.4")
+                self.assertEqual(srv.BRIDGE_DB_SCHEMA_VERSION, 414)
+                self.assertEqual(srv.BRIDGE_SCHEMA_VERSION, 414)
 
                 # (a) modelName parser
                 resolve = srv._resolve_agy_session_model_and_effort
@@ -1446,7 +1451,7 @@ class Test07V412ForkModelEffortNotices(unittest.TestCase):
                 ws_dir.mkdir(parents=True, exist_ok=True)
                 con = srv.init_bridge_db()
                 try:
-                    self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 413)
+                    self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 414)
                     cid = "c0ffee00-0000-4000-8000-000000000412"
                     # (b) pre-invocation hook records `agy_conv_model` and the bilateral instruction carries both 1-sentence rules
                     res_h = srv.run_agy_hook(
@@ -1738,14 +1743,14 @@ rl.on("line", (line) => {
                     }
                 )
                 _wait_ids([0], timeout_s=10.0)
-                self.assertEqual(responses[0][1]["result"]["serverInfo"]["version"], "4.1.3")
+                self.assertEqual(responses[0][1]["result"]["serverInfo"]["version"], "4.1.4")
 
                 db_path = paths["data_dir"] / "bridge_state.sqlite"
                 wal_path = Path(str(db_path) + "-wal")
                 self.assertTrue(db_path.is_file())
                 ext_con = sqlite3.connect(str(db_path), timeout=2.0)
                 try:
-                    self.assertEqual(ext_con.execute("PRAGMA user_version").fetchone()[0], 413)
+                    self.assertEqual(ext_con.execute("PRAGMA user_version").fetchone()[0], 414)
                     ext_con.execute(
                         "INSERT INTO shared_events (workspace_norm, workspace_raw, source_client, event_type, "
                         "codex_thread_id, agy_conversation_id, summary, details, created_at) "
@@ -1859,7 +1864,7 @@ rl.on("line", (line) => {
 
                 toggle_sc = responses[3][1]["result"].get("structuredContent") or {}
                 self.assertIn("ChatGPT (Codex)", str(toggle_sc.get("status_banner") or ""))
-                self.assertIn("4.1.3", responses[4][1]["result"]["contents"][0]["text"])
+                self.assertIn("4.1.4", responses[4][1]["result"]["contents"][0]["text"])
                 self.assertEqual(responses[5][1]["result"], {})
 
                 # Wait for both concurrent slow requests to finish cleanly as well
@@ -2057,9 +2062,559 @@ rl.on("line", (line) => {
                 chk_con = sqlite3.connect(str(db_path), timeout=5.0)
                 try:
                     self.assertEqual(chk_con.execute("PRAGMA integrity_check").fetchone()[0], "ok")
-                    self.assertEqual(chk_con.execute("PRAGMA user_version").fetchone()[0], 413)
+                    self.assertEqual(chk_con.execute("PRAGMA user_version").fetchone()[0], 414)
                 finally:
                     chk_con.close()
+            finally:
+                for k, v in prev_env.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+
+
+class Test09SummaryStorePreservationAndSelfHeal(unittest.TestCase):
+    """9. v4.1.4: SummaryStore (`conversation_summaries`, `conversations_fts`, `agyhub_summaries_proto.pb`),
+    `JetboxWriteSummary`, and `UpdateConversationAnnotations` preservation across destructive `DeleteCascadeTrajectory`
+    + non-restoring `LoadTrajectory` reloads (`needs_append_ram_reload` & `needs_inplace_rebuild`) and `written_turns == 0` self-heal."""
+
+    def test_summary_store_preservation_across_append_reload_rollback_and_zero_turn_self_heal(self) -> None:
+        import http.server
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            env, paths = _make_sandbox_env(td_path)
+            prev_env = {k: os.environ.get(k) for k in env}
+            try:
+                os.environ.update(env)
+                spec = importlib.util.spec_from_file_location("bridge_srv_v414_sumstore_test", str(SERVER_PY))
+                assert spec and spec.loader
+                srv = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(srv)
+                srv._sync_runtime_paths_from_env()
+
+                self.assertEqual(srv.SERVER_VERSION, "4.1.4")
+                self.assertEqual(srv.BRIDGE_SCHEMA_VERSION, 414)
+                self.assertTrue(srv.AGY_SUMMARIES_DB.is_relative_to(td_path))
+                self.assertTrue(srv.BRIDGE_DB.is_relative_to(td_path))
+
+                ws_dir = paths["workspace"] / "optics_lab_demo"
+                ws_dir.mkdir(parents=True, exist_ok=True)
+                ws_str = str(ws_dir)
+                codex_home = paths["codex_home"]
+                sess_dir = codex_home / "sessions" / "2026" / "12" / "07"
+                sess_dir.mkdir(parents=True, exist_ok=True)
+                for d in (srv.AGY_CONVERSATIONS_DIR, srv.AGY_BRAIN_DIR, srv.AGY_ANNOTATIONS_DIR, srv.AGY_PROJECTS_DIR):
+                    d.mkdir(parents=True, exist_ok=True)
+
+                proj_id = "22222222-3333-4444-8555-666666666414"
+                agy_cid = "33333333-4444-4555-8666-777777777414"
+                parent_ref_cid = "11111111-2222-4333-8444-555555555414"
+                codex_tid = "019a0414-1111-7222-8333-444444444414"
+                conv_title = "ChatGPT-光学像差建模与频域恢复实验研究"
+                _, exp_enc_uri, exp_ws_base = srv._cwd_to_agy_workspace_uris(ws_str)
+                exp_ws_uris_json = json.dumps([exp_enc_uri])
+
+                # Register workspace project JSON in isolated AGY_PROJECTS_DIR
+                (srv.AGY_PROJECTS_DIR / f"{proj_id}.json").write_text(
+                    json.dumps({"id": proj_id, "workspacePaths": [ws_str]}),
+                    encoding="utf-8",
+                )
+
+                # Initialize isolated temp conversation_summaries.db and agyhub_summaries_proto.pb
+                sum_con_init = sqlite3.connect(str(srv.AGY_SUMMARIES_DB), timeout=5.0)
+                try:
+                    srv._ensure_agy_summaries_db_schema(sum_con_init)
+                    sum_con_init.commit()
+                finally:
+                    sum_con_init.close()
+                proto_pb_path = srv.AGY_SUMMARIES_DB.parent / "agyhub_summaries_proto.pb"
+                other_proto_entry = srv._pb_field(
+                    1,
+                    2,
+                    srv._pb_field(1, 2, "ffffffff-0000-4000-8000-000000000001")
+                    + srv._pb_field(2, 2, srv._pb_field(1, 2, "Sibling Keep")),
+                )
+                proto_pb_path.write_bytes(other_proto_entry)
+
+                # Initialize isolated Codex state_5.sqlite + Turn 1 rollout
+                rp_file = sess_dir / f"rollout-2026-12-07T01-00-00-{codex_tid}.jsonl"
+
+                def _write_rollout_turns(turn_specs: list[tuple[int, str, str, str]]) -> None:
+                    lines = [
+                        json.dumps(
+                            {
+                                "timestamp": "2026-12-07T01:00:00Z",
+                                "ordinal": 0,
+                                "type": "session_meta",
+                                "payload": {"id": codex_tid, "cwd": ws_str, "source": "vscode", "thread_source": "user"},
+                            },
+                            ensure_ascii=False,
+                        )
+                    ]
+                    for ord_base, t_id, u_msg, a_msg in turn_specs:
+                        lines.append(
+                            json.dumps(
+                                {
+                                    "timestamp": "2026-12-07T01:01:00Z",
+                                    "ordinal": ord_base,
+                                    "type": "event_msg",
+                                    "payload": {
+                                        "type": "item_completed",
+                                        "thread_id": codex_tid,
+                                        "turn_id": t_id,
+                                        "item": {
+                                            "type": "UserMessage",
+                                            "id": f"u_{t_id}",
+                                            "content": [{"type": "text", "text": u_msg}],
+                                        },
+                                    },
+                                },
+                                ensure_ascii=False,
+                            )
+                        )
+                        lines.append(
+                            json.dumps(
+                                {
+                                    "timestamp": "2026-12-07T01:01:02Z",
+                                    "ordinal": ord_base + 1,
+                                    "type": "event_msg",
+                                    "payload": {"type": "task_complete", "turn_id": t_id, "last_agent_message": a_msg},
+                                },
+                                ensure_ascii=False,
+                            )
+                        )
+                    rp_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+                    srv._ROLLOUT_SEGMENTS_MEM_CACHE.pop(codex_tid, None)
+                    srv._SEGMENT_EVENTS_MEM_CACHE.clear()
+                    srv._invalidate_codex_state_cache(codex_tid)
+
+                _write_rollout_turns(
+                    [
+                        (
+                            1,
+                            "c_turn_1",
+                            "推导真实镜头公差退化核与点扩散函数 alpha_optics_q1",
+                            "已建立泽尼克波前像差与镜头公差耦合模型 beta_optics_a1",
+                        )
+                    ]
+                )
+
+                s5 = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                try:
+                    s5.execute(
+                        "CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT, created_at INTEGER, updated_at INTEGER, "
+                        "source TEXT, thread_source TEXT, model_provider TEXT, cwd TEXT, title TEXT, name TEXT, "
+                        "first_user_message TEXT, preview TEXT, tokens_used INTEGER, archived INTEGER, has_user_event INTEGER, "
+                        "originator TEXT, model TEXT, git_branch TEXT)"
+                    )
+                    s5.execute(
+                        "INSERT INTO threads VALUES (?, ?, 1733533200, 1733533260, 'vscode', 'user', 'openai', ?, ?, ?, "
+                        "'alpha_optics_q1', 'alpha_optics_q1', 120, 0, 1, 'Codex Desktop', 'gpt-5.4', 'main')",
+                        (codex_tid, str(rp_file), ws_str, conv_title, conv_title),
+                    )
+                    s5.commit()
+                finally:
+                    s5.close()
+
+                # Fake LS RPC HTTP server reproducing language_server.exe v2.38.0 destructive DeleteCascadeTrajectory
+                ls_lock = threading.Lock()
+                ls_ram_steps: dict[str, list[dict[str, Any]]] = {}
+                ls_summaries: dict[str, dict[str, Any]] = {}
+                rpc_log: list[tuple[str, dict[str, Any]]] = []
+
+                class _FakeLsHandler(http.server.BaseHTTPRequestHandler):
+                    def log_message(self, fmt: str, *args: Any) -> None:
+                        return
+
+                    def do_POST(self) -> None:
+                        length = int(self.headers.get("Content-Length") or "0")
+                        raw_body = self.rfile.read(length).decode("utf-8", errors="replace") if length > 0 else "{}"
+                        payload = json.loads(raw_body) if raw_body.strip() else {}
+                        method = self.path.rsplit("/", 1)[-1]
+                        resp_obj: dict[str, Any] = {}
+                        with ls_lock:
+                            rpc_log.append((method, payload))
+                            if method == "GetCascadeTrajectorySteps":
+                                cid = str(payload.get("cascadeId") or "")
+                                resp_obj = {"steps": list(ls_ram_steps.get(cid, []))}
+                            elif method == "GetAllCascadeTrajectories":
+                                resp_obj = {"trajectorySummaries": dict(ls_summaries)}
+                            elif method == "DeleteCascadeTrajectory":
+                                cid = str(payload.get("cascadeId") or "")
+                                ls_ram_steps.pop(cid, None)
+                                ls_summaries.pop(cid, None)
+                                # Destructively delete rows from temp conversation_summaries.db and agyhub_summaries_proto.pb
+                                if srv.AGY_SUMMARIES_DB.exists():
+                                    dcon = sqlite3.connect(str(srv.AGY_SUMMARIES_DB), timeout=5.0)
+                                    try:
+                                        dcon.execute("DELETE FROM conversation_summaries WHERE conversation_id = ?", (cid,))
+                                        dcon.execute("DELETE FROM conversations_fts WHERE conversation_id = ?", (cid,))
+                                        dcon.execute("DELETE FROM conversation_parents WHERE conversation_id = ?", (cid,))
+                                        dcon.commit()
+                                    finally:
+                                        dcon.close()
+                                if proto_pb_path.exists():
+                                    kept_entries: list[bytes] = []
+                                    for fn_p, wt_p, fv_p in srv._pb_decode_fields(proto_pb_path.read_bytes()):
+                                        if fn_p == 1 and wt_p == 2 and isinstance(fv_p, bytes):
+                                            entry_cid = ""
+                                            for efn, efw, efv in srv._pb_decode_fields(fv_p):
+                                                if efn == 1 and efw == 2 and isinstance(efv, bytes):
+                                                    entry_cid = efv.decode("utf-8", errors="replace")
+                                                    break
+                                            if entry_cid != cid:
+                                                kept_entries.append(srv._pb_field(1, 2, fv_p))
+                                    proto_pb_path.write_bytes(b"".join(kept_entries))
+                                # Also unlink trajectory files on disk (testing .rb_db_ / .rb_keep_ / pb_bak_bytes protection)
+                                (srv.AGY_CONVERSATIONS_DIR / f"{cid}.db").unlink(missing_ok=True)
+                                (srv.AGY_ANNOTATIONS_DIR / f"{cid}.pbtxt").unlink(missing_ok=True)
+                                shutil.rmtree(srv.AGY_BRAIN_DIR / cid, ignore_errors=True)
+                            elif method == "LoadTrajectory":
+                                # LoadTrajectory loads RAM steps from <cid>.db WITHOUT restoring conversation_summaries or FTS!
+                                cid = str(payload.get("cascadeId") or "")
+                                cdb = srv.AGY_CONVERSATIONS_DIR / f"{cid}.db"
+                                cnt = 0
+                                if cdb.exists():
+                                    rcon = sqlite3.connect(str(cdb), timeout=5.0)
+                                    try:
+                                        cnt = int(rcon.execute("SELECT COUNT(*) FROM steps").fetchone()[0])
+                                    finally:
+                                        rcon.close()
+                                ls_ram_steps[cid] = [{"stepIndex": idx} for idx in range(cnt)]
+                                ls_summaries[cid] = {"stepCount": cnt, "status": "CASCADE_RUN_STATUS_IDLE"}
+                            elif method == "JetboxWriteSummary":
+                                cid = str(payload.get("cascadeId") or "")
+                                if isinstance(payload.get("summary"), dict):
+                                    ls_summaries[cid] = dict(payload["summary"])
+                            elif method in ("UpdateConversationAnnotations", "UpdateConversation"):
+                                pass
+                            elif method == "GetConversation":
+                                cid = str(payload.get("conversationId") or "")
+                                resp_obj = {"conversation": {"id": cid}, "state": {"runState": "RUN_STATE_IDLE"}}
+
+                        body_bytes = json.dumps(resp_obj, ensure_ascii=False).encode("utf-8")
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(body_bytes)))
+                        self.end_headers()
+                        self.wfile.write(body_bytes)
+
+                httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _FakeLsHandler)
+                ls_addr = f"127.0.0.1:{httpd.server_address[1]}"
+                ls_tok = "fake-ls-csrf-414"
+                srv_thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+                srv_thread.start()
+                try:
+                    con = srv.init_bridge_db()
+                    try:
+                        ws_norm = srv.normalize_path(ws_str)
+                        con.execute(
+                            "INSERT INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, "
+                            "title, seed_mode, lifecycle_state, synced_source_updated_at, created_at, updated_at) "
+                            "VALUES (?, ?, ?, ?, ?, 'turns', 'active', 1, 1, 1)",
+                            (codex_tid, ws_norm, proj_id, agy_cid, conv_title),
+                        )
+                        srv.upsert_binding(con, ws_str, codex_tid, agy_cid, title=conv_title)
+                        (srv.AGY_ANNOTATIONS_DIR / f"{agy_cid}.pbtxt").write_text(
+                            f'last_user_view_time {{ seconds: 1733533200 }}\ntitle: "{conv_title}"\n',
+                            encoding="utf-8",
+                        )
+                        # Write a newer sibling annotation so `_is_agy_conv_currently_viewed(agy_cid)` is False
+                        (srv.AGY_ANNOTATIONS_DIR / "ffffffff-0000-4000-8000-000000000001.pbtxt").write_text(
+                            "last_user_view_time { seconds: 1733599999 }\n",
+                            encoding="utf-8",
+                        )
+
+                        # 0. Initial Turn 1 materialization (`is_new_db` -> 2 steps)
+                        r0 = srv.sync_codex_turns_to_agy_conversation(
+                            con,
+                            ws_str,
+                            codex_tid,
+                            agy_conversation_id=agy_cid,
+                            ls_addr=ls_addr,
+                            csrf_token=ls_tok,
+                            project_id=proj_id,
+                            preferred_title=conv_title,
+                        )
+                        self.assertTrue(r0["ok"])
+                        self.assertEqual(r0["written"], 1)
+                        self.assertEqual(r0["total_db_steps"], 2)
+
+                        # Seed extra metadata on conversation_summaries (`group_id` + unknown proto field 29) & conversation_parents
+                        custom_proto_tag = srv._pb_field(29, 2, "preserve-extra-proto-414")
+                        scon = sqlite3.connect(str(srv.AGY_SUMMARIES_DB), timeout=5.0)
+                        try:
+                            cur_raw = scon.execute(
+                                "SELECT raw_summary FROM conversation_summaries WHERE conversation_id = ?",
+                                (agy_cid,),
+                            ).fetchone()[0]
+                            scon.execute(
+                                "UPDATE conversation_summaries SET group_id = 'grp-414-keep', raw_summary = ? WHERE conversation_id = ?",
+                                (bytes(cur_raw) + custom_proto_tag, agy_cid),
+                            )
+                            scon.execute(
+                                "INSERT OR REPLACE INTO conversation_parents (conversation_id, parent_id) VALUES (?, ?)",
+                                (agy_cid, parent_ref_cid),
+                            )
+                            scon.commit()
+                        finally:
+                            scon.close()
+                        srv._invalidate_agy_state_cache(agy_cid, bump_ls=True)
+
+                        def _assert_summary_and_fts_intact(
+                            expected_steps: int,
+                            expected_last_u_idx: int,
+                            must_match_queries: list[str],
+                            must_not_match_queries: list[str] | None = None,
+                            expect_group_and_parent: bool = True,
+                        ) -> None:
+                            chk = sqlite3.connect(str(srv.AGY_SUMMARIES_DB), timeout=5.0)
+                            chk.row_factory = sqlite3.Row
+                            try:
+                                row = chk.execute(
+                                    "SELECT * FROM conversation_summaries WHERE conversation_id = ?",
+                                    (agy_cid,),
+                                ).fetchone()
+                                self.assertIsNotNone(row, "conversation_summaries row missing after sync!")
+                                assert row is not None
+                                self.assertEqual(row["project_id"], proj_id)
+                                self.assertEqual(row["workspace_uris"], exp_ws_uris_json)
+                                self.assertEqual(row["title"], conv_title)
+                                self.assertEqual(int(row["step_count"]), expected_steps)
+                                self.assertEqual(int(row["last_user_input_step_index"]), expected_last_u_idx)
+                                self.assertEqual(row["status"], "CASCADE_RUN_STATUS_IDLE")
+                                self.assertEqual(row["app_data_dir"], "antigravity")
+                                raw_b = bytes(row["raw_summary"] or b"")
+                                self.assertGreater(len(raw_b), 80)
+                                self.assertIn(conv_title.encode("utf-8"), raw_b)
+                                self.assertIn(proj_id.encode("utf-8"), raw_b)
+                                if expect_group_and_parent:
+                                    self.assertEqual(row["group_id"], "grp-414-keep")
+                                    self.assertIn(b"preserve-extra-proto-414", raw_b)
+                                    prow = chk.execute(
+                                        "SELECT parent_id FROM conversation_parents WHERE conversation_id = ?",
+                                        (agy_cid,),
+                                    ).fetchone()
+                                    self.assertIsNotNone(prow)
+                                    self.assertEqual(prow["parent_id"], parent_ref_cid)
+
+                                hdr = chk.execute(
+                                    "SELECT * FROM conversations_fts WHERE conversation_id = ? AND chunk_index = -1",
+                                    (agy_cid,),
+                                ).fetchone()
+                                self.assertIsNotNone(hdr, "conversations_fts chunk_index=-1 header row missing!")
+                                assert hdr is not None
+                                self.assertEqual(hdr["title"], conv_title)
+                                self.assertEqual(hdr["workspace"], exp_ws_base)
+                                self.assertEqual(int(hdr["step_count"]), expected_steps)
+                                self.assertEqual(int(hdr["archived"]), 0)
+
+                                body_cnt = chk.execute(
+                                    "SELECT COUNT(*) FROM conversations_fts WHERE conversation_id = ? AND chunk_index >= 0",
+                                    (agy_cid,),
+                                ).fetchone()[0]
+                                self.assertGreaterEqual(body_cnt, 1)
+
+                                for q_tok in must_match_queries:
+                                    fts_hit = chk.execute(
+                                        "SELECT conversation_id FROM conversations_fts WHERE conversations_fts MATCH ?",
+                                        (f'"{q_tok}"*',),
+                                    ).fetchall()
+                                    hit_cids = {r[0] for r in fts_hit}
+                                    self.assertIn(agy_cid, hit_cids, f"FTS5 MATCH missed query {q_tok!r}")
+
+                                for bad_tok in (must_not_match_queries or []):
+                                    fts_bad = chk.execute(
+                                        "SELECT conversation_id FROM conversations_fts WHERE conversations_fts MATCH ?",
+                                        (f'"{bad_tok}"*',),
+                                    ).fetchall()
+                                    self.assertNotIn(agy_cid, {r[0] for r in fts_bad}, f"Stale token {bad_tok!r} remained in FTS5")
+                            finally:
+                                chk.close()
+
+                            pb_bytes = proto_pb_path.read_bytes()
+                            self.assertIn(agy_cid.encode("utf-8"), pb_bytes)
+                            self.assertIn(b"ffffffff-0000-4000-8000-000000000001", pb_bytes)
+
+                        # =========================================================================
+                        # (A) `needs_append_ram_reload`: Turn 2 appended while loaded in fake LS RAM
+                        # =========================================================================
+                        with ls_lock:
+                            rpc_log.clear()
+                        _write_rollout_turns(
+                            [
+                                (
+                                    1,
+                                    "c_turn_1",
+                                    "推导真实镜头公差退化核与点扩散函数 alpha_optics_q1",
+                                    "已建立泽尼克波前像差与镜头公差耦合模型 beta_optics_a1",
+                                ),
+                                (
+                                    10,
+                                    "c_turn_2",
+                                    "补充频域解卷积正则化收敛证明 gamma_deconv_q2",
+                                    "信噪比自适应先验抑制高频振铃伪影 delta_deconv_a2",
+                                ),
+                            ]
+                        )
+                        r_append = srv.sync_codex_turns_to_agy_conversation(
+                            con,
+                            ws_str,
+                            codex_tid,
+                            agy_conversation_id=agy_cid,
+                            ls_addr=ls_addr,
+                            csrf_token=ls_tok,
+                            project_id=proj_id,
+                            preferred_title=conv_title,
+                        )
+                        self.assertTrue(r_append["ok"])
+                        self.assertEqual(r_append["written"], 1)
+                        self.assertEqual(r_append["total_db_steps"], 4)
+                        self.assertFalse(r_append["rebuilt_inplace"])
+
+                        with ls_lock:
+                            methods_a = [m for m, _ in rpc_log]
+                            jetbox_a = [p for m, p in rpc_log if m == "JetboxWriteSummary"]
+                            upd_ann_a = [p for m, p in rpc_log if m == "UpdateConversationAnnotations"]
+                        self.assertIn("DeleteCascadeTrajectory", methods_a)
+                        self.assertIn("LoadTrajectory", methods_a)
+                        self.assertGreaterEqual(len(jetbox_a), 1)
+                        self.assertEqual(jetbox_a[-1]["cascadeId"], agy_cid)
+                        self.assertEqual(int(jetbox_a[-1]["summary"]["stepCount"]), 4)
+                        self.assertEqual(jetbox_a[-1]["summary"]["annotations"]["title"], conv_title)
+                        self.assertGreaterEqual(len(upd_ann_a), 1)
+                        self.assertEqual(upd_ann_a[-1]["cascadeId"], agy_cid)
+                        self.assertTrue(upd_ann_a[-1]["mergeAnnotations"])
+                        self.assertEqual(upd_ann_a[-1]["annotations"]["title"], conv_title)
+                        self.assertIn(f"codex:{codex_tid}", upd_ann_a[-1]["annotations"]["tags"])
+
+                        _assert_summary_and_fts_intact(
+                            expected_steps=4,
+                            expected_last_u_idx=2,
+                            must_match_queries=[
+                                "光学像差建模",
+                                "alpha_optics_q1",
+                                "delta_deconv_a2",
+                                "镜头公差",
+                                "频域解卷积",
+                            ],
+                            expect_group_and_parent=True,
+                        )
+
+                        # =========================================================================
+                        # (B) `needs_inplace_rebuild` (Rollback): Turn 2 reverted & Turn 1 edited -> 2 steps
+                        # =========================================================================
+                        with ls_lock:
+                            rpc_log.clear()
+                        _write_rollout_turns(
+                            [
+                                (
+                                    20,
+                                    "c_turn_1_edited",
+                                    "回滚后重构多波长色差联合标定方程 omega_rebuilt_q1",
+                                    "多波长色差联合标定收敛通过 sigma_rebuilt_a1",
+                                )
+                            ]
+                        )
+                        con.execute(
+                            "INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) "
+                            "VALUES ('codex_revert_state', ?, ?, 1, ?)",
+                            (codex_tid, json.dumps({"reverted_turn_ids": ["c_turn_2"]}), srv.now_ts()),
+                        )
+                        con.commit()
+
+                        r_rb = srv.sync_codex_turns_to_agy_conversation(
+                            con,
+                            ws_str,
+                            codex_tid,
+                            agy_conversation_id=agy_cid,
+                            ls_addr=ls_addr,
+                            csrf_token=ls_tok,
+                            project_id=proj_id,
+                            preferred_title=conv_title,
+                        )
+                        self.assertTrue(r_rb["ok"])
+                        self.assertTrue(r_rb["rebuilt_inplace"])
+                        self.assertEqual(r_rb["total_db_steps"], 2)
+
+                        with ls_lock:
+                            methods_b = [m for m, _ in rpc_log]
+                            jetbox_b = [p for m, p in rpc_log if m == "JetboxWriteSummary"]
+                            upd_ann_b = [p for m, p in rpc_log if m == "UpdateConversationAnnotations"]
+                        self.assertIn("DeleteCascadeTrajectory", methods_b)
+                        self.assertIn("LoadTrajectory", methods_b)
+                        self.assertGreaterEqual(len(jetbox_b), 1)
+                        self.assertEqual(int(jetbox_b[-1]["summary"]["stepCount"]), 2)
+                        self.assertGreaterEqual(len(upd_ann_b), 1)
+                        self.assertTrue(upd_ann_b[-1]["mergeAnnotations"])
+
+                        _assert_summary_and_fts_intact(
+                            expected_steps=2,
+                            expected_last_u_idx=0,
+                            must_match_queries=["光学像差建模", "omega_rebuilt_q1", "sigma_rebuilt_a1", "色差联合标定"],
+                            must_not_match_queries=["delta_deconv_a2", "alpha_optics_q1"],
+                            expect_group_and_parent=True,
+                        )
+
+                        # =========================================================================
+                        # (C) Automatic Self-Heal on `written_turns == 0` (pre-deleted summary & FTS rows)
+                        # =========================================================================
+                        with ls_lock:
+                            rpc_log.clear()
+                        del_con = sqlite3.connect(str(srv.AGY_SUMMARIES_DB), timeout=5.0)
+                        try:
+                            del_con.execute("DELETE FROM conversation_summaries WHERE conversation_id = ?", (agy_cid,))
+                            del_con.execute("DELETE FROM conversations_fts WHERE conversation_id = ?", (agy_cid,))
+                            del_con.commit()
+                        finally:
+                            del_con.close()
+                        proto_pb_path.write_bytes(other_proto_entry)
+                        srv._invalidate_agy_state_cache(agy_cid, bump_ls=True)
+
+                        r_heal = srv.sync_codex_turns_to_agy_conversation(
+                            con,
+                            ws_str,
+                            codex_tid,
+                            agy_conversation_id=agy_cid,
+                            ls_addr=ls_addr,
+                            csrf_token=ls_tok,
+                            project_id=proj_id,
+                            preferred_title=conv_title,
+                        )
+                        self.assertTrue(r_heal["ok"])
+                        self.assertEqual(r_heal["written"], 0)
+                        self.assertTrue(r_heal.get("self_healed_summary"))
+
+                        with ls_lock:
+                            methods_c = [m for m, _ in rpc_log]
+                            jetbox_c = [p for m, p in rpc_log if m == "JetboxWriteSummary"]
+                            upd_ann_c = [p for m, p in rpc_log if m == "UpdateConversationAnnotations"]
+                        self.assertNotIn("DeleteCascadeTrajectory", methods_c)
+                        self.assertGreaterEqual(len(jetbox_c), 1)
+                        self.assertEqual(jetbox_c[-1]["cascadeId"], agy_cid)
+                        self.assertGreaterEqual(len(upd_ann_c), 1)
+                        self.assertEqual(upd_ann_c[-1]["cascadeId"], agy_cid)
+
+                        _assert_summary_and_fts_intact(
+                            expected_steps=2,
+                            expected_last_u_idx=0,
+                            must_match_queries=["光学像差建模", "omega_rebuilt_q1", "sigma_rebuilt_a1", "色差联合标定"],
+                            expect_group_and_parent=False,
+                        )
+
+                        # Also verify `_load_agy_summaries_snapshot()` O(1) reconciliation when LS `s.deletedIDs` flushes proto.pb
+                        proto_pb_path.write_bytes(other_proto_entry)
+                        self.assertNotIn(agy_cid.encode("utf-8"), proto_pb_path.read_bytes())
+                        snap_rows, _ = srv._load_agy_summaries_snapshot()
+                        self.assertIn(agy_cid, snap_rows)
+                        self.assertIn(agy_cid.encode("utf-8"), proto_pb_path.read_bytes())
+                    finally:
+                        con.close()
+                finally:
+                    httpd.shutdown()
+                    httpd.server_close()
+                    srv_thread.join(timeout=2.0)
             finally:
                 for k, v in prev_env.items():
                     if v is None:
