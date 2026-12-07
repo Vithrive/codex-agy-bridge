@@ -1,4 +1,4 @@
-# Codex ↔ Antigravity Bridge (`codex-agy-bridge` v4.1.4)
+# Codex ↔ Antigravity Bridge (`codex-agy-bridge` v4.1.5)
 
 <p align="center">
   <img src="assets/logo.svg" width="112" height="112" alt="Codex Antigravity Bridge Logo" />
@@ -21,6 +21,7 @@
    - **双端分支会话完整继承 (`v4.1.0`)**：Antigravity 内联 `Side question` 弹窗严格隔离不污染主会话，点击 `"Continue in a new conversation"` 晋升为正式会话时自动通过 `thread/fork` 创建带完整前序+侧问历史的 1:1 ChatGPT 会话；在 ChatGPT Desktop 点击 `"分支到新聊天"` (`Branch in new chat`) 时自动沿跨线程 `history_base` 祖先链切片并磁盘优先物化至 Antigravity。
    - **跨工作区原子迁移与移出项目保护 (`v4.1.1`)**：在 ChatGPT Desktop 将会话在两个共享工作区之间拖拽/移动（含空闲态 `pending -> applied` 两阶段路由）时，先刷入未同步轮次并在目标共享工作区完整物化 1:1 镜像，确认落盘后**原子移除原工作区旧副本**（真正移动而非复制）；移往未共享目录或 `"Remove from project"` 时则无损解绑保留原会话。
    - **同 UUID 无损 SummaryStore 与全文检索保真自愈 (`v4.1.4`)**：在原地重载或回滚重建 Antigravity 镜像轨迹（`DeleteCascadeTrajectory` + `LoadTrajectory`）前自动快照 `conversation_summaries`、`conversations_fts`、`conversation_parents` 与 `CascadeTrajectorySummary` 原生字段，重载后执行 schema 感知的完整 UPSERT、FTS5 头/正文分块重建及 `JetboxWriteSummary` / `UpdateConversationAnnotations` 实时回写；即使在 `written_turns == 0` 的常规扫描轮次，若检测到活跃镜像缺失摘要或全文索引也会自动无损自愈。
+   - **Antigravity 2.38+ 分块转录感知与分支 `.db` 步数铁壁保护 (`v4.1.5`)**：全量转录读取器无缝聚合 `logs/chunks/transcript/*.jsonl`（及 `transcript_full/*.jsonl`）与尾部 `logs/transcript.jsonl`，杜绝 `100 KB` 分块轮转被误判为轮次撤回；对带 `parent_references`、`fork_base_c_idx`、原生步骤或分块日志的分支会话实施非破坏性仅镜像增量重建（100% 保留原生步骤与父分支继承历史，并在 `DeleteCascadeTrajectory` 前强制备份 `.db`）。
    - 单端隔离与最长路径归属保护：仅在一端打开的目录绝不在另一端制造噪音；父子嵌套工作区精准路由至最深匹配目录。
 
 2. **纯撤回即时回滚同步 (Pure `"Undo to this point"` / `thread/revert` Rollback Sync)**
@@ -32,6 +33,7 @@
    - `/chatgpt status`：查看当前路由状态、绑定会话 ID 与预设模型。
    - `/chatgpt <prompt>` / `/gemini <prompt>`：不改变持久模式的单轮临时路由。
    - 内置 `ChatGPT 开关` MCP App 交互面板 (`chatgpt_router_panel`)：支持浅色/深色主题自适应、一键切换与 `⇄ 同步会话`；采用**双通道并发非阻塞调度 (`v4.1.3`)**，长耗时 `codex_run` / `codex_fork_run` 在慢通道执行期间，开关面板刷新、模式切换与只读检索走独立快通道即时响应（`<150ms`），空闲进程零 SQLite 连接驻留并自动回收 WAL 日志。
+   - **秒级双向停止同步 (`Antigravity Stop -> ChatGPT Stop`, `v4.1.5`)**：在 ChatGPT 直通或临时分叉执行期间点击 Antigravity 停止按钮，自动通过 MCP `notifications/cancelled`、`--agy-hook stop`、Language Server `runState` 轮询与跨窗口守护四重触发器在 `<1s` 内同步终止子进程树、向打开的 ChatGPT Desktop 会话发送 IPC `thread-follower-interrupt-turn` (`user-stop`) 并中断活跃 `codex_fork_run` 子会话。
 
 4. **同轮双边分叉协作与零持久化隔离 (Zero-Persistence Ephemeral Subagent Collaboration)**
    - 在同一轮对话中说出“你自己介绍同时调用 ChatGPT 也出一版对比”或“让 ChatGPT 负责实现模块 X，你负责评审 Y”时，`PreInvocation` 自动引导启动 `ChatGPT Fork Collaborator` 子代理并调用 `codex_fork_run`。
@@ -54,7 +56,7 @@ flowchart LR
     end
 
     subgraph DATA["External Runtime Data (~/.gemini/antigravity/codex-agy-bridge/)"]
-        DB["bridge_state.sqlite (v414)"]
+        DB["bridge_state.sqlite (v415)"]
         TR["transcripts/*.md"]
     end
 

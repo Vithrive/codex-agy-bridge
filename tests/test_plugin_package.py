@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Comprehensive zero-dependency QA & security audit suite for codex-agy-bridge v4.1.4 plugin package.
+"""Comprehensive zero-dependency QA & security audit suite for codex-agy-bridge v4.1.5 plugin package.
 
 Validates:
 1. Privacy & zero-hardcoded-path scan across the entire repository (including this test file),
    plus absence of runtime SQLite/lock/bytecode/transcript artifacts.
 2. Manifest (`plugin.json`), MCP config (`mcp_config.json`), lifecycle hooks (`hooks.json`),
    launcher line-endings/modes (`bin/run-bridge`, `bin/launch.mjs`, `bin/run-bridge.cmd`), and SVG logo.
-3. 100% read-only `PLUGIN_ROOT` enforcement and external `CODEX_AGY_DATA_DIR` SQLite (`user_version == 414`) isolation.
+3. 100% read-only `PLUGIN_ROOT` enforcement and external `CODEX_AGY_DATA_DIR` SQLite (`user_version == 415`) isolation.
 4. Sandboxed first-launch `~/.codex` auto-bootstrap (cold empty + rich pre-existing config/hooks),
    end-to-end paired ChatGPT hook & MCP execution, `<5ms` stamp cache fast path, `--uninstall-codex`,
    and full `install.py` (`install` -> `--doctor` -> `--uninstall`) lifecycle.
@@ -21,6 +21,10 @@ Validates:
    `JetboxWriteSummary`, and `UpdateConversationAnnotations` preservation across same-UUID
    `DeleteCascadeTrajectory` + `LoadTrajectory` reloads (`needs_append_ram_reload` & `needs_inplace_rebuild`)
    and `written_turns == 0` automatic self-healing.
+10. v4.1.5 Antigravity 2.38+ rotated chunked transcript ingestion (`logs/chunks/transcript/*.jsonl`),
+    ironclad forked/native `.db` step preservation across unloaded LS RAM & aborted Codex turns, and `<1s`
+    bidirectional interruption propagation across MCP `notifications/cancelled`, `--agy-hook stop`,
+    `codex-ipc` (`version: 4` & `version: 3`), LS `runState` polling, and orphan window watchdogs.
 """
 
 from __future__ import annotations
@@ -303,7 +307,7 @@ class Test02ManifestLauncherAndHookContracts(unittest.TestCase):
         self.assertEqual(unexpected, set(), f"Unsupported top-level keys in plugin.json: {unexpected}")
 
         self.assertEqual(data.get("name"), "codex-agy-bridge")
-        self.assertEqual(data.get("version"), "4.1.4")
+        self.assertEqual(data.get("version"), "4.1.5")
         self.assertTrue(str(data.get("displayName") or "").strip())
         self.assertTrue(str(data.get("description") or "").strip())
 
@@ -389,7 +393,7 @@ class Test02ManifestLauncherAndHookContracts(unittest.TestCase):
             by_id = {r["id"]: r for r in responses}
             init_res = by_id[1]["result"]
             self.assertEqual(init_res["serverInfo"]["name"], "codex-agy-bridge")
-            self.assertEqual(init_res["serverInfo"]["version"], "4.1.4")
+            self.assertEqual(init_res["serverInfo"]["version"], "4.1.5")
 
             tools = by_id[2]["result"]["tools"]
             tool_names = {t["name"] for t in tools}
@@ -409,7 +413,7 @@ class Test02ManifestLauncherAndHookContracts(unittest.TestCase):
 
             html_contents = by_id[4]["result"]["contents"]
             self.assertEqual(len(html_contents), 1)
-            self.assertIn("4.1.4", html_contents[0]["text"])
+            self.assertIn("4.1.5", html_contents[0]["text"])
             self.assertIn("<html", html_contents[0]["text"].lower())
 
     def test_hooks_json_contract_and_shell_execution(self) -> None:
@@ -474,7 +478,7 @@ class Test02ManifestLauncherAndHookContracts(unittest.TestCase):
 
 
 class Test03ReadOnlyPluginRootAndDataDirIsolation(unittest.TestCase):
-    """3. Read-only PLUGIN_ROOT enforcement & external CODEX_AGY_DATA_DIR SQLite schema 414 verification."""
+    """3. Read-only PLUGIN_ROOT enforcement & external CODEX_AGY_DATA_DIR SQLite schema 415 verification."""
 
     def test_plugin_root_remains_untouched_across_mcp_tools_and_hooks(self) -> None:
         before_snap = _snapshot_repo_tree(REPO_ROOT)
@@ -549,13 +553,13 @@ class Test03ReadOnlyPluginRootAndDataDirIsolation(unittest.TestCase):
                 )
                 self.assertEqual(cp.returncode, 0)
 
-            # Verify external SQLite DB lives strictly in CODEX_AGY_DATA_DIR with user_version == 414
+            # Verify external SQLite DB lives strictly in CODEX_AGY_DATA_DIR with user_version == 415
             db_path = paths["data_dir"] / "bridge_state.sqlite"
             self.assertTrue(db_path.is_file(), "bridge_state.sqlite must be created in CODEX_AGY_DATA_DIR")
             con = sqlite3.connect(str(db_path))
             try:
                 user_ver = con.execute("PRAGMA user_version").fetchone()[0]
-                self.assertEqual(user_ver, 414)
+                self.assertEqual(user_ver, 415)
                 mem_count = con.execute(
                     "SELECT COUNT(*) FROM shared_memories WHERE dedup_key = 'audit-ro-check-1'"
                 ).fetchone()[0]
@@ -649,7 +653,7 @@ class Test04CodexBootstrapStampAndInstallerLifecycle(unittest.TestCase):
                 env=codex_mcp_env,
             )
             by_id = {r["id"]: r for r in codex_mcp_res}
-            self.assertEqual(by_id[10]["result"]["serverInfo"]["version"], "4.1.4")
+            self.assertEqual(by_id[10]["result"]["serverInfo"]["version"], "4.1.5")
             self.assertGreater(len(by_id[11]["result"]["tools"]), 5)
 
     def test_rich_preexisting_codex_home_surgical_upgrade_stamp_fastpath_and_uninstall(self) -> None:
@@ -860,7 +864,7 @@ class Test04CodexBootstrapStampAndInstallerLifecycle(unittest.TestCase):
             self.assertEqual(cp_doc.returncode, 0, cp_doc.stderr)
             doc_json = json.loads(cp_doc.stdout)
             self.assertTrue(doc_json["ok"])
-            self.assertEqual(doc_json["version"], "4.1.4")
+            self.assertEqual(doc_json["version"], "4.1.5")
             self.assertTrue(doc_json["checks"]["python"]["ok"])
             self.assertTrue(doc_json["checks"]["bundle"]["ok"])
             self.assertTrue(doc_json["checks"]["codex_home"]["has_config_toml"])
@@ -1430,9 +1434,9 @@ class Test07V412ForkModelEffortNotices(unittest.TestCase):
                 assert spec and spec.loader
                 srv = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(srv)
-                self.assertEqual(srv.SERVER_VERSION, "4.1.4")
-                self.assertEqual(srv.BRIDGE_DB_SCHEMA_VERSION, 414)
-                self.assertEqual(srv.BRIDGE_SCHEMA_VERSION, 414)
+                self.assertEqual(srv.SERVER_VERSION, "4.1.5")
+                self.assertEqual(srv.BRIDGE_DB_SCHEMA_VERSION, 415)
+                self.assertEqual(srv.BRIDGE_SCHEMA_VERSION, 415)
 
                 # (a) modelName parser
                 resolve = srv._resolve_agy_session_model_and_effort
@@ -1451,7 +1455,7 @@ class Test07V412ForkModelEffortNotices(unittest.TestCase):
                 ws_dir.mkdir(parents=True, exist_ok=True)
                 con = srv.init_bridge_db()
                 try:
-                    self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 414)
+                    self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 415)
                     cid = "c0ffee00-0000-4000-8000-000000000412"
                     # (b) pre-invocation hook records `agy_conv_model` and the bilateral instruction carries both 1-sentence rules
                     res_h = srv.run_agy_hook(
@@ -1743,14 +1747,14 @@ rl.on("line", (line) => {
                     }
                 )
                 _wait_ids([0], timeout_s=10.0)
-                self.assertEqual(responses[0][1]["result"]["serverInfo"]["version"], "4.1.4")
+                self.assertEqual(responses[0][1]["result"]["serverInfo"]["version"], "4.1.5")
 
                 db_path = paths["data_dir"] / "bridge_state.sqlite"
                 wal_path = Path(str(db_path) + "-wal")
                 self.assertTrue(db_path.is_file())
                 ext_con = sqlite3.connect(str(db_path), timeout=2.0)
                 try:
-                    self.assertEqual(ext_con.execute("PRAGMA user_version").fetchone()[0], 414)
+                    self.assertEqual(ext_con.execute("PRAGMA user_version").fetchone()[0], 415)
                     ext_con.execute(
                         "INSERT INTO shared_events (workspace_norm, workspace_raw, source_client, event_type, "
                         "codex_thread_id, agy_conversation_id, summary, details, created_at) "
@@ -1864,7 +1868,7 @@ rl.on("line", (line) => {
 
                 toggle_sc = responses[3][1]["result"].get("structuredContent") or {}
                 self.assertIn("ChatGPT (Codex)", str(toggle_sc.get("status_banner") or ""))
-                self.assertIn("4.1.4", responses[4][1]["result"]["contents"][0]["text"])
+                self.assertIn("4.1.5", responses[4][1]["result"]["contents"][0]["text"])
                 self.assertEqual(responses[5][1]["result"], {})
 
                 # Wait for both concurrent slow requests to finish cleanly as well
@@ -2062,7 +2066,7 @@ rl.on("line", (line) => {
                 chk_con = sqlite3.connect(str(db_path), timeout=5.0)
                 try:
                     self.assertEqual(chk_con.execute("PRAGMA integrity_check").fetchone()[0], "ok")
-                    self.assertEqual(chk_con.execute("PRAGMA user_version").fetchone()[0], 414)
+                    self.assertEqual(chk_con.execute("PRAGMA user_version").fetchone()[0], 415)
                 finally:
                     chk_con.close()
             finally:
@@ -2093,8 +2097,8 @@ class Test09SummaryStorePreservationAndSelfHeal(unittest.TestCase):
                 spec.loader.exec_module(srv)
                 srv._sync_runtime_paths_from_env()
 
-                self.assertEqual(srv.SERVER_VERSION, "4.1.4")
-                self.assertEqual(srv.BRIDGE_SCHEMA_VERSION, 414)
+                self.assertEqual(srv.SERVER_VERSION, "4.1.5")
+                self.assertEqual(srv.BRIDGE_SCHEMA_VERSION, 415)
                 self.assertTrue(srv.AGY_SUMMARIES_DB.is_relative_to(td_path))
                 self.assertTrue(srv.BRIDGE_DB.is_relative_to(td_path))
 
@@ -2615,6 +2619,1258 @@ class Test09SummaryStorePreservationAndSelfHeal(unittest.TestCase):
                     httpd.shutdown()
                     httpd.server_close()
                     srv_thread.join(timeout=2.0)
+            finally:
+                for k, v in prev_env.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+
+
+class Test10ForkChunkPreservationAndInterruptPropagation(unittest.TestCase):
+    """10. v4.1.5: Chunked fork `.db` preservation across unloaded LS RAM & aborted turns, plus <1s interrupt propagation."""
+
+    def test_fork_chunk_preservation_and_subsecond_interrupt_propagation(self) -> None:
+        import ctypes
+        import http.server
+        import socket
+        import struct
+
+        fake_codex_py_source = """#!/usr/bin/env python3
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+args = sys.argv[1:]
+if "queue" in args[:3]:
+    sys.stdout.write("Queued message\\n")
+    sys.stdout.flush()
+    sys.exit(0)
+
+pid_file = os.environ.get("FAKE_CODEX_PID_FILE", "").strip()
+if pid_file:
+    Path(pid_file).write_text(str(os.getpid()), encoding="utf-8")
+
+tid = os.environ.get("FAKE_CODEX_TID", "019c9415-1111-7222-8333-444444440415")
+sys.stdout.write(json.dumps({"type": "thread.started", "thread_id": tid}) + "\\n")
+sys.stdout.flush()
+
+for _ in range(150):
+    time.sleep(0.2)
+"""
+
+        def _start_mock_ipc_endpoint() -> tuple[str | None, Any, list[dict[str, Any]], threading.Thread]:
+            """Start an isolated mock Codex IPC server (Windows Named Pipe on NT, socketpair on POSIX)."""
+            frames_seen: list[dict[str, Any]] = []
+            if os.name == "nt":
+                k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+                k32.CreateNamedPipeW.argtypes = [
+                    ctypes.c_wchar_p,
+                    ctypes.c_uint32,
+                    ctypes.c_uint32,
+                    ctypes.c_uint32,
+                    ctypes.c_uint32,
+                    ctypes.c_uint32,
+                    ctypes.c_uint32,
+                    ctypes.c_void_p,
+                ]
+                k32.CreateNamedPipeW.restype = ctypes.c_void_p
+                k32.ConnectNamedPipe.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+                k32.ConnectNamedPipe.restype = ctypes.c_int
+                k32.ReadFile.argtypes = [
+                    ctypes.c_void_p,
+                    ctypes.c_void_p,
+                    ctypes.c_uint32,
+                    ctypes.POINTER(ctypes.c_uint32),
+                    ctypes.c_void_p,
+                ]
+                k32.ReadFile.restype = ctypes.c_int
+                k32.WriteFile.argtypes = [
+                    ctypes.c_void_p,
+                    ctypes.c_void_p,
+                    ctypes.c_uint32,
+                    ctypes.POINTER(ctypes.c_uint32),
+                    ctypes.c_void_p,
+                ]
+                k32.WriteFile.restype = ctypes.c_int
+                k32.FlushFileBuffers.argtypes = [ctypes.c_void_p]
+                k32.DisconnectNamedPipe.argtypes = [ctypes.c_void_p]
+                k32.CloseHandle.argtypes = [ctypes.c_void_p]
+
+                pipe_name = rf"\\.\pipe\codex-ipc-audit-{os.getpid()}-{int(time.perf_counter_ns())}"
+                h_pipe = k32.CreateNamedPipeW(pipe_name, 0x00000003, 0x00000000, 4, 65536, 65536, 1500, None)
+                self.assertTrue(h_pipe and h_pipe != ctypes.c_void_p(-1).value, "CreateNamedPipeW failed")
+
+                def _read_exact_nt(handle: Any, count: int) -> bytes:
+                    out_b = bytearray()
+                    while len(out_b) < count:
+                        buf = ctypes.create_string_buffer(count - len(out_b))
+                        got = ctypes.c_uint32(0)
+                        ok_r = k32.ReadFile(handle, buf, count - len(out_b), ctypes.byref(got), None)
+                        if not ok_r or got.value == 0:
+                            return bytes(out_b)
+                        out_b.extend(buf.raw[: got.value])
+                    return bytes(out_b)
+
+                def _nt_pipe_worker() -> None:
+                    try:
+                        ok_conn = k32.ConnectNamedPipe(h_pipe, None)
+                        if not ok_conn and ctypes.get_last_error() != 535:
+                            return
+                        while True:
+                            hdr = _read_exact_nt(h_pipe, 4)
+                            if len(hdr) < 4:
+                                break
+                            (frame_len,) = struct.unpack("<I", hdr)
+                            body = _read_exact_nt(h_pipe, frame_len)
+                            if len(body) < frame_len:
+                                break
+                            msg = json.loads(body.decode("utf-8"))
+                            frames_seen.append(msg)
+                            rid = msg.get("requestId")
+                            res_payload = (
+                                {"clientId": "audit-ipc-client-415", "ok": True}
+                                if msg.get("method") == "initialize"
+                                else {"ok": True}
+                            )
+                            resp_bytes = json.dumps(
+                                {"type": "response", "requestId": rid, "result": res_payload},
+                                ensure_ascii=False,
+                            ).encode("utf-8")
+                            pkt = struct.pack("<I", len(resp_bytes)) + resp_bytes
+                            wrote = ctypes.c_uint32(0)
+                            if not k32.WriteFile(h_pipe, pkt, len(pkt), ctypes.byref(wrote), None):
+                                break
+                            k32.FlushFileBuffers(h_pipe)
+                    finally:
+                        k32.DisconnectNamedPipe(h_pipe)
+                        k32.CloseHandle(h_pipe)
+
+                th_p = threading.Thread(target=_nt_pipe_worker, daemon=True)
+                th_p.start()
+                return pipe_name, None, frames_seen, th_p
+
+            s_srv, s_cli = socket.socketpair()
+            srv_fp = s_srv.makefile("rwb", buffering=0)
+            cli_fp = s_cli.makefile("rwb", buffering=0)
+
+            def _posix_opener() -> tuple[Any, Any]:
+                def _close_cli() -> None:
+                    for obj_c in (cli_fp, s_cli):
+                        try:
+                            obj_c.close()
+                        except Exception:
+                            pass
+
+                return cli_fp, _close_cli
+
+            def _posix_worker() -> None:
+                try:
+                    while True:
+                        hdr = srv_fp.read(4)
+                        if not hdr or len(hdr) < 4:
+                            break
+                        (frame_len,) = struct.unpack("<I", hdr)
+                        body = srv_fp.read(frame_len)
+                        if not body or len(body) < frame_len:
+                            break
+                        msg = json.loads(body.decode("utf-8"))
+                        frames_seen.append(msg)
+                        rid = msg.get("requestId")
+                        res_payload = (
+                            {"clientId": "audit-ipc-client-415", "ok": True}
+                            if msg.get("method") == "initialize"
+                            else {"ok": True}
+                        )
+                        resp_bytes = json.dumps(
+                            {"type": "response", "requestId": rid, "result": res_payload},
+                            ensure_ascii=False,
+                        ).encode("utf-8")
+                        srv_fp.write(struct.pack("<I", len(resp_bytes)) + resp_bytes)
+                        srv_fp.flush()
+                finally:
+                    for obj_s in (srv_fp, s_srv):
+                        try:
+                            obj_s.close()
+                        except Exception:
+                            pass
+
+            th_s = threading.Thread(target=_posix_worker, daemon=True)
+            th_s.start()
+            return None, _posix_opener, frames_seen, th_s
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            fake_runner = td_path / "fake_codex_runner.py"
+            fake_runner.write_text(fake_codex_py_source, encoding="utf-8", newline="\n")
+
+            # =========================================================================
+            # Test B: MCP `notifications/cancelled` Real Subprocess Stdio Interrupt (<1.5s)
+            # =========================================================================
+            pid_file_b = td_path / "fake_codex_b.pid"
+            env_b, paths_b = _make_sandbox_env(
+                td_path / "sb_b",
+                extra={
+                    "CODEX_AGY_CLIENT": "antigravity",
+                    "CODEX_AGY_NO_AUTO_BOOTSTRAP": "1",
+                    "CODEX_CLI_PATH": str(fake_runner),
+                    "FAKE_CODEX_PID_FILE": str(pid_file_b),
+                    "FAKE_CODEX_TID": "019c0415-1111-7222-8333-444444440415",
+                },
+            )
+            ws_b = str(paths_b["workspace"])
+            b_agy_cid = "bbbb0415-1111-4222-8333-444444440415"
+
+            proc_b = subprocess.Popen(
+                [sys.executable, "-B", "-u", str(SERVER_PY)],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=env_b,
+                cwd=str(REPO_ROOT),
+            )
+            assert proc_b.stdin is not None and proc_b.stdout is not None and proc_b.stderr is not None
+
+            resp_lock_b = threading.Lock()
+            resp_cv_b = threading.Condition(resp_lock_b)
+            responses_b: dict[Any, tuple[float, dict[str, Any]]] = {}
+            write_lock_b = threading.Lock()
+
+            def _reader_b() -> None:
+                assert proc_b.stdout is not None
+                for raw_ln in proc_b.stdout:
+                    s_ln = raw_ln.strip()
+                    if not s_ln:
+                        continue
+                    ts_now = time.perf_counter()
+                    parsed_ln = json.loads(s_ln)
+                    with resp_cv_b:
+                        responses_b[parsed_ln.get("id")] = (ts_now, parsed_ln)
+                        resp_cv_b.notify_all()
+
+            def _stderr_b() -> None:
+                assert proc_b.stderr is not None
+                for _ in proc_b.stderr:
+                    pass
+
+            th_rb = threading.Thread(target=_reader_b, daemon=True)
+            th_eb = threading.Thread(target=_stderr_b, daemon=True)
+            th_rb.start()
+            th_eb.start()
+
+            def _send_b(msg_obj: dict[str, Any]) -> float:
+                raw_out = json.dumps(msg_obj, ensure_ascii=False) + "\n"
+                with write_lock_b:
+                    assert proc_b.stdin is not None
+                    t_s = time.perf_counter()
+                    proc_b.stdin.write(raw_out)
+                    proc_b.stdin.flush()
+                    return t_s
+
+            def _wait_b(ids_want: list[Any], timeout_s: float = 10.0) -> None:
+                dl = time.perf_counter() + timeout_s
+                with resp_cv_b:
+                    while not all(i_w in responses_b for i_w in ids_want):
+                        rem = dl - time.perf_counter()
+                        if rem <= 0:
+                            self.fail(f"Test B timed out waiting for {ids_want}; got {list(responses_b.keys())}")
+                        resp_cv_b.wait(timeout=min(rem, 0.05))
+
+            # Load module in-process inside isolated sandbox env
+            env, paths = _make_sandbox_env(
+                td_path / "sb_main",
+                extra={
+                    "CODEX_AGY_CLIENT": "antigravity",
+                    "CODEX_AGY_NO_AUTO_BOOTSTRAP": "1",
+                    "CODEX_CLI_PATH": str(fake_runner),
+                },
+            )
+            prev_env = {
+                k: os.environ.get(k)
+                for k in set(env.keys()) | {"FAKE_CODEX_PID_FILE", "FAKE_CODEX_TID", "CODEX_IPC_PIPE"}
+            }
+            try:
+                os.environ.update(env)
+                spec = importlib.util.spec_from_file_location("bridge_srv_v415_test10", str(SERVER_PY))
+                assert spec and spec.loader
+                srv = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(srv)
+                srv._sync_runtime_paths_from_env()
+                self.assertEqual(srv.SERVER_VERSION, "4.1.5")
+                self.assertEqual(srv.BRIDGE_SCHEMA_VERSION, 415)
+
+                try:
+                    _send_b(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 0,
+                            "method": "initialize",
+                            "params": {"protocolVersion": "2025-03-26", "capabilities": {}},
+                        }
+                    )
+                    _send_b(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 10,
+                            "method": "tools/call",
+                            "params": {
+                                "name": "app_set_route_mode",
+                                "arguments": {
+                                    "action": "set",
+                                    "mode": "chatgpt",
+                                    "agy_conversation_id": b_agy_cid,
+                                    "cwd": ws_b,
+                                },
+                            },
+                        }
+                    )
+                    _send_b(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 11,
+                            "method": "tools/call",
+                            "params": {"name": "chatgpt_router_panel", "arguments": {"cwd": ws_b}},
+                        }
+                    )
+                    _wait_b([0, 10, 11], timeout_s=10.0)
+                    self.assertEqual(responses_b[0][1]["result"]["serverInfo"]["version"], "4.1.5")
+
+                    _send_b(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 1,
+                            "method": "tools/call",
+                            "params": {
+                                "name": "codex_run",
+                                "arguments": {
+                                    "cwd": ws_b,
+                                    "prompt": "sleep 30s until notifications/cancelled",
+                                    "agy_conversation_id": b_agy_cid,
+                                    "timeout_seconds": 30,
+                                },
+                            },
+                        }
+                    )
+
+                    dl_pid_b = time.perf_counter() + 6.0
+                    child_pid_b = 0
+                    while time.perf_counter() < dl_pid_b:
+                        if pid_file_b.exists():
+                            raw_pb = pid_file_b.read_text(encoding="utf-8").strip()
+                            if raw_pb.isdigit():
+                                child_pid_b = int(raw_pb)
+                                break
+                        time.sleep(0.01)
+                    self.assertGreater(child_pid_b, 0, "Fake codex child PID file did not appear")
+                    self.assertTrue(srv._is_pid_alive(child_pid_b))
+
+                    t_cancel_b = _send_b(
+                        {
+                            "jsonrpc": "2.0",
+                            "method": "notifications/cancelled",
+                            "params": {"requestId": 1},
+                        }
+                    )
+                    t_panel_b = _send_b(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 2,
+                            "method": "tools/call",
+                            "params": {"name": "chatgpt_router_panel", "arguments": {"cwd": ws_b}},
+                        }
+                    )
+                    _wait_b([2, 1], timeout_s=5.0)
+
+                    panel_lat_ms = (responses_b[2][0] - t_panel_b) * 1000.0
+                    abort_lat_s = responses_b[1][0] - t_cancel_b
+                    self.assertLess(panel_lat_ms, 100.0, f"Concurrent chatgpt_router_panel took {panel_lat_ms:.2f}ms")
+                    self.assertLess(abort_lat_s, 1.5, f"notifications/cancelled abort took {abort_lat_s:.3f}s")
+
+                    r1_res = responses_b[1][1]["result"]
+                    r1_json = json.loads(r1_res["content"][0]["text"])
+                    self.assertEqual(r1_json.get("status"), "aborted")
+                    self.assertTrue(r1_json.get("aborted"))
+                    for _ in range(20):
+                        if not srv._is_pid_alive(child_pid_b):
+                            break
+                        time.sleep(0.02)
+                    self.assertFalse(srv._is_pid_alive(child_pid_b), "Fake codex child PID survived notifications/cancelled!")
+                finally:
+                    if proc_b.stdin is not None:
+                        try:
+                            proc_b.stdin.close()
+                        except Exception:
+                            pass
+                    try:
+                        proc_b.wait(timeout=3.0)
+                    except Exception:
+                        proc_b.kill()
+                        proc_b.wait(timeout=2.0)
+                    for st_b in (proc_b.stdout, proc_b.stderr):
+                        if st_b is not None:
+                            try:
+                                st_b.close()
+                            except Exception:
+                                pass
+                    th_rb.join(timeout=2.0)
+                    th_eb.join(timeout=2.0)
+
+                # =========================================================================
+                # Shared Mock LS HTTP Server for Test A, Test C, and Test D
+                # =========================================================================
+                ws_dir = paths["workspace"] / "optics_fork_415"
+                ws_dir.mkdir(parents=True, exist_ok=True)
+                ws_str = str(ws_dir)
+                codex_home = paths["codex_home"]
+                sess_dir = codex_home / "sessions" / "2026" / "12" / "07"
+                sess_dir.mkdir(parents=True, exist_ok=True)
+                for d_p in (srv.AGY_CONVERSATIONS_DIR, srv.AGY_BRAIN_DIR, srv.AGY_ANNOTATIONS_DIR, srv.AGY_PROJECTS_DIR):
+                    d_p.mkdir(parents=True, exist_ok=True)
+
+                sum_init = sqlite3.connect(str(srv.AGY_SUMMARIES_DB), timeout=5.0)
+                try:
+                    srv._ensure_agy_summaries_db_schema(sum_init)
+                    sum_init.commit()
+                finally:
+                    sum_init.close()
+
+                s5_init = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                try:
+                    s5_init.execute(
+                        "CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT, created_at INTEGER, updated_at INTEGER, "
+                        "source TEXT, thread_source TEXT, model_provider TEXT, cwd TEXT, title TEXT, name TEXT, "
+                        "first_user_message TEXT, preview TEXT, tokens_used INTEGER, archived INTEGER, has_user_event INTEGER, "
+                        "originator TEXT, model TEXT, reasoning_effort TEXT, git_branch TEXT)"
+                    )
+                    s5_init.commit()
+                finally:
+                    s5_init.close()
+
+                ls_lock = threading.Lock()
+                ls_ram_steps: dict[str, list[dict[str, Any]]] = {}
+                ls_run_states: dict[str, str] = {}
+                ls_summaries: dict[str, dict[str, Any]] = {}
+
+                class _FakeLs415Handler(http.server.BaseHTTPRequestHandler):
+                    def log_message(self, fmt: str, *args: Any) -> None:
+                        return
+
+                    def do_POST(self) -> None:
+                        n_len = int(self.headers.get("Content-Length") or "0")
+                        raw_b = self.rfile.read(n_len).decode("utf-8", errors="replace") if n_len > 0 else "{}"
+                        pay = json.loads(raw_b) if raw_b.strip() else {}
+                        m_name = self.path.rsplit("/", 1)[-1]
+                        out_obj: dict[str, Any] = {}
+                        with ls_lock:
+                            if m_name == "GetCascadeTrajectorySteps":
+                                cid = str(pay.get("cascadeId") or "")
+                                out_obj = {"steps": list(ls_ram_steps.get(cid, []))}
+                            elif m_name == "GetAllCascadeTrajectories":
+                                out_obj = {"trajectorySummaries": dict(ls_summaries)}
+                            elif m_name == "DeleteCascadeTrajectory":
+                                cid = str(pay.get("cascadeId") or "")
+                                ls_ram_steps.pop(cid, None)
+                                ls_summaries.pop(cid, None)
+                                if srv.AGY_SUMMARIES_DB.exists():
+                                    dcon = sqlite3.connect(str(srv.AGY_SUMMARIES_DB), timeout=5.0)
+                                    try:
+                                        dcon.execute("DELETE FROM conversation_summaries WHERE conversation_id = ?", (cid,))
+                                        dcon.execute("DELETE FROM conversations_fts WHERE conversation_id = ?", (cid,))
+                                        dcon.execute("DELETE FROM conversation_parents WHERE conversation_id = ?", (cid,))
+                                        dcon.commit()
+                                    finally:
+                                        dcon.close()
+                                (srv.AGY_CONVERSATIONS_DIR / f"{cid}.db").unlink(missing_ok=True)
+                                (srv.AGY_ANNOTATIONS_DIR / f"{cid}.pbtxt").unlink(missing_ok=True)
+                                shutil.rmtree(srv.AGY_BRAIN_DIR / cid, ignore_errors=True)
+                            elif m_name == "LoadTrajectory":
+                                cid = str(pay.get("cascadeId") or "")
+                                cdb = srv.AGY_CONVERSATIONS_DIR / f"{cid}.db"
+                                cnt = 0
+                                if cdb.exists():
+                                    rcon = sqlite3.connect(str(cdb), timeout=5.0)
+                                    try:
+                                        cnt = int(rcon.execute("SELECT COUNT(*) FROM steps").fetchone()[0])
+                                    finally:
+                                        rcon.close()
+                                ls_ram_steps[cid] = [{"stepIndex": idx} for idx in range(cnt)]
+                                ls_summaries[cid] = {"stepCount": cnt, "status": "CASCADE_RUN_STATUS_IDLE"}
+                            elif m_name == "JetboxWriteSummary":
+                                cid = str(pay.get("cascadeId") or "")
+                                if isinstance(pay.get("summary"), dict):
+                                    ls_summaries[cid] = dict(pay["summary"])
+                            elif m_name == "GetConversation":
+                                cid = str(pay.get("conversationId") or "")
+                                out_obj = {
+                                    "conversation": {"id": cid},
+                                    "state": {"runState": ls_run_states.get(cid, "RUN_STATE_IDLE")},
+                                }
+
+                        resp_raw = json.dumps(out_obj, ensure_ascii=False).encode("utf-8")
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(resp_raw)))
+                        self.end_headers()
+                        self.wfile.write(resp_raw)
+
+                httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _FakeLs415Handler)
+                ls_addr = f"127.0.0.1:{httpd.server_address[1]}"
+                ls_tok = "fake-ls-csrf-415"
+                srv_th = threading.Thread(target=httpd.serve_forever, daemon=True)
+                srv_th.start()
+                os.environ["ANTIGRAVITY_LS_ADDRESS"] = ls_addr
+                os.environ["ANTIGRAVITY_CSRF_TOKEN"] = ls_tok
+
+                try:
+                    con = srv.init_bridge_db()
+                    try:
+                        self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 415)
+
+                        # =========================================================================
+                        # Test A: Crime-Scene Reproduction — Chunked Fork (264 steps, fork_base_c_idx=7,
+                        #         3 chunk files with 8 turns) + Aborted Turn + Unloaded LS RAM
+                        # =========================================================================
+                        proj_id = "11110415-2222-4333-8444-555555550415"
+                        parent_agy_cid = "22220415-2222-4333-8444-555555550415"
+                        side_agy_cid = "33330415-2222-4333-8444-555555550415"
+                        fork_agy_cid = "44440415-2222-4333-8444-555555550415"
+                        parent_codex_tid = "019a0415-2222-7333-8444-555555550415"
+                        fork_codex_tid = "019b0415-2222-7333-8444-555555550415"
+                        fork_title = "v4.4-光学波前像差校准与分支恢复研究"
+
+                        (srv.AGY_PROJECTS_DIR / f"{proj_id}.json").write_text(
+                            json.dumps({"id": proj_id, "workspacePaths": [ws_str]}),
+                            encoding="utf-8",
+                        )
+                        (srv.AGY_ANNOTATIONS_DIR / f"{fork_agy_cid}.pbtxt").write_text(
+                            f'last_user_view_time {{ seconds: 1733530000 }}\ntitle: "{fork_title}"\n',
+                            encoding="utf-8",
+                        )
+                        (srv.AGY_ANNOTATIONS_DIR / "ffffffff-0415-4000-8000-000000000001.pbtxt").write_text(
+                            "last_user_view_time { seconds: 1733599999 }\n",
+                            encoding="utf-8",
+                        )
+
+                        # Build forked `<fork_agy_cid>.db` with 264 steps (0..263), parent_references, gen_metadata, executor_metadata
+                        turn_step_starts = [0, 36, 72, 108, 144, 180, 216, 262]
+                        turn_qa_pairs = [
+                            (f"Forked Optics Turn Q{i + 1}", f"Forked Optics Turn A{i + 1}")
+                            for i in range(8)
+                        ]
+                        fork_db_path = srv.AGY_CONVERSATIONS_DIR / f"{fork_agy_cid}.db"
+                        fdb = sqlite3.connect(str(fork_db_path), timeout=5.0)
+                        try:
+                            srv._ensure_agy_conv_db_schema(fdb)
+                            fdb.execute(
+                                "INSERT INTO trajectory_meta (trajectory_id, cascade_id, trajectory_type, source) VALUES (?, ?, 4, 1)",
+                                ("traj-fork-415", fork_agy_cid),
+                            )
+                            pref_0 = (
+                                srv._pb_field(1, 2, "traj-parent-415")
+                                + srv._pb_field(2, 0, 217)
+                                + srv._pb_field(3, 0, 4)
+                                + srv._pb_field(6, 2, parent_agy_cid)
+                            )
+                            pref_1 = (
+                                srv._pb_field(1, 2, "traj-side-415")
+                                + srv._pb_field(2, 0, 261)
+                                + srv._pb_field(3, 0, 22)
+                                + srv._pb_field(6, 2, side_agy_cid)
+                            )
+                            fdb.execute(
+                                "INSERT INTO parent_references (idx, data) VALUES (0, ?), (1, ?)",
+                                (pref_0, pref_1),
+                            )
+                            fdb.execute("INSERT INTO gen_metadata (idx, data) VALUES (0, ?)", (b"gen-meta-keep-415",))
+                            fdb.execute("INSERT INTO executor_metadata (idx, data) VALUES (0, ?)", (b"exec-meta-keep-415",))
+
+                            qa_by_u_step = {turn_step_starts[i]: (i + 1, turn_qa_pairs[i][0], turn_qa_pairs[i][1]) for i in range(8)}
+                            step_rows_insert: list[tuple[Any, ...]] = []
+                            s_cursor = 0
+                            while s_cursor < 264:
+                                if s_cursor in qa_by_u_step:
+                                    t_num, q_s, a_s = qa_by_u_step[s_cursor]
+                                    # Turns 1..3 carry inherited parent codex_mirror_<parent_tid8>_* tags; turns 4..8 are native
+                                    eid_s = (
+                                        f"codex_mirror_{parent_codex_tid[:8]}_t{t_num}"
+                                        if t_num <= 3
+                                        else f"native_exec_415_{t_num}"
+                                    )
+                                    m_u, p_u = srv._build_agy_user_input_step(
+                                        1733530000 + s_cursor,
+                                        eid_s,
+                                        "traj-fork-415",
+                                        s_cursor,
+                                        fork_agy_cid,
+                                        q_s,
+                                        f"cm-415-{s_cursor}",
+                                    )
+                                    m_a, p_a = srv._build_agy_planner_response_step(
+                                        1733530001 + s_cursor,
+                                        eid_s,
+                                        "traj-fork-415",
+                                        s_cursor + 1,
+                                        fork_agy_cid,
+                                        a_s,
+                                    )
+                                    step_rows_insert.append((s_cursor, 14, 3, 0, m_u, p_u, 0))
+                                    step_rows_insert.append((s_cursor + 1, 15, 3, 0, m_a, p_a, 0))
+                                    s_cursor += 2
+                                else:
+                                    m_pad = srv._pb_field(1, 2, srv._pb_field(1, 0, 1733530000 + s_cursor)) + srv._pb_field(
+                                        12, 2, f"native_tool_pad_{s_cursor}"
+                                    )
+                                    step_rows_insert.append((s_cursor, 21, 3, 0, m_pad, b"", 0))
+                                    s_cursor += 1
+
+                            self.assertEqual(len(step_rows_insert), 264)
+                            fdb.executemany(
+                                "INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) "
+                                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                                step_rows_insert,
+                            )
+                            fdb.commit()
+                        finally:
+                            fdb.close()
+
+                        # Seed conversation_summaries with step_count = 264
+                        _, enc_ws_uri, _ = srv._cwd_to_agy_workspace_uris(ws_str)
+                        scon_a = sqlite3.connect(str(srv.AGY_SUMMARIES_DB), timeout=5.0)
+                        try:
+                            scon_a.execute(
+                                "INSERT INTO conversation_summaries (conversation_id, title, preview, step_count, "
+                                "last_modified_time, workspace_uris, status, project_id, last_user_input_time, "
+                                "last_user_input_step_index, app_data_dir, raw_summary) "
+                                "VALUES (?, ?, ?, 264, '2026-12-07T08:00:00Z', ?, 'CASCADE_RUN_STATUS_IDLE', ?, "
+                                "'2026-12-07T08:00:00Z', 262, 'antigravity', ?)",
+                                (
+                                    fork_agy_cid,
+                                    fork_title,
+                                    turn_qa_pairs[-1][0],
+                                    json.dumps([enc_ws_uri]),
+                                    proj_id,
+                                    srv._pb_field(1, 2, fork_title),
+                                ),
+                            )
+                            scon_a.commit()
+                        finally:
+                            scon_a.close()
+                        srv._invalidate_agy_state_cache(fork_agy_cid, bump_ls=True)
+
+                        # Write 3 rotated chunk files under logs/chunks/transcript/00000000..00000002.jsonl (8 completed turns)
+                        fork_logs = srv.AGY_BRAIN_DIR / fork_agy_cid / ".system_generated" / "logs"
+                        chunks_t_dir = fork_logs / "chunks" / "transcript"
+                        chunks_t_dir.mkdir(parents=True, exist_ok=True)
+                        chunk_groups = [(0, [0, 1, 2]), (1, [3, 4, 5]), (2, [6, 7])]
+                        chunk_hashes_before: dict[str, str] = {}
+                        for chk_idx, t_indices in chunk_groups:
+                            chk_lines: list[str] = []
+                            for ti in t_indices:
+                                u_s = turn_step_starts[ti]
+                                q_s, a_s = turn_qa_pairs[ti]
+                                chk_lines.append(
+                                    json.dumps(
+                                        {
+                                            "step_index": u_s,
+                                            "created_at": f"2026-12-07T07:{10 + ti:02d}:00Z",
+                                            "source": "USER_EXPLICIT",
+                                            "type": "USER_INPUT",
+                                            "content": f"<USER_REQUEST>\n{q_s}\n</USER_REQUEST>",
+                                        },
+                                        ensure_ascii=False,
+                                    )
+                                )
+                                chk_lines.append(
+                                    json.dumps(
+                                        {
+                                            "step_index": u_s + 1,
+                                            "created_at": f"2026-12-07T07:{10 + ti:02d}:05Z",
+                                            "source": "MODEL",
+                                            "type": "PLANNER_RESPONSE",
+                                            "content": a_s,
+                                        },
+                                        ensure_ascii=False,
+                                    )
+                                )
+                            cf_path = chunks_t_dir / f"{chk_idx:08d}.jsonl"
+                            cf_path.write_text("\n".join(chk_lines) + "\n", encoding="utf-8")
+                            chunk_hashes_before[cf_path.name] = hashlib.sha256(cf_path.read_bytes()).hexdigest()
+
+                        # Build forked Codex rollout with 7 pre-fork completed turns + 1 latest `turn_aborted` turn
+                        fork_rp = sess_dir / f"rollout-2026-12-07T08-00-00-{fork_codex_tid}.jsonl"
+                        ro_lines = [
+                            json.dumps(
+                                {
+                                    "timestamp": "2026-12-07T08:00:00Z",
+                                    "ordinal": 0,
+                                    "type": "session_meta",
+                                    "payload": {
+                                        "id": fork_codex_tid,
+                                        "forked_from_id": parent_codex_tid,
+                                        "cwd": ws_str,
+                                        "source": "vscode",
+                                        "thread_source": "user",
+                                    },
+                                }
+                            )
+                        ]
+                        for ti in range(7):
+                            ord_base = (ti + 1) * 10
+                            q_s, a_s = turn_qa_pairs[ti]
+                            ro_lines.append(
+                                json.dumps(
+                                    {
+                                        "timestamp": f"2026-12-07T07:{10 + ti:02d}:00Z",
+                                        "ordinal": ord_base,
+                                        "type": "event_msg",
+                                        "payload": {
+                                            "type": "item_completed",
+                                            "thread_id": fork_codex_tid,
+                                            "turn_id": f"pre_fork_t{ti + 1}",
+                                            "item": {
+                                                "type": "UserMessage",
+                                                "id": f"u_{ti + 1}",
+                                                "content": [{"type": "text", "text": q_s}],
+                                            },
+                                        },
+                                    },
+                                    ensure_ascii=False,
+                                )
+                            )
+                            ro_lines.append(
+                                json.dumps(
+                                    {
+                                        "timestamp": f"2026-12-07T07:{10 + ti:02d}:05Z",
+                                        "ordinal": ord_base + 1,
+                                        "type": "event_msg",
+                                        "payload": {
+                                            "type": "task_complete",
+                                            "turn_id": f"pre_fork_t{ti + 1}",
+                                            "last_agent_message": a_s,
+                                        },
+                                    },
+                                    ensure_ascii=False,
+                                )
+                            )
+                        ro_lines.extend(
+                            [
+                                json.dumps(
+                                    {
+                                        "timestamp": "2026-12-07T08:05:00Z",
+                                        "ordinal": 90,
+                                        "type": "event_msg",
+                                        "payload": {"type": "task_started", "turn_id": "turn_aborted_8"},
+                                    }
+                                ),
+                                json.dumps(
+                                    {
+                                        "timestamp": "2026-12-07T08:05:00Z",
+                                        "ordinal": 91,
+                                        "type": "event_msg",
+                                        "payload": {
+                                            "type": "item_completed",
+                                            "thread_id": fork_codex_tid,
+                                            "turn_id": "turn_aborted_8",
+                                            "item": {
+                                                "type": "UserMessage",
+                                                "id": "u_aborted_8",
+                                                "content": [{"type": "text", "text": "/chatgpt aborted benchmark prompt"}],
+                                            },
+                                        },
+                                    }
+                                ),
+                                json.dumps(
+                                    {
+                                        "timestamp": "2026-12-07T08:05:02Z",
+                                        "ordinal": 92,
+                                        "type": "event_msg",
+                                        "payload": {"type": "turn_aborted", "turn_id": "turn_aborted_8", "reason": "interrupted"},
+                                    }
+                                ),
+                            ]
+                        )
+                        fork_rp.write_text("\n".join(ro_lines) + "\n", encoding="utf-8")
+
+                        s5_a = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                        try:
+                            s5_a.execute(
+                                "INSERT INTO threads VALUES (?, ?, 1733530000, 1733530302, 'vscode', 'user', 'openai', ?, ?, ?, "
+                                "'Forked Optics Turn Q1', 'Forked Optics Turn Q1', 200, 0, 1, 'Codex Desktop', 'gpt-5.4', 'high', 'main')",
+                                (fork_codex_tid, str(fork_rp), ws_str, fork_title, fork_title),
+                            )
+                            s5_a.commit()
+                        finally:
+                            s5_a.close()
+                        srv._invalidate_codex_state_cache(fork_codex_tid)
+
+                        ws_norm = srv.normalize_path(ws_str)
+                        con.execute(
+                            "INSERT INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, "
+                            "title, seed_mode, lifecycle_state, synced_source_updated_at, created_at, updated_at) "
+                            "VALUES (?, ?, ?, ?, ?, 'turns', 'active', 1, 1, 1)",
+                            (fork_codex_tid, ws_norm, proj_id, fork_agy_cid, fork_title),
+                        )
+                        srv.upsert_binding(con, ws_str, fork_codex_tid, fork_agy_cid, title=fork_title)
+                        con.execute(
+                            "INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) "
+                            "VALUES ('agy_fork_base_codex_idx', ?, ?, 7, ?)",
+                            (fork_agy_cid, fork_codex_tid, srv.now_ts()),
+                        )
+                        con.execute(
+                            "INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) "
+                            "VALUES ('agy_ls_step_hwm', ?, 'hwm', 264, ?)",
+                            (fork_agy_cid, srv.now_ts()),
+                        )
+                        con.commit()
+
+                        # Verify `ingest_codex_thread_turns` NEVER sets `codex_revert_state.total_turns = 1` on `turn_aborted`!
+                        c_ing = srv.ingest_codex_thread_turns(con, fork_codex_tid, ws_str, force=True, export_transcript=False)
+                        self.assertEqual(c_ing["total_turns"], 7)
+                        rev_chk = con.execute(
+                            "SELECT total_turns FROM source_versions WHERE source_client = 'codex_revert_state' AND session_id = ?",
+                            (fork_codex_tid,),
+                        ).fetchone()
+                        self.assertEqual(int(rev_chk["total_turns"]) if rev_chk else 0, 0)
+
+                        # Exercise BOTH tail states: (1) empty 0-byte rotated tail, and (2) 1-incomplete-turn interrupted tail
+                        tail_tpath = fork_logs / "transcript.jsonl"
+                        for tail_case in ("empty_tail", "incomplete_turn_tail"):
+                            if tail_case == "empty_tail":
+                                tail_tpath.write_text("", encoding="utf-8")
+                            else:
+                                tail_tpath.write_text(
+                                    json.dumps(
+                                        {
+                                            "step_index": 264,
+                                            "created_at": "2026-12-07T08:05:00Z",
+                                            "source": "USER_EXPLICIT",
+                                            "type": "USER_INPUT",
+                                            "content": "<USER_REQUEST>\n/chatgpt aborted benchmark prompt\n</USER_REQUEST>",
+                                        },
+                                        ensure_ascii=False,
+                                    )
+                                    + "\n",
+                                    encoding="utf-8",
+                                )
+
+                            # Artificially force `codex_revert_state = 1` to stress-test `sync_codex_turns_to_agy_conversation`
+                            con.execute(
+                                "INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) "
+                                "VALUES ('codex_revert_state', ?, ?, 1, ?)",
+                                (
+                                    fork_codex_tid,
+                                    json.dumps({"reverted_turn_ids": ["turn_aborted_8"], "latest_revert_ts": 1733558702}),
+                                    srv.now_ts(),
+                                ),
+                            )
+                            con.commit()
+
+                            ing_a = srv.ingest_agy_transcript_turns(con, fork_agy_cid, ws_str, force=True)
+                            self.assertGreaterEqual(ing_a["total_turns"], 8, f"{tail_case}: {ing_a}")
+
+                            rec_a = srv.reconcile_agy_rollback_to_codex(
+                                con, ws_str, fork_codex_tid, fork_agy_cid, ls_addr=ls_addr, csrf_token=ls_tok
+                            )
+                            self.assertFalse(rec_a.get("reverted"), f"{tail_case} falsely reverted on unloaded LS RAM: {rec_a}")
+
+                            sync_a = srv.sync_codex_turns_to_agy_conversation(
+                                con,
+                                ws_str,
+                                fork_codex_tid,
+                                agy_conversation_id=fork_agy_cid,
+                                ls_addr=ls_addr,
+                                csrf_token=ls_tok,
+                                project_id=proj_id,
+                                preferred_title=fork_title,
+                            )
+                            self.assertTrue(sync_a["ok"], f"{tail_case}: {sync_a}")
+
+                            # Assert ZERO steps wiped (>= 264), parent_references & metadata 100% preserved
+                            fdb_chk = sqlite3.connect(str(fork_db_path), timeout=5.0)
+                            try:
+                                step_cnt_after = int(fdb_chk.execute("SELECT COUNT(*) FROM steps").fetchone()[0])
+                                prefs_after = fdb_chk.execute("SELECT idx, data FROM parent_references ORDER BY idx ASC").fetchall()
+                                gen_after = fdb_chk.execute("SELECT data FROM gen_metadata WHERE idx = 0").fetchone()
+                                exec_after = fdb_chk.execute("SELECT data FROM executor_metadata WHERE idx = 0").fetchone()
+                            finally:
+                                fdb_chk.close()
+                            self.assertGreaterEqual(step_cnt_after, 264, f"{tail_case}: steps wiped to {step_cnt_after}!")
+                            self.assertEqual(step_cnt_after, 264)
+                            self.assertEqual([(int(r[0]), bytes(r[1])) for r in prefs_after], [(0, pref_0), (1, pref_1)])
+                            self.assertEqual(bytes(gen_after[0]), b"gen-meta-keep-415")
+                            self.assertEqual(bytes(exec_after[0]), b"exec-meta-keep-415")
+
+                            # Assert all 3 chunk files are 100% untouched byte-for-byte
+                            for cf_name, exp_sha in chunk_hashes_before.items():
+                                cur_sha = hashlib.sha256((chunks_t_dir / cf_name).read_bytes()).hexdigest()
+                                self.assertEqual(cur_sha, exp_sha, f"{tail_case}: chunk file {cf_name} was modified!")
+
+                            # Assert conversation_turn_ledger retains all 8 completed Antigravity turns
+                            completed_led = con.execute(
+                                "SELECT turn_index, user_text, assistant_text FROM conversation_turn_ledger "
+                                "WHERE source_client = 'antigravity' AND session_id = ? AND TRIM(assistant_text) != '' "
+                                "ORDER BY turn_index ASC",
+                                (fork_agy_cid,),
+                            ).fetchall()
+                            self.assertEqual(len(completed_led), 8, f"{tail_case}: {[dict(r) for r in completed_led]}")
+                            self.assertEqual(
+                                [(r["user_text"], r["assistant_text"]) for r in completed_led],
+                                turn_qa_pairs,
+                            )
+
+                            # Assert conversation_summaries.step_count >= 264
+                            scon_chk = sqlite3.connect(str(srv.AGY_SUMMARIES_DB), timeout=5.0)
+                            try:
+                                sum_sc = int(
+                                    scon_chk.execute(
+                                        "SELECT step_count FROM conversation_summaries WHERE conversation_id = ?",
+                                        (fork_agy_cid,),
+                                    ).fetchone()[0]
+                                )
+                            finally:
+                                scon_chk.close()
+                            self.assertGreaterEqual(sum_sc, 264, f"{tail_case}: summary step_count dropped to {sum_sc}")
+
+                        # =========================================================================
+                        # Test C: `--agy-hook stop` Cross-Process Interrupt (<1.5s) + Mock `codex-ipc`
+                        #         4-byte `<I` Framing (`initialize` v0, `clear-queued` v1, `interrupt-turn` v4 & v3)
+                        # =========================================================================
+                        c_agy_cid = "cccc0415-2222-4333-8444-555555550415"
+                        c_codex_tid = "019d0415-2222-7333-8444-555555550415"
+                        pid_file_c = td_path / "fake_codex_c.pid"
+                        os.environ["FAKE_CODEX_PID_FILE"] = str(pid_file_c)
+                        os.environ["FAKE_CODEX_TID"] = c_codex_tid
+                        srv.set_conversation_route_mode(con, c_agy_cid, "chatgpt", workspace=ws_str)
+                        srv.upsert_binding(con, ws_str, c_codex_tid, c_agy_cid, title="Hook Stop Test")
+
+                        exec_res_box_c: dict[str, Any] = {}
+
+                        def _exec_worker_c() -> None:
+                            c_con = srv.init_bridge_db()
+                            try:
+                                exec_res_box_c["res"] = srv.run_codex_exec(
+                                    cwd=ws_str,
+                                    prompt="long exec interrupted by --agy-hook stop",
+                                    agy_conversation_id=c_agy_cid,
+                                    thread_id=c_codex_tid,
+                                    timeout_seconds=30,
+                                    bridge_con=c_con,
+                                )
+                            finally:
+                                c_con.close()
+
+                        th_exec_c = threading.Thread(target=_exec_worker_c, daemon=True)
+                        th_exec_c.start()
+
+                        dl_pid_c = time.perf_counter() + 6.0
+                        child_pid_c = 0
+                        while time.perf_counter() < dl_pid_c:
+                            if pid_file_c.exists():
+                                raw_pc = pid_file_c.read_text(encoding="utf-8").strip()
+                                if raw_pc.isdigit():
+                                    child_pid_c = int(raw_pc)
+                                    break
+                            time.sleep(0.01)
+                        self.assertGreater(child_pid_c, 0)
+                        self.assertTrue(srv._is_pid_alive(child_pid_c))
+                        for _ in range(30):
+                            if srv._find_active_codex_exec_pids(con, agy_id=c_agy_cid, codex_tid=c_codex_tid):
+                                break
+                            time.sleep(0.01)
+                        self.assertTrue(srv._find_active_codex_exec_pids(con, agy_id=c_agy_cid, codex_tid=c_codex_tid))
+
+                        env_hook_c = dict(env)
+                        env_hook_c["ANTIGRAVITY_LS_ADDRESS"] = ls_addr
+                        env_hook_c["ANTIGRAVITY_CSRF_TOKEN"] = ls_tok
+                        t_stop_c0 = time.perf_counter()
+                        cp_stop_c = subprocess.run(
+                            [sys.executable, "-B", "-u", str(SERVER_PY), "--agy-hook", "stop"],
+                            input=json.dumps({"conversationId": c_agy_cid, "workspacePaths": [ws_str]}),
+                            capture_output=True,
+                            text=True,
+                            encoding="utf-8",
+                            env=env_hook_c,
+                            timeout=10,
+                        )
+                        th_exec_c.join(timeout=3.0)
+                        dt_stop_c = time.perf_counter() - t_stop_c0
+
+                        self.assertEqual(cp_stop_c.returncode, 0, cp_stop_c.stderr)
+                        self.assertEqual(json.loads(cp_stop_c.stdout.strip()), {})
+                        self.assertLess(dt_stop_c, 1.5, f"--agy-hook stop interrupt took {dt_stop_c:.3f}s")
+                        self.assertFalse(srv._is_pid_alive(child_pid_c), "Child PID survived --agy-hook stop!")
+                        self.assertEqual(exec_res_box_c["res"]["status"], "aborted")
+                        self.assertTrue(exec_res_box_c["res"]["aborted"])
+
+                        sig_row_c = con.execute(
+                            "SELECT source_marker FROM source_versions WHERE source_client = 'agy_cancel_signal' AND session_id = ?",
+                            (c_agy_cid,),
+                        ).fetchone()
+                        self.assertIsNotNone(sig_row_c, "Expected agy_cancel_signal row written by --agy-hook stop")
+
+                        # Test C2: `_interrupt_codex_desktop_turn_ipc` exact 4-byte `<I` framing (v4 + v3, and v3-only)
+                        ipc_tid = "019e0415-2222-7333-8444-555555550415"
+                        pipe_c1, opener_c1, frames_c1, th_ipc_c1 = _start_mock_ipc_endpoint()
+                        if pipe_c1:
+                            os.environ["CODEX_IPC_PIPE"] = pipe_c1
+                        try:
+                            ipc_out_1 = srv._interrupt_codex_desktop_turn_ipc(
+                                ipc_tid,
+                                expected_turn_id="turn-exp-415",
+                                bridge_con=con,
+                                ipc_stream_opener=opener_c1,
+                            )
+                        finally:
+                            os.environ.pop("CODEX_IPC_PIPE", None)
+                        th_ipc_c1.join(timeout=2.0)
+
+                        self.assertTrue(ipc_out_1["ok"], ipc_out_1)
+                        self.assertTrue(ipc_out_1["cleared_queued"])
+                        self.assertTrue(ipc_out_1["sent_v4"])
+                        self.assertTrue(ipc_out_1["sent_v3"])
+                        self.assertEqual(len(frames_c1), 4, frames_c1)
+                        self.assertEqual(
+                            (frames_c1[0]["method"], frames_c1[0]["version"], frames_c1[0]["sourceClientId"], frames_c1[0]["params"]),
+                            ("initialize", 0, "initializing-client", {"clientType": "codex-agy-bridge"}),
+                        )
+                        self.assertEqual(
+                            (frames_c1[1]["method"], frames_c1[1]["version"], frames_c1[1]["sourceClientId"], frames_c1[1]["params"]),
+                            ("thread-follower-clear-queued-messages", 1, "audit-ipc-client-415", {"conversationId": ipc_tid}),
+                        )
+                        self.assertEqual(
+                            (frames_c1[2]["method"], frames_c1[2]["version"], frames_c1[2]["params"]),
+                            (
+                                "thread-follower-interrupt-turn",
+                                4,
+                                {"conversationId": ipc_tid, "mode": "user-stop", "expectedTurnId": "turn-exp-415"},
+                            ),
+                        )
+                        self.assertEqual(
+                            (frames_c1[3]["method"], frames_c1[3]["version"], frames_c1[3]["params"]),
+                            (
+                                "thread-follower-interrupt-turn",
+                                3,
+                                {"conversationId": ipc_tid, "mode": "user-stop", "expectedTurnId": None},
+                            ),
+                        )
+
+                        pipe_c2, opener_c2, frames_c2, th_ipc_c2 = _start_mock_ipc_endpoint()
+                        if pipe_c2:
+                            os.environ["CODEX_IPC_PIPE"] = pipe_c2
+                        try:
+                            ipc_out_2 = srv._interrupt_codex_desktop_turn_ipc(
+                                ipc_tid,
+                                expected_turn_id="",
+                                bridge_con=con,
+                                ipc_stream_opener=opener_c2,
+                            )
+                        finally:
+                            os.environ.pop("CODEX_IPC_PIPE", None)
+                        th_ipc_c2.join(timeout=2.0)
+                        self.assertTrue(ipc_out_2["ok"], ipc_out_2)
+                        self.assertFalse(ipc_out_2["sent_v4"])
+                        self.assertTrue(ipc_out_2["sent_v3"])
+                        self.assertEqual([f["version"] for f in frames_c2], [0, 1, 3])
+                        self.assertIsNone(frames_c2[2]["params"]["expectedTurnId"])
+
+                        # =========================================================================
+                        # Test D: Live LS `runState` Polling (`RUN_STATE_RUNNING -> RUN_STATE_CANCELLING`
+                        #         & `RUN_STATE_IDLE`) on `run_codex_exec` & `_run_via_codex_queue_and_tail_rollout`
+                        #         + Orphaned Window Watchdog
+                        # =========================================================================
+                        for idx_d, target_rs in enumerate(("RUN_STATE_CANCELLING", "RUN_STATE_IDLE")):
+                            d_agy_cid = f"dddd0415-000{idx_d}-4333-8444-555555550415"
+                            d_codex_tid = f"019f0415-000{idx_d}-7333-8444-555555550415"
+                            pid_file_d = td_path / f"fake_codex_d_{idx_d}.pid"
+                            os.environ["FAKE_CODEX_PID_FILE"] = str(pid_file_d)
+                            os.environ["FAKE_CODEX_TID"] = d_codex_tid
+                            with ls_lock:
+                                ls_run_states[d_agy_cid] = "RUN_STATE_RUNNING"
+
+                            res_box_d: dict[str, Any] = {}
+
+                            def _worker_d(cid_run: str = d_agy_cid, tid_run: str = d_codex_tid) -> None:
+                                d_con = srv.init_bridge_db()
+                                try:
+                                    res_box_d["res"] = srv.run_codex_exec(
+                                        cwd=ws_str,
+                                        prompt=f"poll ls runState -> {target_rs}",
+                                        agy_conversation_id=cid_run,
+                                        thread_id=tid_run,
+                                        timeout_seconds=30,
+                                        bridge_con=d_con,
+                                    )
+                                finally:
+                                    d_con.close()
+
+                            th_d = threading.Thread(target=_worker_d, daemon=True)
+                            th_d.start()
+
+                            dl_pid_d = time.perf_counter() + 6.0
+                            pid_d = 0
+                            while time.perf_counter() < dl_pid_d:
+                                if pid_file_d.exists():
+                                    raw_pd = pid_file_d.read_text(encoding="utf-8").strip()
+                                    if raw_pd.isdigit():
+                                        pid_d = int(raw_pd)
+                                        break
+                                time.sleep(0.01)
+                            self.assertGreater(pid_d, 0)
+                            time.sleep(0.06)
+
+                            t_flip_d = time.perf_counter()
+                            with ls_lock:
+                                ls_run_states[d_agy_cid] = target_rs
+                            th_d.join(timeout=3.0)
+                            dt_flip_d = time.perf_counter() - t_flip_d
+
+                            self.assertLess(dt_flip_d, 1.5, f"LS runState -> {target_rs} abort took {dt_flip_d:.3f}s")
+                            self.assertEqual(res_box_d["res"]["status"], "aborted")
+                            self.assertTrue(res_box_d["res"]["aborted"])
+                            self.assertFalse(srv._is_pid_alive(pid_d))
+
+                        # D2: `_run_via_codex_queue_and_tail_rollout` aborts & sends IPC interrupt on `RUN_STATE_CANCELLING` (<1.5s)
+                        q_agy_cid = "eeee0415-2222-4333-8444-555555550415"
+                        q_codex_tid = "019f9415-2222-7333-8444-555555550415"
+                        q_rp = sess_dir / f"rollout-2026-12-07T09-00-00-{q_codex_tid}.jsonl"
+                        q_rp.write_text(
+                            "\n".join(
+                                [
+                                    json.dumps(
+                                        {
+                                            "timestamp": "2026-12-07T09:00:00Z",
+                                            "ordinal": 0,
+                                            "type": "session_meta",
+                                            "payload": {"id": q_codex_tid, "cwd": ws_str, "source": "vscode", "thread_source": "user"},
+                                        }
+                                    ),
+                                    json.dumps(
+                                        {
+                                            "timestamp": "2026-12-07T09:00:01Z",
+                                            "ordinal": 1,
+                                            "type": "event_msg",
+                                            "payload": {"type": "task_started", "turn_id": "q_turn_active_415"},
+                                        }
+                                    ),
+                                ]
+                            )
+                            + "\n",
+                            encoding="utf-8",
+                        )
+                        s5_q = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                        try:
+                            s5_q.execute(
+                                "INSERT INTO threads VALUES (?, ?, 1733533000, 1733533001, 'vscode', 'user', 'openai', ?, 'Queue Tail', 'Queue Tail', "
+                                "'q', 'q', 10, 0, 1, 'Codex Desktop', 'gpt-5.4', 'high', 'main')",
+                                (q_codex_tid, str(q_rp), ws_str),
+                            )
+                            s5_q.commit()
+                        finally:
+                            s5_q.close()
+                        srv._invalidate_codex_state_cache(q_codex_tid)
+
+                        with ls_lock:
+                            ls_run_states[q_agy_cid] = "RUN_STATE_RUNNING"
+
+                        pipe_qd, opener_qd, frames_qd, th_ipc_qd = _start_mock_ipc_endpoint()
+                        orig_ipc_opener = srv._open_codex_ipc_stream
+                        if pipe_qd:
+                            os.environ["CODEX_IPC_PIPE"] = pipe_qd
+                        elif opener_qd is not None:
+                            srv._open_codex_ipc_stream = opener_qd
+
+                        q_res_box: dict[str, Any] = {}
+                        try:
+                            def _q_worker() -> None:
+                                q_con = srv.init_bridge_db()
+                                try:
+                                    q_res_box["res"] = srv._run_via_codex_queue_and_tail_rollout(
+                                        runner_prefix=[sys.executable, "-u", str(fake_runner)],
+                                        cwd_path=ws_dir,
+                                        target_tid=q_codex_tid,
+                                        effective_prompt="__AWAIT__",
+                                        timeout_s=30,
+                                        emit_fn=lambda _msg: None,
+                                        elapsed_fn=lambda: "0.1s",
+                                        bridge_con=q_con,
+                                        agy_id=q_agy_cid,
+                                    )
+                                finally:
+                                    q_con.close()
+
+                            th_q = threading.Thread(target=_q_worker, daemon=True)
+                            th_q.start()
+                            time.sleep(0.12)
+                            t_q_flip = time.perf_counter()
+                            with ls_lock:
+                                ls_run_states[q_agy_cid] = "RUN_STATE_CANCELLING"
+                            th_q.join(timeout=3.0)
+                            dt_q_flip = time.perf_counter() - t_q_flip
+                        finally:
+                            os.environ.pop("CODEX_IPC_PIPE", None)
+                            srv._open_codex_ipc_stream = orig_ipc_opener
+                        th_ipc_qd.join(timeout=2.0)
+
+                        self.assertLess(dt_q_flip, 1.5, f"Queue tail RUN_STATE_CANCELLING abort took {dt_q_flip:.3f}s")
+                        self.assertTrue(q_res_box["res"]["aborted"])
+                        self.assertTrue(
+                            any(f.get("method") == "thread-follower-interrupt-turn" for f in frames_qd),
+                            f"Expected IPC interrupt-turn from queue tail abort, got {frames_qd}",
+                        )
+
+                        # D3: Orphaned Window Watchdog kills backgrounded exec session when LS transitions to IDLE with 0 waiters
+                        wd_agy_cid = "ffff0415-2222-4333-8444-555555550415"
+                        wd_codex_tid = "019f9915-2222-7333-8444-555555550415"
+                        pid_file_wd = td_path / "fake_codex_wd.pid"
+                        os.environ["FAKE_CODEX_PID_FILE"] = str(pid_file_wd)
+                        os.environ["FAKE_CODEX_TID"] = wd_codex_tid
+                        with ls_lock:
+                            ls_run_states[wd_agy_cid] = "RUN_STATE_RUNNING"
+
+                        orig_wd_poll = srv._ORPHAN_WATCHDOG_POLL_S
+                        orig_wd_grace = srv._ORPHAN_WATCHDOG_IDLE_GRACE_S
+                        try:
+                            srv._ORPHAN_WATCHDOG_POLL_S = 0.12
+                            srv._ORPHAN_WATCHDOG_IDLE_GRACE_S = 0.30
+                            wd_hb = srv.run_codex_exec(
+                                cwd=ws_str,
+                                prompt="window boundary heartbeat orphan test",
+                                agy_conversation_id=wd_agy_cid,
+                                thread_id=wd_codex_tid,
+                                timeout_seconds=1,
+                                stream_stdout=False,
+                                bridge_con=con,
+                            )
+                            self.assertTrue(wd_hb["in_progress"], wd_hb)
+                            self.assertEqual(wd_hb["status"], "running")
+                            pid_wd = int(pid_file_wd.read_text(encoding="utf-8").strip())
+                            self.assertTrue(srv._is_pid_alive(pid_wd))
+
+                            t_wd_flip = time.perf_counter()
+                            with ls_lock:
+                                ls_run_states[wd_agy_cid] = "RUN_STATE_IDLE"
+                            while time.perf_counter() - t_wd_flip < 1.5:
+                                if not srv._is_pid_alive(pid_wd) and wd_codex_tid not in srv._ACTIVE_EXEC_SESSIONS:
+                                    break
+                                time.sleep(0.04)
+                            dt_wd = time.perf_counter() - t_wd_flip
+                            self.assertLess(dt_wd, 1.5, f"Orphan watchdog took {dt_wd:.3f}s")
+                            self.assertFalse(srv._is_pid_alive(pid_wd), "Orphaned codex child PID survived watchdog!")
+                            self.assertNotIn(wd_codex_tid, srv._ACTIVE_EXEC_SESSIONS)
+                        finally:
+                            srv._ORPHAN_WATCHDOG_POLL_S = orig_wd_poll
+                            srv._ORPHAN_WATCHDOG_IDLE_GRACE_S = orig_wd_grace
+                    finally:
+                        con.close()
+                finally:
+                    httpd.shutdown()
+                    httpd.server_close()
+                    srv_th.join(timeout=2.0)
             finally:
                 for k, v in prev_env.items():
                     if v is None:

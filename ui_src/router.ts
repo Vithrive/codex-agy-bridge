@@ -27,7 +27,7 @@ interface RouterSnapshot {
 }
 
 const rootEl = document.getElementById("app") as HTMLElement;
-const app = new App({ name: "ChatGPT 开关", version: "4.1.4" }, {});
+const app = new App({ name: "ChatGPT 开关", version: "4.1.5" }, {});
 
 let currentSnapshot: RouterSnapshot = {};
 let busyId: string | null = null;

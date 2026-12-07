@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cross-platform stdio MCP & lifecycle bridge between Antigravity (Gemini) and Codex (ChatGPT) — v4.1.4.
+"""Cross-platform stdio MCP & lifecycle bridge between Antigravity (Gemini) and Codex (ChatGPT) — v4.1.5.
 
 Features:
 - Zero third-party dependencies (Python 3.10+ stdlib only; Windows, macOS, and Linux).
@@ -46,6 +46,7 @@ else:
         fcntl = None  # type: ignore[assignment]
 import re
 import shutil
+import signal
 import socket
 import sqlite3
 import struct
@@ -70,8 +71,8 @@ if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 SERVER_NAME = "codex-agy-bridge"
-SERVER_VERSION = "4.1.4"
-BRIDGE_DB_SCHEMA_VERSION = 414
+SERVER_VERSION = "4.1.5"
+BRIDGE_DB_SCHEMA_VERSION = 415
 BRIDGE_SCHEMA_VERSION = BRIDGE_DB_SCHEMA_VERSION
 DEFAULT_PROTOCOL_VERSION = "2025-03-26"
 ROUTER_APP_URI = "ui://codex-agy-bridge/router.html"
@@ -120,6 +121,7 @@ def _resolve_agy_dir() -> Path:
 
 
 AGY_DIR = _resolve_agy_dir()
+_DEFAULT_AGY_DIR = AGY_DIR
 AGY_SUMMARIES_DB = AGY_DIR / "conversation_summaries.db"
 AGY_BRAIN_DIR = AGY_DIR / "brain"
 AGY_CONVERSATIONS_DIR = AGY_DIR / "conversations"
@@ -129,6 +131,12 @@ AGY_PROJECTS_DIR = HOME_DIR / ".gemini" / "config" / "projects"
 BRIDGE_DIR = Path(__file__).resolve().parent
 
 
+def _is_plugin_layout() -> bool:
+    if os.environ.get("PLUGIN_ROOT", "").strip():
+        return True
+    return BRIDGE_DIR.name == "bin" and (BRIDGE_DIR.parent / "plugin.json").exists()
+
+
 def _resolve_data_dir() -> Path:
     raw_dd = os.environ.get("CODEX_AGY_DATA_DIR", "").strip()
     if raw_dd:
@@ -136,6 +144,8 @@ def _resolve_data_dir() -> Path:
     raw_db = os.environ.get("CODEX_AGY_BRIDGE_DB", "").strip()
     if raw_db:
         return Path(raw_db).expanduser().parent
+    if not _is_plugin_layout() and (BRIDGE_DIR / "bridge_state.sqlite").exists():
+        return BRIDGE_DIR
     return _resolve_agy_dir() / "codex-agy-bridge"
 
 
@@ -812,6 +822,11 @@ def _migrate_bridge_db_locked(con: sqlite3.Connection, cur_ver: int) -> sqlite3.
                     )
         except Exception:
             pass
+    if cur_ver < 415:
+        con.execute("DELETE FROM rollout_segment_cache")
+        con.execute(
+            "DELETE FROM source_versions WHERE source_client IN ('active_codex_exec_pid', 'agy_cancel_signal', 'active_codex_fork')"
+        )
     if cur_ver < BRIDGE_DB_SCHEMA_VERSION:
         con.execute(f"PRAGMA user_version = {BRIDGE_DB_SCHEMA_VERSION}")
     con.commit()
@@ -955,8 +970,13 @@ def resolve_codex_runner() -> tuple[list[str], str]:
     if explicit_cli:
         cli_path = Path(strip_win_extended_prefix(explicit_cli)).expanduser()
         if cli_path.exists():
-            if cli_path.suffix.lower() in (".js", ".mjs", ".cjs") and node_exe:
+            sfx_low = cli_path.suffix.lower()
+            if sfx_low in (".js", ".mjs", ".cjs") and node_exe:
                 return [node_exe, str(cli_path), *cat_override], f"{node_exe} {cli_path}"
+            if sfx_low == ".py":
+                return [sys.executable, "-u", str(cli_path), *cat_override], f"{sys.executable} {cli_path}"
+            if os.name == "nt" and sfx_low in (".cmd", ".bat"):
+                return ["cmd.exe", "/d", "/s", "/c", str(cli_path), *cat_override], str(cli_path)
             return [str(cli_path), *cat_override], str(cli_path)
 
     codex_bin = shutil.which("codex")
@@ -3044,6 +3064,8 @@ def _parse_rollout_segment_lines(lines_iter: Any, seg_label: str) -> list[dict[s
             and '"user_message"' not in raw
             and '"agent_message"' not in raw
             and '"history_base"' not in raw
+            and '"turn_aborted"' not in raw
+            and '"task_aborted"' not in raw
         ):
             continue
         raw_s = raw.strip()
@@ -3138,6 +3160,14 @@ def _parse_rollout_segment_lines(lines_iter: Any, seg_label: str) -> list[dict[s
                 if ev_ts > 0:
                     ev_am["ts"] = ev_ts
                 events.append(ev_am)
+        elif pt in ("turn_aborted", "task_aborted"):
+            tid = str(pay.get("turn_id") or "turn_0")
+            ev_ab: dict[str, Any] = {"pt": "turn_aborted", "tid": tid, "seg": seg_label, "byte_off": line_off}
+            if ro_ord is not None:
+                ev_ab["ro_ord"] = ro_ord
+            if ev_ts > 0:
+                ev_ab["ts"] = ev_ts
+            events.append(ev_ab)
     return events
 
 
@@ -3605,10 +3635,9 @@ def _parse_rollout_jsonl(
                 cut_bytes = int(ev.get("end_bytes") or 0)
                 cut_hb_tid = str(ev.get("hb_tid") or "")
                 rev_ts = int(ev.get("ts") or 0)
-                if is_own_intra_revert and rev_ts > latest_revert_ts:
-                    latest_revert_ts = rev_ts
                 kept_flat: list[dict[str, Any]] = []
                 dropped_tids: set[str] = set()
+                dropped_completed_tids: set[str] = set()
                 for prev_ev in flat_events:
                     po = prev_ev.get("ro_ord")
                     should_cut = False
@@ -3617,17 +3646,30 @@ def _parse_rollout_jsonl(
                     elif cut_bytes > 0 and cut_hb_tid and str(prev_ev.get("seg_bid") or "").lower() == cut_hb_tid.lower():
                         should_cut = int(prev_ev.get("byte_off") or 0) >= cut_bytes
                     if should_cut:
-                        if prev_ev.get("tid"):
-                            dropped_tids.add(str(prev_ev["tid"]))
+                        p_tid = str(prev_ev.get("tid") or "")
+                        if p_tid:
+                            dropped_tids.add(p_tid)
+                            p_pt = prev_ev.get("pt")
+                            if (
+                                (p_pt == "task_complete" and str(prev_ev.get("msg") or "").strip())
+                                or (p_pt == "agent_message" and str(prev_ev.get("text") or "").strip())
+                                or (p_pt == "item" and prev_ev.get("kind") == "agent" and str(prev_ev.get("text") or "").strip())
+                            ):
+                                dropped_completed_tids.add(p_tid)
                     else:
                         kept_flat.append(prev_ev)
                 if is_own_intra_revert:
                     surviving_tids = {str(pe.get("tid")) for pe in kept_flat if pe.get("tid")}
-                    reverted_turn_ids |= (dropped_tids - surviving_tids)
+                    genuinely_reverted = dropped_completed_tids - surviving_tids
+                    if genuinely_reverted:
+                        reverted_turn_ids |= genuinely_reverted
+                        if rev_ts > latest_revert_ts:
+                            latest_revert_ts = rev_ts
                 flat_events = kept_flat
                 continue
             flat_events.append({**ev, "seg_bid": seg_bid} if "seg_bid" not in ev else ev)
 
+    turn_aborted_tids: set[str] = set()
     for ev in flat_events:
         pt = ev.get("pt")
         tid = str(ev.get("tid") or "turn_0")
@@ -3635,6 +3677,9 @@ def _parse_rollout_jsonl(
         ev_ts = int(ev.get("ts") or 0)
         if ev_ts > 0:
             turn_ts_epoch[tid] = ev_ts
+        if pt == "turn_aborted":
+            turn_aborted_tids.add(tid)
+            continue
         if pt == "item":
             kind = ev.get("kind")
             ensure_turn(tid, seg_label)
@@ -3707,7 +3752,18 @@ def _parse_rollout_jsonl(
 
     all_turns: list[dict[str, Any]] = []
     final_messages: list[str] = []
+    aborted_empty_turn_ids: set[str] = set()
     for tid in turn_order:
+        final_txt = (
+            turn_task_complete.get(tid)
+            or turn_final_answer.get(tid)
+            or turn_last_agent.get(tid)
+            or ""
+        ).strip()
+        if tid in turn_aborted_tids and not final_txt:
+            aborted_empty_turn_ids.add(tid)
+            continue
+
         entries: list[str] = []
         for u in turn_user_msgs[tid]:
             entries.append(f"USER: {u}")
@@ -3715,13 +3771,6 @@ def _parse_rollout_jsonl(
         if include_commands:
             entries.extend(turn_commands[tid])
         entries.extend(turn_file_changes[tid])
-
-        final_txt = (
-            turn_task_complete.get(tid)
-            or turn_final_answer.get(tid)
-            or turn_last_agent.get(tid)
-            or ""
-        ).strip()
 
         if include_commentary:
             entries.extend(turn_commentary[tid])
@@ -3762,6 +3811,7 @@ def _parse_rollout_jsonl(
     )
 
     surviving_turn_ids = {t["turn_id"] for t in all_turns}
+    aborted_only_ids = (aborted_empty_turn_ids | (turn_aborted_tids - surviving_turn_ids)) - surviving_turn_ids
     return {
         "turns": kept_turns,
         "total_turns_count": len(all_turns),
@@ -3770,7 +3820,8 @@ def _parse_rollout_jsonl(
         "file_changes": [f"{k}:{fp}" for fp, k in file_changes_seen.items()],
         "rollout_segments_count": segments_count,
         "source_used": src_desc,
-        "reverted_turn_ids": sorted(reverted_turn_ids - surviving_turn_ids),
+        "reverted_turn_ids": sorted((reverted_turn_ids - surviving_turn_ids) - aborted_only_ids),
+        "aborted_turn_ids": sorted(aborted_only_ids),
         "latest_revert_ts": latest_revert_ts,
     }
 
@@ -4207,19 +4258,21 @@ def ingest_codex_thread_turns(
     turns = data.get("turns") or []
     ts = now_ts()
 
-    existing_ledger = {
-        str(r["turn_key"]): (
+    existing_ledger: dict[str, tuple[int, str, int, str]] = {}
+    existing_ledger_asst: dict[str, str] = {}
+    for r in bridge_con.execute(
+        "SELECT turn_key, turn_index, content_hash, is_handoff_seed, workspace_norm, assistant_text FROM conversation_turn_ledger "
+        "WHERE source_client = 'codex' AND session_id = ?",
+        (tid,),
+    ).fetchall():
+        tk_r = str(r["turn_key"])
+        existing_ledger[tk_r] = (
             int(r["turn_index"]),
             str(r["content_hash"] or ""),
             int(r["is_handoff_seed"] or 0),
             str(r["workspace_norm"] or ""),
         )
-        for r in bridge_con.execute(
-            "SELECT turn_key, turn_index, content_hash, is_handoff_seed, workspace_norm FROM conversation_turn_ledger "
-            "WHERE source_client = 'codex' AND session_id = ?",
-            (tid,),
-        ).fetchall()
-    }
+        existing_ledger_asst[tk_r] = str(r["assistant_text"] or "").strip()
 
     parsed_keys: set[str] = set()
     ledger_changed = False
@@ -4272,14 +4325,39 @@ def ingest_codex_thread_turns(
             """,
             (ws_norm, tid, idx, tkey, user_txt, asst_txt, meta_txt, chash, is_mirror_seed, turn_ts),
         )
+    aborted_tids: set[str] = {str(x) for x in (data.get("aborted_turn_ids") or []) if x}
+    try:
+        segs_chk = [s for s in _list_rollout_segments(tid, str(meta.get("rollout_path") or ""), bridge_con=bridge_con) if s.suffix == ".jsonl" and s.exists()]
+        if segs_chk:
+            tstate_chk = _get_codex_rollout_turn_state(tid, segs_chk[-1])
+            if tstate_chk.get("last_event") in ("turn_aborted", "task_aborted") and tstate_chk.get("turn_id"):
+                ab_cand = str(tstate_chk["turn_id"])
+                completed_with_asst = any(
+                    str(t_c.get("turn_id") or "") == ab_cand
+                    and any(e.startswith("CODEX: ") or e.startswith("CODEX ") for e in (t_c.get("entries") or []))
+                    for t_c in turns
+                )
+                if not completed_with_asst:
+                    aborted_tids.add(ab_cand)
+    except Exception:
+        pass
+
+    has_rollout_evidence = bool(turns or int(data.get("rollout_segments_count") or 0) > 0)
     stale_codex_keys = [k for k in existing_ledger if k not in parsed_keys]
-    did_prune_stale = bool(stale_codex_keys and (turns or int(data.get("rollout_segments_count") or 0) > 0))
-    if did_prune_stale:
+    if stale_codex_keys and has_rollout_evidence:
         ledger_changed = True
         bridge_con.executemany(
             "DELETE FROM conversation_turn_ledger WHERE source_client = 'codex' AND session_id = ? AND turn_key = ?",
             [(tid, k) for k in stale_codex_keys],
         )
+    # v4.1.5: An aborted/incomplete in-flight Codex turn (zero completed assistant output) NEVER counts as a revert!
+    stale_completed_keys = [
+        k
+        for k in stale_codex_keys
+        if existing_ledger_asst.get(k, "") != ""
+        and not any(k.endswith(f"_{ab_id}") for ab_id in aborted_tids)
+    ]
+    did_prune_stale = bool(stale_completed_keys and has_rollout_evidence)
 
     total_turns = int(data.get("total_turns_count") or len(turns))
     last_hash = ""
@@ -4292,14 +4370,16 @@ def ingest_codex_thread_turns(
             if e.startswith("CODEX: ") or e.startswith("CODEX ")
         ).strip()
         last_hash = _turn_content_hash(lu, la)
-    if did_prune_stale:
+    if stale_codex_keys and has_rollout_evidence:
         bridge_con.execute(
             "UPDATE sync_watermarks SET last_turn_index = MIN(last_turn_index, ?), last_turn_hash = ?, updated_at = ? "
             "WHERE source_client = 'codex' AND source_session_id = ? AND last_turn_index >= ?",
             (total_turns, last_hash, ts, tid, total_turns),
         )
-    rev_tids = list(data.get("reverted_turn_ids") or [])
+    rev_tids = [str(rt) for rt in (data.get("reverted_turn_ids") or []) if rt and str(rt) not in aborted_tids]
     rev_ts = int(data.get("latest_revert_ts") or 0)
+    if not rev_tids and not did_prune_stale and aborted_tids:
+        rev_ts = 0
     if suppress_revert_flag:
         # v3.9.7: our own in-place rewrite -> keep any genuine pre-existing revert flag, never raise a new one
         pass
@@ -4394,6 +4474,134 @@ def _is_self_agy_mirror_turn_key(turn_key_or_id: str, agy_id: str) -> bool:
     return tail.startswith(f"{cid8}_")
 
 
+_STEP_META_MIRROR_EID_RE = re.compile(rb"(codex_mirror_[A-Za-z0-9_.\-]+)")
+_OWN_MIRROR_TNUM_RE = re.compile(r"^codex_mirror_[0-9a-f]{8}_t(\d+)\b", re.IGNORECASE)
+
+
+def _list_agy_transcript_files_with_chunks(logs_dir: Path, prefer_full: bool = False) -> list[tuple[Path, bool]]:
+    """Return ordered `(path, is_chunk)` transcript JSONL files (`chunks/<kind>/*.jsonl` then tail `<kind>.jsonl`)."""
+    def _collect_kind(kind: str) -> tuple[list[Path], Path | None]:
+        cdir = logs_dir / "chunks" / kind
+        chunks: list[Path] = []
+        if cdir.is_dir():
+            try:
+                chunks = sorted((p for p in cdir.glob("*.jsonl") if p.is_file()), key=lambda p: p.name)
+            except OSError:
+                chunks = []
+        tail = logs_dir / f"{kind}.jsonl"
+        return chunks, (tail if tail.is_file() else None)
+
+    c_chunks, c_tail = _collect_kind("transcript")
+    f_chunks, f_tail = _collect_kind("transcript_full")
+    has_c = bool(c_chunks or c_tail is not None)
+    has_f = bool(f_chunks or f_tail is not None)
+
+    if prefer_full:
+        if has_f and len(f_chunks) >= len(c_chunks):
+            return [(p, True) for p in f_chunks] + ([(f_tail, False)] if f_tail is not None else [])
+        if has_c:
+            return [(p, True) for p in c_chunks] + ([(c_tail, False)] if c_tail is not None else [])
+        return []
+    if has_c:
+        return [(p, True) for p in c_chunks] + ([(c_tail, False)] if c_tail is not None else [])
+    if has_f:
+        return [(p, True) for p in f_chunks] + ([(f_tail, False)] if f_tail is not None else [])
+    return []
+
+
+def _agy_logs_has_chunk_files(logs_dir: Path) -> bool:
+    """Return True if Antigravity 2.38+ rotated chunk files exist under `logs/chunks/transcript*`."""
+    for kind in ("transcript", "transcript_full"):
+        cdir = logs_dir / "chunks" / kind
+        if cdir.is_dir():
+            try:
+                if any(p.is_file() for p in cdir.glob("*.jsonl")):
+                    return True
+            except OSError:
+                continue
+    return False
+
+
+def _compute_agy_transcript_sig_with_chunks(logs_dir: Path) -> str:
+    """Compute a fast stat signature across rotated `logs/chunks/<kind>/*.jsonl` files and mutable tail files."""
+    parts: list[str] = []
+    for tag, kind in (("c", "transcript"), ("f", "transcript_full")):
+        cdir = logs_dir / "chunks" / kind
+        c_cnt = 0
+        c_sum_sz = 0
+        last_m = 0
+        last_sz = 0
+        if cdir.is_dir():
+            try:
+                c_files = sorted((p for p in cdir.glob("*.jsonl") if p.is_file()), key=lambda p: p.name)
+                c_cnt = len(c_files)
+                for cf in c_files:
+                    try:
+                        cst = cf.stat()
+                        c_sum_sz += int(cst.st_size)
+                        last_m = int(cst.st_mtime_ns)
+                        last_sz = int(cst.st_size)
+                    except OSError:
+                        continue
+            except OSError:
+                pass
+        tail_p = logs_dir / f"{kind}.jsonl"
+        t_m = 0
+        t_sz = 0
+        if tail_p.exists():
+            try:
+                tst = tail_p.stat()
+                t_m = int(tst.st_mtime_ns)
+                t_sz = int(tst.st_size)
+            except OSError:
+                pass
+        parts.append(f"{tag}k={c_cnt}:{c_sum_sz}:{last_m}:{last_sz}|{tag}={t_m}:{t_sz}")
+    return "|".join(parts)
+
+
+def _extract_step_meta_exec_id(m_bytes: bytes | None) -> str:
+    """Decode `execution_id` (protobuf field 12) from an Antigravity `steps.metadata` blob."""
+    if not m_bytes:
+        return ""
+    try:
+        for fnum, wtype, val in _pb_decode_fields(m_bytes):
+            if fnum == 12 and wtype == 2 and isinstance(val, (bytes, bytearray)):
+                s = bytes(val).decode("utf-8", errors="replace").strip()
+                if s:
+                    return s
+    except Exception:
+        pass
+    m = _STEP_META_MIRROR_EID_RE.search(bytes(m_bytes))
+    return m.group(1).decode("utf-8", errors="replace") if m else ""
+
+
+def _is_own_codex_mirror_exec_id(
+    exec_id: str,
+    codex_tid: str,
+    agy_id: str,
+    is_fork_protected: bool,
+    fork_base_c_idx: int = 0,
+) -> bool:
+    """Return True ONLY for `codex_mirror_*` entries owned by `(codex_tid, agy_id)` post-fork (never native or parent-fork steps)."""
+    eid = (exec_id or "").strip()
+    eid_low = eid.lower()
+    if not eid_low.startswith("codex_mirror_"):
+        return False
+    if is_fork_protected:
+        tid8 = (codex_tid or "").strip()[:8].lower()
+        agy8 = (agy_id or "").strip()[:8].lower()
+        own_tid_match = bool(tid8 and eid_low.startswith(f"codex_mirror_{tid8}_"))
+        own_agy_match = bool(agy8 and eid_low.startswith(f"codex_mirror_agy_mirror_{agy8}_"))
+        if not (own_tid_match or own_agy_match):
+            return False
+        if own_tid_match and fork_base_c_idx > 0:
+            m_tn = _OWN_MIRROR_TNUM_RE.match(eid_low)
+            if m_tn and int(m_tn.group(1)) <= fork_base_c_idx:
+                return False
+        return True
+    return True
+
+
 def ingest_agy_transcript_turns(
     bridge_con: sqlite3.Connection,
     conversation_id: str,
@@ -4409,11 +4617,9 @@ def ingest_agy_transcript_turns(
 
     fork_lineage = _read_agy_fork_lineage(cid)
     logs_dir = AGY_BRAIN_DIR / cid / ".system_generated" / "logs"
-    tpath_compact = logs_dir / "transcript.jsonl"
-    tpath_full = logs_dir / "transcript_full.jsonl"
-    st_c = tpath_compact.stat() if tpath_compact.exists() else None
-    st_f = tpath_full.stat() if tpath_full.exists() else None
-    if st_c is None and st_f is None and fork_lineage is None:
+    compact_entries = _list_agy_transcript_files_with_chunks(logs_dir, prefer_full=False)
+    full_entries = _list_agy_transcript_files_with_chunks(logs_dir, prefer_full=True)
+    if not compact_entries and not full_entries and fork_lineage is None:
         return {"conversation_id": cid, "total_turns": 0, "real_turns": 0, "changed": False, "cached": True}
 
     cap_row = bridge_con.execute(
@@ -4431,10 +4637,8 @@ def ingest_agy_transcript_turns(
     if fork_lineage is not None:
         fdb_sig = _sqlite_db_sig(AGY_CONVERSATIONS_DIR / f"{cid}.db")
         fork_db_sfx = f"|fdb={fdb_sig[0]}:{fdb_sig[1]}:{fdb_sig[2]}"
-    marker = (
-        f"c={st_c.st_mtime_ns if st_c else 0}:{st_c.st_size if st_c else 0}|"
-        f"f={st_f.st_mtime_ns if st_f else 0}:{st_f.st_size if st_f else 0}|cap={step_cap}|fr={fork_routed_ts}{fork_db_sfx}"
-    )
+    transcript_sig = _compute_agy_transcript_sig_with_chunks(logs_dir)
+    marker = f"{transcript_sig}|cap={step_cap}|fr={fork_routed_ts}{fork_db_sfx}"
     cached_row = bridge_con.execute(
         "SELECT source_marker, total_turns FROM source_versions WHERE source_client = 'antigravity' AND session_id = ?",
         (cid,),
@@ -4474,53 +4678,63 @@ def ingest_agy_transcript_turns(
 
     use_merged_compact = False
     full_queues: dict[tuple[int, str], list[dict[str, Any]]] = {}
-    if st_c is not None and st_f is not None:
+    has_distinct_full = any("transcript_full" in str(fp) for fp, _ in full_entries)
+    has_compact_any = any("transcript_full" not in str(fp) for fp, _ in compact_entries)
+    if has_compact_any and has_distinct_full:
         try:
-            compact_raw_b = tpath_compact.read_bytes()
-            if b'"mirror_source"' in compact_raw_b or b'"codex_mirror_' in compact_raw_b:
+            has_mirror_in_compact = False
+            for c_fp, _ in compact_entries:
+                if not c_fp.exists():
+                    continue
+                c_raw_b = c_fp.read_bytes()
+                if b'"mirror_source"' in c_raw_b or b'"codex_mirror_' in c_raw_b:
+                    has_mirror_in_compact = True
+                    break
+            if has_mirror_in_compact:
                 use_merged_compact = True
-                with tpath_full.open("r", encoding="utf-8", errors="replace") as ff:
-                    for fraw in ff:
-                        if (
-                            '"USER_INPUT"' not in fraw
-                            and '"PLANNER_RESPONSE"' not in fraw
-                            and "Created the following subagent" not in fraw
-                            and "sender=" not in fraw
-                            and "routed_via_ephemeral_fork" not in fraw
-                        ):
-                            continue
-                        fraw_s = fraw.strip()
-                        if not fraw_s:
-                            continue
-                        try:
-                            fobj = json.loads(fraw_s)
-                        except Exception:
-                            continue
-                        if str(fobj.get("mirror_source") or "").strip().lower() == "codex":
-                            continue
-                        fs_idx = fobj.get("step_index")
-                        ftyp = str(fobj.get("type") or "")
-                        if isinstance(fs_idx, int) and ftyp in _AGY_INGEST_STEP_TYPES:
-                            full_queues.setdefault((fs_idx, ftyp), []).append(fobj)
+                for f_fp, _ in full_entries:
+                    if not f_fp.exists():
+                        continue
+                    with f_fp.open("r", encoding="utf-8", errors="replace") as ff:
+                        for fraw in ff:
+                            if (
+                                '"USER_INPUT"' not in fraw
+                                and '"PLANNER_RESPONSE"' not in fraw
+                                and "Created the following subagent" not in fraw
+                                and "sender=" not in fraw
+                                and "routed_via_ephemeral_fork" not in fraw
+                            ):
+                                continue
+                            fraw_s = fraw.strip()
+                            if not fraw_s:
+                                continue
+                            try:
+                                fobj = json.loads(fraw_s)
+                            except Exception:
+                                continue
+                            if str(fobj.get("mirror_source") or "").strip().lower() == "codex":
+                                continue
+                            fs_idx = fobj.get("step_index")
+                            ftyp = str(fobj.get("type") or "")
+                            if isinstance(fs_idx, int) and ftyp in _AGY_INGEST_STEP_TYPES:
+                                full_queues.setdefault((fs_idx, ftyp), []).append(fobj)
         except Exception:
             use_merged_compact = False
             full_queues.clear()
 
-    primary_tpath = tpath_compact if (use_merged_compact or st_f is None) else tpath_full
+    primary_entries = compact_entries if (use_merged_compact or not full_entries) else full_entries
 
-    class _EmptyTranscriptIter:
-        def __enter__(self) -> tuple[str, ...]:
-            return ()
+    def _iter_transcript_entries(entries_list: list[tuple[Path, bool]]):
+        g_line = 0
+        for fp_it, _ in entries_list:
+            if not fp_it.exists():
+                continue
+            with fp_it.open("r", encoding="utf-8", errors="replace") as f_it:
+                for raw_ln in f_it:
+                    g_line += 1
+                    yield g_line, raw_ln
 
-        def __exit__(self, *_: Any) -> None:
-            return None
-
-    with (
-        primary_tpath.open("r", encoding="utf-8", errors="replace")
-        if primary_tpath.exists()
-        else _EmptyTranscriptIter()
-    ) as f:
-        for line_no, raw in enumerate(f, 1):
+    for line_no, raw in _iter_transcript_entries(primary_entries):
             if (
                 '"USER_INPUT"' not in raw
                 and '"PLANNER_RESPONSE"' not in raw
@@ -4782,10 +4996,7 @@ def ingest_agy_transcript_turns(
             if prepended:
                 all_step_turns = prepended + all_step_turns
 
-    marker = (
-        f"c={st_c.st_mtime_ns if st_c else 0}:{st_c.st_size if st_c else 0}|"
-        f"f={st_f.st_mtime_ns if st_f else 0}:{st_f.st_size if st_f else 0}|cap={step_cap}|fr={fork_routed_ts}{fork_db_sfx}"
-    )
+    marker = f"{_compute_agy_transcript_sig_with_chunks(logs_dir)}|cap={step_cap}|fr={fork_routed_ts}{fork_db_sfx}"
 
     parsed_turns: list[dict[str, Any]] = []
     for t in all_step_turns:
@@ -5940,64 +6151,92 @@ def codex_revert_from_turn(
     return {"ok": reverted_ok, "reverted": reverted_ok, "used_rpc": used_rpc}
 
 
-def _parse_agy_jsonl_turn_spans(tpath: Path) -> tuple[list[str], list[dict[str, Any]]]:
-    """Parse raw JSONL lines and non-handoff-seed user turn start spans from an Antigravity transcript file."""
-    if not tpath.exists():
-        return [], []
-    raw_lines = tpath.read_text(encoding="utf-8", errors="replace").splitlines()
+def _parse_agy_jsonl_turn_spans(tpath: Path, include_chunks: bool = True) -> tuple[list[str], list[dict[str, Any]]]:
+    """Parse mutable tail JSONL lines and non-handoff-seed user turn spans across rotated chunks + tail."""
+    logs_dir = tpath.parent
+    is_Known_Transcript = tpath.name in ("transcript.jsonl", "transcript_full.jsonl")
+    entries: list[tuple[Path, bool]] = []
+    if include_chunks and is_Known_Transcript:
+        kind = "transcript_full" if tpath.name == "transcript_full.jsonl" else "transcript"
+        cdir = logs_dir / "chunks" / kind
+        if cdir.is_dir():
+            try:
+                entries.extend((p, True) for p in sorted((x for x in cdir.glob("*.jsonl") if x.is_file()), key=lambda x: x.name))
+            except OSError:
+                pass
+        if tpath.exists():
+            entries.append((tpath, False))
+        elif not entries:
+            entries = _list_agy_transcript_files_with_chunks(logs_dir, prefer_full=(kind == "transcript_full"))
+    elif tpath.exists():
+        entries.append((tpath, False))
+
+    tail_raw_lines = tpath.read_text(encoding="utf-8", errors="replace").splitlines() if tpath.exists() else []
+    if not entries:
+        return tail_raw_lines, []
+
     turns: list[dict[str, Any]] = []
     cur: dict[str, Any] | None = None
-    for idx_ln, raw in enumerate(raw_lines):
-        if '"USER_INPUT"' not in raw and '"PLANNER_RESPONSE"' not in raw:
-            continue
-        s = raw.strip()
-        if not s:
-            continue
-        try:
-            obj = json.loads(s)
-        except Exception:
-            continue
-        if not isinstance(obj, dict):
-            continue
-        src = obj.get("source")
-        typ = obj.get("type")
-        content = str(obj.get("content") or "").strip()
-        exec_id = str(obj.get("execution_id") or "").strip()
-        is_mirror = str(obj.get("mirror_source") or "").strip().lower() == "codex" or exec_id.startswith("codex_mirror_")
-        ram_loaded = (not is_mirror) or bool(obj.get("ram_loaded", True))
-        if src == "USER_EXPLICIT" and typ == "USER_INPUT":
-            clean_u = _strip_user_request_wrappers(content).strip()
-            if not clean_u:
+    global_ln = 0
+    for fp_e, is_chunk in entries:
+        file_lines = tail_raw_lines if (not is_chunk and fp_e == tpath) else (
+            fp_e.read_text(encoding="utf-8", errors="replace").splitlines() if fp_e.exists() else []
+        )
+        for idx_ln, raw in enumerate(file_lines):
+            cur_g_ln = global_ln
+            global_ln += 1
+            if '"USER_INPUT"' not in raw and '"PLANNER_RESPONSE"' not in raw:
                 continue
-            if clean_u.startswith("# 历史会话与全量记忆同步：") or clean_u.startswith("# 历史会话与记忆同步："):
-                cur = None
+            s = raw.strip()
+            if not s:
                 continue
-            cur = {
-                "line_idx": idx_ln,
-                "u_step_idx": int(obj["step_index"]) if isinstance(obj.get("step_index"), int) else None,
-                "is_mirror": is_mirror,
-                "ram_loaded": ram_loaded,
-                "exec_id": exec_id,
-                "user_text": clean_u,
-                "assistant_parts": [],
-                "has_assistant": False,
-                "created_at": int(_iso_to_epoch(str(obj.get("created_at") or ""))),
-            }
-            turns.append(cur)
-        elif src == "MODEL" and typ == "PLANNER_RESPONSE" and cur is not None:
-            clean_c = _strip_system_message_blocks(content).strip() if not is_mirror else content.strip()
-            if clean_c:
-                cur["assistant_parts"].append(clean_c)
-                cur["has_assistant"] = True
-            ev_ts = int(_iso_to_epoch(str(obj.get("created_at") or "")))
-            if ev_ts > 0:
-                cur["created_at"] = ev_ts
-    return raw_lines, turns
+            try:
+                obj = json.loads(s)
+            except Exception:
+                continue
+            if not isinstance(obj, dict):
+                continue
+            src = obj.get("source")
+            typ = obj.get("type")
+            content = str(obj.get("content") or "").strip()
+            exec_id = str(obj.get("execution_id") or "").strip()
+            is_mirror = str(obj.get("mirror_source") or "").strip().lower() == "codex" or exec_id.startswith("codex_mirror_")
+            ram_loaded = (not is_mirror) or bool(obj.get("ram_loaded", True))
+            if src == "USER_EXPLICIT" and typ == "USER_INPUT":
+                clean_u = _strip_user_request_wrappers(content).strip()
+                if not clean_u:
+                    continue
+                if clean_u.startswith("# 历史会话与全量记忆同步：") or clean_u.startswith("# 历史会话与记忆同步："):
+                    cur = None
+                    continue
+                cur = {
+                    "line_idx": cur_g_ln if is_chunk else idx_ln,
+                    "from_chunk_file": bool(is_chunk),
+                    "tail_line_idx": None if is_chunk else idx_ln,
+                    "u_step_idx": int(obj["step_index"]) if isinstance(obj.get("step_index"), int) else None,
+                    "is_mirror": is_mirror,
+                    "ram_loaded": ram_loaded,
+                    "exec_id": exec_id,
+                    "user_text": clean_u,
+                    "assistant_parts": [],
+                    "has_assistant": False,
+                    "created_at": int(_iso_to_epoch(str(obj.get("created_at") or ""))),
+                }
+                turns.append(cur)
+            elif src == "MODEL" and typ == "PLANNER_RESPONSE" and cur is not None:
+                clean_c = _strip_system_message_blocks(content).strip() if not is_mirror else content.strip()
+                if clean_c:
+                    cur["assistant_parts"].append(clean_c)
+                    cur["has_assistant"] = True
+                ev_ts = int(_iso_to_epoch(str(obj.get("created_at") or "")))
+                if ev_ts > 0:
+                    cur["created_at"] = ev_ts
+    return tail_raw_lines, turns
 
 
 def _load_agy_turn_spans_with_fork_prefix(agy_id: str, tpath: Path, own_partner_tid: str = "") -> tuple[list[str], list[dict[str, Any]]]:
-    """Load `transcript.jsonl` turn spans prepended with any `.db`-inherited prefix turns on promoted forks."""
-    raw_lines, jsonl_turns = _parse_agy_jsonl_turn_spans(tpath)
+    """Load `transcript.jsonl` (plus rotated chunks) turn spans prepended with any `.db`-inherited prefix turns on promoted forks."""
+    raw_lines, jsonl_turns = _parse_agy_jsonl_turn_spans(tpath, include_chunks=True)
     fork_lineage = _read_agy_fork_lineage(agy_id)
     min_u_step: int | None = None
     seen_steps: set[int] = set()
@@ -6034,6 +6273,8 @@ def _load_agy_turn_spans_with_fork_prefix(agy_id: str, tpath: Path, own_partner_
         prefix_spans.append({
             "line_idx": 0,
             "from_db_prefix": True,
+            "from_chunk_file": False,
+            "tail_line_idx": None,
             "u_step_idx": s_idx,
             "is_mirror": is_own_mirror,
             "ram_loaded": True,
@@ -6097,6 +6338,16 @@ def reconcile_agy_rollback_to_codex(
             if is_idle:
                 ls_steps = _call_agy_ls_rpc("GetCascadeTrajectorySteps", {"cascadeId": agy_id}, ls_addr, csrf_token, timeout=4).get("steps") or []
                 cur_ls_len = len(ls_steps)
+                logs_dir = AGY_BRAIN_DIR / agy_id / ".system_generated" / "logs"
+                has_chunk_files = _agy_logs_has_chunk_files(logs_dir)
+                # v4.1.5 Unloaded LS RAM Guard: GetCascadeTrajectorySteps returns [] when LS unloads an idle conversation!
+                if cur_ls_len == 0 and (
+                    _count_agy_conv_db_steps(agy_id) > 0
+                    or sum_step_cnt > 0
+                    or has_chunk_files
+                ):
+                    return {"reverted": False}
+
                 ls_user_inputs: list[str] = []
                 for st in ls_steps:
                     if not isinstance(st, dict):
@@ -6108,11 +6359,11 @@ def reconcile_agy_rollback_to_codex(
                         if u_clean:
                             ls_user_inputs.append(u_clean)
 
-                logs_dir = AGY_BRAIN_DIR / agy_id / ".system_generated" / "logs"
                 tpath_c = logs_dir / "transcript.jsonl"
                 tpath_f = logs_dir / "transcript_full.jsonl"
+                has_c_chunks = (logs_dir / "chunks" / "transcript").is_dir()
                 raw_c_lines, disk_turns = _load_agy_turn_spans_with_fork_prefix(
-                    agy_id, tpath_c if tpath_c.exists() else tpath_f, own_partner_tid=tid
+                    agy_id, tpath_c if (tpath_c.exists() or has_c_chunks) else tpath_f, own_partner_tid=tid
                 )
                 ram_positions = [pos for pos, dt_it in enumerate(disk_turns) if dt_it["ram_loaded"]]
                 m_ram = len(ram_positions)
@@ -6165,25 +6416,36 @@ def reconcile_agy_rollback_to_codex(
                             for ct_id, ct_u in c_parsed_pre
                         )
                         if k_ls == 0:
-                            ls_shrank_proof = prev_hwm > 0 and cur_ls_len == 0 and sum_step_cnt == 0
+                            ls_shrank_proof = prev_hwm > 0 and cur_ls_len == 0 and sum_step_cnt == 0 and not has_chunk_files
                         else:
-                            ls_shrank_proof = (
-                                (prev_hwm > 0 and cur_ls_len < prev_hwm)
-                                or in_codex_already
-                                or not first_undone["has_assistant"]
-                            )
+                            # v4.1.5: Never treat an interrupted turn (`not first_undone["has_assistant"]`) as UI Undo unless
+                            # loaded LS RAM step count genuinely decreased (`cur_ls_len > 0 and prev_hwm > 0 and cur_ls_len < prev_hwm`)!
+                            genuine_ram_shrink = bool(cur_ls_len > 0 and prev_hwm > 0 and cur_ls_len < prev_hwm)
+                            ls_shrank_proof = genuine_ram_shrink or in_codex_already
                         if ls_shrank_proof:
-                            # 1. Truncate transcript.jsonl & transcript_full.jsonl in-place before first_undone_pos
-                            if tpath_c.exists() and raw_c_lines:
-                                kept_c = raw_lines_slice = raw_c_lines[: first_undone["line_idx"]]
+                            # 1. Truncate mutable tail transcript.jsonl & transcript_full.jsonl ONLY at tail_line_idx (never touch chunks/)
+                            if (
+                                tpath_c.exists()
+                                and raw_c_lines
+                                and not first_undone.get("from_chunk_file")
+                                and not first_undone.get("from_db_prefix")
+                                and first_undone.get("tail_line_idx") is not None
+                            ):
+                                kept_c = raw_c_lines[: int(first_undone["tail_line_idx"])]
                                 tpath_c.write_text(("\n".join(kept_c) + "\n") if kept_c else "", encoding="utf-8")
                             if tpath_f.exists():
                                 raw_f_lines, full_turns = _load_agy_turn_spans_with_fork_prefix(
                                     agy_id, tpath_f, own_partner_tid=tid
                                 )
                                 if first_undone_pos < len(full_turns):
-                                    kept_f = raw_f_lines[: full_turns[first_undone_pos]["line_idx"]]
-                                    tpath_f.write_text(("\n".join(kept_f) + "\n") if kept_f else "", encoding="utf-8")
+                                    fu_f = full_turns[first_undone_pos]
+                                    if (
+                                        not fu_f.get("from_chunk_file")
+                                        and not fu_f.get("from_db_prefix")
+                                        and fu_f.get("tail_line_idx") is not None
+                                    ):
+                                        kept_f = raw_f_lines[: int(fu_f["tail_line_idx"])]
+                                        tpath_f.write_text(("\n".join(kept_f) + "\n") if kept_f else "", encoding="utf-8")
 
                             ts_undo = now_ts()
                             bridge_con.execute(
@@ -6254,14 +6516,37 @@ def reconcile_agy_rollback_to_codex(
                                     has_mirror_db = any(b"codex_mirror_" in (r[1] or b"") for r in ex_steps)
                                     has_native_db = any(b"codex_mirror_" not in (r[1] or b"") for r in ex_steps)
                                     is_forked_agy_db = _read_agy_fork_lineage(agy_id) is not None
+                                    has_parent_refs_db = ca_w.execute("SELECT 1 FROM parent_references LIMIT 1").fetchone() is not None
+                                    fb_row_u = bridge_con.execute(
+                                        "SELECT source_marker, total_turns FROM source_versions WHERE source_client = 'agy_fork_base_codex_idx' AND session_id = ?",
+                                        (agy_id,),
+                                    ).fetchone()
+                                    fork_base_u = (
+                                        int(fb_row_u["total_turns"] or 0)
+                                        if fb_row_u and (str(fb_row_u["source_marker"] or "") == tid or str(fb_row_u["source_marker"] or "").startswith(f"{tid}:"))
+                                        else 0
+                                    )
+                                    is_protected_fork_u = bool(has_parent_refs_db or is_forked_agy_db or fork_base_u > 0 or has_chunk_files)
                                     if not surviving_turns:
-                                        for tbl_c in ("steps", "gen_metadata", "executor_metadata", "parent_references", "battle_mode_infos"):
-                                            ca_w.execute(f"DELETE FROM {tbl_c}")
-                                        rem_steps_cnt = 0
-                                    elif (is_forked_agy_db or (has_native_db and not has_mirror_db)) and cur_ls_len > 0:
+                                        if is_protected_fork_u:
+                                            own_drop_u = [
+                                                int(r[0])
+                                                for r in ex_steps
+                                                if _is_own_codex_mirror_exec_id(
+                                                    _extract_step_meta_exec_id(r[1]), tid, agy_id, True, fork_base_u
+                                                )
+                                            ]
+                                            if own_drop_u:
+                                                ca_w.executemany("DELETE FROM steps WHERE idx = ?", [(di,) for di in own_drop_u])
+                                            rem_steps_cnt = int(ca_w.execute("SELECT COUNT(*) FROM steps").fetchone()[0])
+                                        else:
+                                            for tbl_c in ("steps", "gen_metadata", "executor_metadata", "parent_references", "battle_mode_infos"):
+                                                ca_w.execute(f"DELETE FROM {tbl_c}")
+                                            rem_steps_cnt = 0
+                                    elif (is_forked_agy_db or is_protected_fork_u or (has_native_db and not has_mirror_db)) and cur_ls_len > 0:
                                         ca_w.execute("DELETE FROM steps WHERE idx >= ?", (cur_ls_len,))
                                         rem_steps_cnt = int(ca_w.execute("SELECT COUNT(*) FROM steps").fetchone()[0])
-                                    if surviving_turns and rem_steps_cnt == 0:
+                                    if surviving_turns and rem_steps_cnt == 0 and not is_protected_fork_u:
                                         for tbl_c in ("steps", "gen_metadata", "executor_metadata", "parent_references", "battle_mode_infos"):
                                             ca_w.execute(f"DELETE FROM {tbl_c}")
                                         rb_rows: list[tuple[Any, ...]] = []
@@ -6509,13 +6794,25 @@ def reconcile_agy_rollback_to_codex(
         try:
             u_turns_keep, _ = _collect_unified_turns_for_agy_ui(bridge_con, cwd, tid, agy_id)
             keep_exec_tags = {str(it["exec_id"]).encode("utf-8") for it in u_turns_keep}
+            fb_row_af = bridge_con.execute(
+                "SELECT source_marker, total_turns FROM source_versions WHERE source_client = 'agy_fork_base_codex_idx' AND session_id = ?",
+                (agy_id,),
+            ).fetchone()
+            fb_idx_af = (
+                int(fb_row_af["total_turns"] or 0)
+                if fb_row_af and (str(fb_row_af["source_marker"] or "") == tid or str(fb_row_af["source_marker"] or "").startswith(f"{tid}:"))
+                else 0
+            )
             ca_clean = sqlite3.connect(str(db_p_after), timeout=5.0)
             try:
                 ca_clean.execute("PRAGMA busy_timeout=5000")
+                has_pref_af = ca_clean.execute("SELECT 1 FROM parent_references LIMIT 1").fetchone() is not None
+                is_fork_af = bool(fb_idx_af > 0 or has_pref_af or _read_agy_fork_lineage(agy_id) is not None)
                 drop_indices = [
                     int(sr[0])
                     for sr in ca_clean.execute("SELECT idx, metadata FROM steps").fetchall()
                     if b"codex_mirror_" in (sr[1] or b"")
+                    and _is_own_codex_mirror_exec_id(_extract_step_meta_exec_id(sr[1]), tid, agy_id, is_fork_af, fb_idx_af)
                     and not any(kt in (sr[1] or b"") for kt in keep_exec_tags)
                 ]
                 if drop_indices:
@@ -7661,8 +7958,17 @@ def _build_agy_tmeta_blob(cwd: str, sec: int, init_state_id: str, cascade_id: st
     return b"".join(parts)
 
 
-def _call_agy_ls_rpc(method: str, payload: dict[str, Any], ls_address: str, csrf_token: str, timeout: int = 10) -> dict[str, Any]:
-    url = f"http://{ls_address}/exa.language_server_pb.LanguageServerService/{method}"
+def _is_unreachable_dummy_ls_addr(ls_addr: str) -> bool:
+    a = (ls_addr or "").strip().rstrip("/")
+    return not a or a.endswith(":9")
+
+
+def _call_agy_ls_rpc(method: str, payload: dict[str, Any], ls_address: str, csrf_token: str, timeout: int | float = 10) -> dict[str, Any]:
+    if _is_unreachable_dummy_ls_addr(ls_address):
+        raise urllib.error.URLError(f"Unreachable dummy LS address: {ls_address}")
+    addr_clean = (ls_address or "").strip().rstrip("/")
+    base_url = addr_clean if addr_clean.startswith(("http://", "https://")) else f"http://{addr_clean}"
+    url = f"{base_url}/exa.language_server_pb.LanguageServerService/{method}"
     req = urllib.request.Request(
         url,
         data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
@@ -8963,6 +9269,7 @@ def sync_codex_turns_to_agy_conversation(
         )
         return {"ok": True, "written": 0, "agy_conversation_id": agy_id, "self_healed_summary": healed_e0}
 
+    fork_lineage_sync = _read_agy_fork_lineage(agy_id)
     fork_base_c_idx = 0
     fb_row = bridge_con.execute(
         "SELECT source_marker, total_turns FROM source_versions WHERE source_client = 'agy_fork_base_codex_idx' AND session_id = ?",
@@ -8972,28 +9279,23 @@ def sync_codex_turns_to_agy_conversation(
         fb_marker = str(fb_row["source_marker"] or "").strip()
         if fb_marker == tid or fb_marker.startswith(f"{tid}:"):
             fork_base_c_idx = int(fb_row["total_turns"] or 0)
-    if (
-        fork_base_c_idx > 0
-        and not codex_just_reverted
-        and not reverted_tids_set
-        and not force_unified_refresh
-        and (AGY_CONVERSATIONS_DIR / f"{agy_id}.db").exists()
-    ):
-        if max_codex_idx <= fork_base_c_idx:
-            healed_fb0 = _maybe_self_heal_agy_summary_store(
-                bridge_con, agy_id, tid, cwd, project_id=project_id, ls_addr=ls_addr, csrf_token=csrf_token, preferred_title=preferred_title
-            )
-            return {"ok": True, "written": 0, "agy_conversation_id": agy_id, "self_healed_summary": healed_fb0}
+    if fork_base_c_idx > 0 and (AGY_CONVERSATIONS_DIR / f"{agy_id}.db").exists():
+        # v4.1.5 Bug Fix B: NEVER bypass fork_base_c_idx filtering when codex_just_reverted / reverted_tids_set / force_unified_refresh!
         unified_turns = [
             it
             for it in unified_turns
             if str(it.get("origin")) == "codex" and int(it.get("codex_turn_index") or 0) > fork_base_c_idx
         ]
-        if not unified_turns:
-            healed_fb1 = _maybe_self_heal_agy_summary_store(
+        if (
+            not codex_just_reverted
+            and not reverted_tids_set
+            and not force_unified_refresh
+            and (max_codex_idx <= fork_base_c_idx or not unified_turns)
+        ):
+            healed_fb0 = _maybe_self_heal_agy_summary_store(
                 bridge_con, agy_id, tid, cwd, project_id=project_id, ls_addr=ls_addr, csrf_token=csrf_token, preferred_title=preferred_title
             )
-            return {"ok": True, "written": 0, "agy_conversation_id": agy_id, "self_healed_summary": healed_fb1}
+            return {"ok": True, "written": 0, "agy_conversation_id": agy_id, "self_healed_summary": healed_fb0}
 
     AGY_CONVERSATIONS_DIR.mkdir(parents=True, exist_ok=True)
     db_path = AGY_CONVERSATIONS_DIR / f"{agy_id}.db"
@@ -9012,11 +9314,23 @@ def sync_codex_turns_to_agy_conversation(
             pass
 
     logs_dir = AGY_BRAIN_DIR / agy_id / ".system_generated" / "logs"
+    has_chunk_files = _agy_logs_has_chunk_files(logs_dir)
+    compact_file_entries = _list_agy_transcript_files_with_chunks(logs_dir, prefer_full=False)
+    chunk_compact_txt = "\n".join(
+        fp_c.read_text(encoding="utf-8", errors="replace")
+        for fp_c, is_chk_c in compact_file_entries
+        if is_chk_c and fp_c.exists()
+    )
     tpath_compact_chk = logs_dir / "transcript.jsonl"
-    existing_compact_txt = (
+    existing_tail_compact_txt = (
         tpath_compact_chk.read_text(encoding="utf-8", errors="replace") if tpath_compact_chk.exists() else ""
     )
-    if is_new_db and not unified_turns and not existing_compact_txt:
+    existing_compact_txt = (
+        f"{chunk_compact_txt}\n{existing_tail_compact_txt}"
+        if (chunk_compact_txt and existing_tail_compact_txt)
+        else (chunk_compact_txt or existing_tail_compact_txt)
+    )
+    if is_new_db and not unified_turns and not existing_compact_txt and not has_chunk_files:
         if codex_just_reverted:
             bridge_con.execute(
                 "UPDATE source_versions SET total_turns = 0, updated_at = ? WHERE source_client = 'codex_revert_state' AND session_id = ?",
@@ -9025,6 +9339,7 @@ def sync_codex_turns_to_agy_conversation(
             bridge_con.commit()
         return {"ok": True, "written": 0, "agy_conversation_id": agy_id}
 
+    is_fork_pre = bool(fork_base_c_idx > 0 or fork_lineage_sync is not None)
     expected_exec_ids = {str(it["exec_id"]) for it in unified_turns}
     expected_exec_tags = {eid.encode("utf-8") for eid in expected_exec_ids}
     expected_mirror_pairs: dict[str, tuple[str, str]] = {
@@ -9050,7 +9365,9 @@ def sync_codex_turns_to_agy_conversation(
                 try:
                     prev_mh = json.loads(str(prev_mh_row["source_marker"]))
                     if isinstance(prev_mh, dict) and any(
-                        cur_mirror_hashes.get(k) != v for k, v in prev_mh.items() if str(k).startswith("codex_mirror_")
+                        cur_mirror_hashes.get(k) != v
+                        for k, v in prev_mh.items()
+                        if _is_own_codex_mirror_exec_id(str(k), tid, agy_id, is_fork_pre, fork_base_c_idx)
                     ):
                         needs_inplace_rebuild = True
                 except Exception:
@@ -9066,7 +9383,7 @@ def sync_codex_turns_to_agy_conversation(
                 if not isinstance(obj_m, dict):
                     continue
                 m_eid = str(obj_m.get("execution_id") or "")
-                if not m_eid.startswith("codex_mirror_"):
+                if not _is_own_codex_mirror_exec_id(m_eid, tid, agy_id, is_fork_pre, fork_base_c_idx):
                     continue
                 if m_eid not in expected_mirror_pairs:
                     needs_inplace_rebuild = True
@@ -9163,7 +9480,7 @@ def sync_codex_turns_to_agy_conversation(
             if bdir_keep.exists():
                 shutil.copytree(bdir_keep, tmp_bdir_keep, dirs_exist_ok=True)
                 copied_bdir = True
-            if needs_append_ram_reload and db_path.exists():
+            if (needs_append_ram_reload or needs_inplace_rebuild) and db_path.exists():
                 shutil.copy2(db_path, tmp_db_keep)
                 copied_db = True
             _call_agy_ls_rpc("DeleteCascadeTrajectory", {"cascadeId": agy_id}, ls_addr, csrf_token, timeout=5)
@@ -9216,10 +9533,14 @@ def sync_codex_turns_to_agy_conversation(
             if not pref_row:
                 con_a.executemany("INSERT OR IGNORE INTO parent_references (idx, data) VALUES (?, ?)", saved_parent_refs)
 
-        existing_rows = con_a.execute("SELECT idx, metadata FROM steps ORDER BY idx ASC").fetchall()
+        db_has_parent_refs = bool(
+            saved_parent_refs or con_a.execute("SELECT 1 FROM parent_references LIMIT 1").fetchone() is not None
+        )
+        existing_rows = con_a.execute("SELECT idx, metadata, step_type FROM steps ORDER BY idx ASC").fetchall()
         existing_exec_tags: set[bytes] = set()
         has_native_agy_steps = False
         max_idx = -1
+        is_fork_protected = bool(fork_base_c_idx > 0 or db_has_parent_refs or fork_lineage_sync is not None)
         for er in existing_rows:
             idx_val = int(er[0])
             if idx_val > max_idx:
@@ -9228,17 +9549,17 @@ def sync_codex_turns_to_agy_conversation(
             if b"codex_mirror_" in m_bytes:
                 existing_exec_tags.add(m_bytes)
                 if (
-                    fork_base_c_idx <= 0
-                    and not needs_inplace_rebuild
+                    not needs_inplace_rebuild
+                    and _is_own_codex_mirror_exec_id(_extract_step_meta_exec_id(m_bytes), tid, agy_id, is_fork_protected, fork_base_c_idx)
                     and not any(et in m_bytes for et in expected_exec_tags)
                 ):
                     needs_inplace_rebuild = True
             else:
                 has_native_agy_steps = True
 
-        # v3.9.6: also treat native Antigravity turns visible in transcript.jsonl / the turn ledger as "native present",
+        # v3.9.6: also treat native Antigravity turns visible in transcript.jsonl / chunks / turn ledger as "native present",
         # so post-rebuild Agy turns (whose LS steps may not be in `.db` yet) are never re-mirrored into transcript.jsonl.
-        has_native_agy_turns_any = has_native_agy_steps
+        has_native_agy_turns_any = has_native_agy_steps or has_chunk_files
         if not has_native_agy_turns_any and not is_new_db:
             for ln_chk in existing_compact_txt.splitlines():
                 if '"USER_INPUT"' in ln_chk and '"mirror_source"' not in ln_chk and "codex_mirror_" not in ln_chk:
@@ -9253,6 +9574,25 @@ def sync_codex_turns_to_agy_conversation(
                     ).fetchone() is not None
                 except Exception:
                     pass
+
+        # v4.1.5 Bug Fix C: Ironclad non-destructive protection for forked, chunked, and tool-rich native Antigravity sessions
+        # while allowing genuine ChatGPT `agy_mirror_*` / 1->0 rollbacks on plain non-fork bilateral sessions (`v3.9.9` pure Undo).
+        has_rich_native_tool_steps = any(int(er[2] or 0) not in (14, 15) for er in existing_rows)
+        reverted_any_agy_mirror = any("agy_mirror_" in str(rt) for rt in reverted_tids_set)
+        is_protected_fork_or_native = bool(
+            fork_base_c_idx > 0
+            or saved_parent_refs
+            or db_has_parent_refs
+            or fork_lineage_sync is not None
+            or has_chunk_files
+            or (
+                has_native_agy_steps
+                and has_rich_native_tool_steps
+                and not reverted_any_agy_mirror
+                and bool(unified_turns)
+            )
+        )
+
         # Check if LS RAM overwrote an earlier codex_mirror_* step in `.db` while idle (requiring `.db`-only chronological order repair)
         needs_db_steps_reorder = False
         if fork_base_c_idx <= 0 and not is_new_db and not needs_inplace_rebuild and has_native_agy_steps and unified_turns:
@@ -9267,81 +9607,146 @@ def sync_codex_turns_to_agy_conversation(
                     break
 
         if needs_inplace_rebuild or needs_db_steps_reorder:
-            for tbl_clr in ("steps", "gen_metadata", "executor_metadata", "battle_mode_infos"):
-                con_a.execute(f"DELETE FROM {tbl_clr}")
-            rebuilt_steps: list[tuple[Any, ...]] = []
-            for s_pos, item in enumerate(unified_turns):
-                exec_id = str(item["exec_id"])
-                origin = str(item["origin"])
-                u_txt = str(item["user_text"] or "").strip()
-                a_txt = str(item["assistant_text"] or "").strip()
-                sec = int(item["created_at"] or 0) or now_ts()
-                client_msg_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{exec_id}:client"))
-                u_sidx = s_pos * 2
-                m_u, p_u = _build_agy_user_input_step(sec, exec_id, traj_id, u_sidx, agy_id, u_txt, client_msg_id)
-                m_a, p_a = _build_agy_planner_response_step(sec + 1, exec_id, traj_id, u_sidx + 1, agy_id, a_txt)
-                rebuilt_steps.append((u_sidx, 14, 3, 0, m_u, p_u, 0))
-                rebuilt_steps.append((u_sidx + 1, 15, 3, 0, m_a, p_a, 0))
-                if needs_inplace_rebuild:
-                    ts_u_iso = dt.datetime.fromtimestamp(sec, tz=dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                    ts_a_iso = dt.datetime.fromtimestamp(sec + 1, tz=dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                    item_ram_loaded = (not was_loaded_in_ls_ram) or (u_sidx < len(ls_steps))
-                    to_insert_transcript.append({
-                        "step_index": u_sidx,
-                        "source": "USER_EXPLICIT",
-                        "type": "USER_INPUT",
-                        "status": "DONE",
-                        "created_at": ts_u_iso,
-                        "mirror_source": "codex",
-                        "ram_loaded": item_ram_loaded,
-                        "execution_id": exec_id,
-                        "content": f"<USER_REQUEST>\n{u_txt}\n</USER_REQUEST>",
-                    })
-                    to_insert_transcript.append({
-                        "step_index": u_sidx + 1,
-                        "source": "MODEL",
-                        "type": "PLANNER_RESPONSE",
-                        "status": "DONE",
-                        "created_at": ts_a_iso,
-                        "mirror_source": "codex",
-                        "ram_loaded": item_ram_loaded,
-                        "execution_id": exec_id,
-                        "model": "codex-chatgpt-sync" if origin == "codex" else "gemini-unified-sync",
-                        "content": a_txt,
-                    })
-                elif origin == "codex" and f'"execution_id":"{exec_id}"' not in existing_compact_txt:
-                    ts_u_iso = dt.datetime.fromtimestamp(sec, tz=dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                    ts_a_iso = dt.datetime.fromtimestamp(sec + 1, tz=dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                    to_insert_transcript.append({
-                        "step_index": u_sidx,
-                        "source": "USER_EXPLICIT",
-                        "type": "USER_INPUT",
-                        "status": "DONE",
-                        "created_at": ts_u_iso,
-                        "mirror_source": "codex",
-                        "ram_loaded": not was_loaded_in_ls_ram,
-                        "execution_id": exec_id,
-                        "content": f"<USER_REQUEST>\n{u_txt}\n</USER_REQUEST>",
-                    })
-                    to_insert_transcript.append({
-                        "step_index": u_sidx + 1,
-                        "source": "MODEL",
-                        "type": "PLANNER_RESPONSE",
-                        "status": "DONE",
-                        "created_at": ts_a_iso,
-                        "mirror_source": "codex",
-                        "ram_loaded": not was_loaded_in_ls_ram,
-                        "execution_id": exec_id,
-                        "model": "codex-chatgpt-sync",
-                        "content": a_txt,
-                    })
-            if rebuilt_steps:
-                con_a.executemany(
-                    "INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    rebuilt_steps,
-                )
-            written_turns = len(unified_turns)
+            if is_protected_fork_or_native:
+                # NEVER execute global DELETE FROM steps / gen_metadata / executor_metadata / parent_references!
+                own_mirror_indices: set[int] = set()
+                max_preserved_idx = -1
+                for er in existing_rows:
+                    er_idx = int(er[0])
+                    er_eid = _extract_step_meta_exec_id(er[1])
+                    if _is_own_codex_mirror_exec_id(er_eid, tid, agy_id, is_fork_protected, fork_base_c_idx):
+                        own_mirror_indices.add(er_idx)
+                    elif er_idx > max_preserved_idx:
+                        max_preserved_idx = er_idx
+                if own_mirror_indices:
+                    con_a.executemany("DELETE FROM steps WHERE idx = ?", [(di,) for di in sorted(own_mirror_indices)])
+                rebuilt_steps = []
+                next_p_idx = max_preserved_idx + 1
+                for item in unified_turns:
+                    exec_id = str(item["exec_id"])
+                    origin = str(item["origin"])
+                    if origin == "antigravity" and (has_native_agy_steps or has_native_agy_turns_any or is_fork_protected):
+                        continue
+                    u_txt = str(item["user_text"] or "").strip()
+                    a_txt = str(item["assistant_text"] or "").strip()
+                    sec = int(item["created_at"] or 0) or now_ts()
+                    client_msg_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{exec_id}:client"))
+                    u_sidx = next_p_idx
+                    next_p_idx += 2
+                    m_u, p_u = _build_agy_user_input_step(sec, exec_id, traj_id, u_sidx, agy_id, u_txt, client_msg_id)
+                    m_a, p_a = _build_agy_planner_response_step(sec + 1, exec_id, traj_id, u_sidx + 1, agy_id, a_txt)
+                    rebuilt_steps.append((u_sidx, 14, 3, 0, m_u, p_u, 0))
+                    rebuilt_steps.append((u_sidx + 1, 15, 3, 0, m_a, p_a, 0))
+                    if f'"execution_id":"{exec_id}"' not in chunk_compact_txt:
+                        ts_u_iso = dt.datetime.fromtimestamp(sec, tz=dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                        ts_a_iso = dt.datetime.fromtimestamp(sec + 1, tz=dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                        item_ram_loaded = (not was_loaded_in_ls_ram) or (u_sidx < len(ls_steps))
+                        to_insert_transcript.append({
+                            "step_index": u_sidx,
+                            "source": "USER_EXPLICIT",
+                            "type": "USER_INPUT",
+                            "status": "DONE",
+                            "created_at": ts_u_iso,
+                            "mirror_source": "codex",
+                            "ram_loaded": item_ram_loaded,
+                            "execution_id": exec_id,
+                            "content": f"<USER_REQUEST>\n{u_txt}\n</USER_REQUEST>",
+                        })
+                        to_insert_transcript.append({
+                            "step_index": u_sidx + 1,
+                            "source": "MODEL",
+                            "type": "PLANNER_RESPONSE",
+                            "status": "DONE",
+                            "created_at": ts_a_iso,
+                            "mirror_source": "codex",
+                            "ram_loaded": item_ram_loaded,
+                            "execution_id": exec_id,
+                            "model": "codex-chatgpt-sync" if origin == "codex" else "gemini-unified-sync",
+                            "content": a_txt,
+                        })
+                if rebuilt_steps:
+                    con_a.executemany(
+                        "INSERT OR REPLACE INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        rebuilt_steps,
+                    )
+                written_turns = len(rebuilt_steps) // 2
+            else:
+                for tbl_clr in ("steps", "gen_metadata", "executor_metadata", "battle_mode_infos"):
+                    con_a.execute(f"DELETE FROM {tbl_clr}")
+                rebuilt_steps = []
+                for s_pos, item in enumerate(unified_turns):
+                    exec_id = str(item["exec_id"])
+                    origin = str(item["origin"])
+                    u_txt = str(item["user_text"] or "").strip()
+                    a_txt = str(item["assistant_text"] or "").strip()
+                    sec = int(item["created_at"] or 0) or now_ts()
+                    client_msg_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{exec_id}:client"))
+                    u_sidx = s_pos * 2
+                    m_u, p_u = _build_agy_user_input_step(sec, exec_id, traj_id, u_sidx, agy_id, u_txt, client_msg_id)
+                    m_a, p_a = _build_agy_planner_response_step(sec + 1, exec_id, traj_id, u_sidx + 1, agy_id, a_txt)
+                    rebuilt_steps.append((u_sidx, 14, 3, 0, m_u, p_u, 0))
+                    rebuilt_steps.append((u_sidx + 1, 15, 3, 0, m_a, p_a, 0))
+                    if needs_inplace_rebuild:
+                        ts_u_iso = dt.datetime.fromtimestamp(sec, tz=dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                        ts_a_iso = dt.datetime.fromtimestamp(sec + 1, tz=dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                        item_ram_loaded = (not was_loaded_in_ls_ram) or (u_sidx < len(ls_steps))
+                        to_insert_transcript.append({
+                            "step_index": u_sidx,
+                            "source": "USER_EXPLICIT",
+                            "type": "USER_INPUT",
+                            "status": "DONE",
+                            "created_at": ts_u_iso,
+                            "mirror_source": "codex",
+                            "ram_loaded": item_ram_loaded,
+                            "execution_id": exec_id,
+                            "content": f"<USER_REQUEST>\n{u_txt}\n</USER_REQUEST>",
+                        })
+                        to_insert_transcript.append({
+                            "step_index": u_sidx + 1,
+                            "source": "MODEL",
+                            "type": "PLANNER_RESPONSE",
+                            "status": "DONE",
+                            "created_at": ts_a_iso,
+                            "mirror_source": "codex",
+                            "ram_loaded": item_ram_loaded,
+                            "execution_id": exec_id,
+                            "model": "codex-chatgpt-sync" if origin == "codex" else "gemini-unified-sync",
+                            "content": a_txt,
+                        })
+                    elif origin == "codex" and f'"execution_id":"{exec_id}"' not in existing_compact_txt:
+                        ts_u_iso = dt.datetime.fromtimestamp(sec, tz=dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                        ts_a_iso = dt.datetime.fromtimestamp(sec + 1, tz=dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                        to_insert_transcript.append({
+                            "step_index": u_sidx,
+                            "source": "USER_EXPLICIT",
+                            "type": "USER_INPUT",
+                            "status": "DONE",
+                            "created_at": ts_u_iso,
+                            "mirror_source": "codex",
+                            "ram_loaded": not was_loaded_in_ls_ram,
+                            "execution_id": exec_id,
+                            "content": f"<USER_REQUEST>\n{u_txt}\n</USER_REQUEST>",
+                        })
+                        to_insert_transcript.append({
+                            "step_index": u_sidx + 1,
+                            "source": "MODEL",
+                            "type": "PLANNER_RESPONSE",
+                            "status": "DONE",
+                            "created_at": ts_a_iso,
+                            "mirror_source": "codex",
+                            "ram_loaded": not was_loaded_in_ls_ram,
+                            "execution_id": exec_id,
+                            "model": "codex-chatgpt-sync",
+                            "content": a_txt,
+                        })
+                if rebuilt_steps:
+                    con_a.executemany(
+                        "INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        rebuilt_steps,
+                    )
+                written_turns = len(unified_turns)
         else:
             next_idx = max_idx + 1
             to_insert_steps: list[tuple[Any, ...]] = []
@@ -9406,18 +9811,55 @@ def sync_codex_turns_to_agy_conversation(
     finally:
         con_a.close()
 
-    # Sync transcript.jsonl & transcript_full.jsonl (in-place overwrite on rollback; idempotent append on normal turns)
+    # Sync transcript.jsonl & transcript_full.jsonl (non-destructive mirror-only prune on protected sessions)
     if needs_inplace_rebuild:
-        logs_dir.mkdir(parents=True, exist_ok=True)
-        rebuilt_body = (
-            "\n".join(json.dumps(item, ensure_ascii=False, separators=(",", ":")) for item in to_insert_transcript) + "\n"
-            if to_insert_transcript
-            else ""
-        )
-        (logs_dir / "transcript.jsonl").write_text(rebuilt_body, encoding="utf-8")
-        tpath_full_rb = logs_dir / "transcript_full.jsonl"
-        if tpath_full_rb.exists():
-            tpath_full_rb.write_text(rebuilt_body, encoding="utf-8")
+        if is_protected_fork_or_native:
+            for tfname in ("transcript.jsonl", "transcript_full.jsonl"):
+                tpath_rb = logs_dir / tfname
+                if tfname == "transcript_full.jsonl" and not tpath_rb.exists():
+                    continue
+                if not tpath_rb.exists() and not to_insert_transcript:
+                    continue
+                logs_dir.mkdir(parents=True, exist_ok=True)
+                ex_lines_rb = tpath_rb.read_text(encoding="utf-8", errors="replace").splitlines() if tpath_rb.exists() else []
+                kept_lines_rb: list[str] = []
+                for ln_rb in ex_lines_rb:
+                    drop_ln = False
+                    if "codex_mirror_" in ln_rb:
+                        try:
+                            obj_rb = json.loads(ln_rb)
+                            if isinstance(obj_rb, dict):
+                                rb_eid = str(obj_rb.get("execution_id") or "")
+                                if _is_own_codex_mirror_exec_id(rb_eid, tid, agy_id, is_fork_protected, fork_base_c_idx):
+                                    drop_ln = True
+                        except Exception:
+                            pass
+                    if not drop_ln:
+                        kept_lines_rb.append(ln_rb)
+                kept_joined = "\n".join(kept_lines_rb)
+                new_lines_rb = [
+                    json.dumps(item, ensure_ascii=False, separators=(",", ":"))
+                    for item in to_insert_transcript
+                    if f'"execution_id":"{item["execution_id"]}"' not in chunk_compact_txt
+                    and f'"execution_id":"{item["execution_id"]}"' not in kept_joined
+                ]
+                merged_lines_rb = kept_lines_rb + new_lines_rb
+                if merged_lines_rb != ex_lines_rb or (not tpath_rb.exists() and merged_lines_rb):
+                    tpath_rb.write_text(
+                        ("\n".join(merged_lines_rb) + "\n") if merged_lines_rb else "",
+                        encoding="utf-8",
+                    )
+        else:
+            logs_dir.mkdir(parents=True, exist_ok=True)
+            rebuilt_body = (
+                "\n".join(json.dumps(item, ensure_ascii=False, separators=(",", ":")) for item in to_insert_transcript) + "\n"
+                if to_insert_transcript
+                else ""
+            )
+            (logs_dir / "transcript.jsonl").write_text(rebuilt_body, encoding="utf-8")
+            tpath_full_rb = logs_dir / "transcript_full.jsonl"
+            if tpath_full_rb.exists():
+                tpath_full_rb.write_text(rebuilt_body, encoding="utf-8")
     elif to_insert_transcript:
         logs_dir.mkdir(parents=True, exist_ok=True)
         for tfname in ("transcript.jsonl", "transcript_full.jsonl"):
@@ -9429,6 +9871,7 @@ def sync_codex_turns_to_agy_conversation(
                 json.dumps(item, ensure_ascii=False, separators=(",", ":"))
                 for item in to_insert_transcript
                 if f'"execution_id":"{item["execution_id"]}"' not in existing_txt
+                and f'"execution_id":"{item["execution_id"]}"' not in chunk_compact_txt
             ]
             if add_lines:
                 needs_nl = bool(existing_txt and not existing_txt.endswith("\n"))
@@ -9485,9 +9928,28 @@ def sync_codex_turns_to_agy_conversation(
             (agy_id,),
         )
         ingest_agy_transcript_turns(bridge_con, agy_id, cwd, force=True)
-        # All surviving turns in rebuilt transcript.jsonl are tagged mirror_source='codex', so native ledger count is 0:
-        # reset Codex<-Agy watermark to 0 so the very next Antigravity turn (turn_index=1) syncs immediately!
-        _set_watermark(bridge_con, "codex", tid, "antigravity", agy_id, 0, 0, "", allow_decrease=True)
+        if is_protected_fork_or_native:
+            # Preserve existing Codex<-Agy watermark clamped to current Antigravity ledger count (never zero out a fork/chunked session!)
+            prev_ca_turn, prev_ca_mem, _ = _get_watermark(bridge_con, "codex", tid, "antigravity", agy_id)
+            agy_top_rb = bridge_con.execute(
+                "SELECT turn_index FROM conversation_turn_ledger WHERE source_client = 'antigravity' AND session_id = ? ORDER BY turn_index DESC LIMIT 1",
+                (agy_id,),
+            ).fetchone()
+            cur_agy_max_rb = int(agy_top_rb["turn_index"]) if agy_top_rb else 0
+            clamped_ca_idx = min(prev_ca_turn, cur_agy_max_rb)
+            ca_hash_rb = ""
+            if clamped_ca_idx > 0:
+                ca_h_row = bridge_con.execute(
+                    "SELECT content_hash FROM conversation_turn_ledger WHERE source_client = 'antigravity' AND session_id = ? AND turn_index = ?",
+                    (agy_id, clamped_ca_idx),
+                ).fetchone()
+                if ca_h_row:
+                    ca_hash_rb = str(ca_h_row["content_hash"] or "")
+            _set_watermark(bridge_con, "codex", tid, "antigravity", agy_id, clamped_ca_idx, prev_ca_mem, ca_hash_rb, allow_decrease=True)
+        else:
+            # All surviving turns in rebuilt transcript.jsonl are tagged mirror_source='codex', so native ledger count is 0:
+            # reset Codex<-Agy watermark to 0 so the very next Antigravity turn (turn_index=1) syncs immediately!
+            _set_watermark(bridge_con, "codex", tid, "antigravity", agy_id, 0, 0, "", allow_decrease=True)
         # Reconcile Agy<-Codex watermark on the same permanent agy_id
         prev_ac_turn, prev_ac_mem, _ = _get_watermark(bridge_con, "antigravity", agy_id, "codex", tid)
         codex_total_row = bridge_con.execute(
@@ -9562,7 +10024,7 @@ def sync_codex_turns_to_agy_conversation(
 
     # Load into LS RAM only when trajectory is currently unloaded (NEVER rotate/archive UUID!)
     ram_verified = False
-    expected_unified_steps = len(unified_turns) * 2
+    expected_unified_steps = total_db_steps if is_protected_fork_or_native else (len(unified_turns) * 2)
     unified_sig = hashlib.sha1(
         "|".join(
             f"{it['exec_id']}:{_turn_content_hash(str(it['user_text']), str(it['assistant_text']))}"
@@ -10697,38 +11159,39 @@ def read_agy_thread_data(
             con.close()
 
     logs_dir = AGY_BRAIN_DIR / conversation_id / ".system_generated" / "logs"
-    tpath = logs_dir / "transcript_full.jsonl"
-    if not tpath.exists():
-        tpath = logs_dir / "transcript.jsonl"
-    if not tpath.exists():
+    t_entries = _list_agy_transcript_files_with_chunks(logs_dir, prefer_full=True)
+    if not t_entries:
         return {"meta": meta, "messages": [], "error": f"Transcript not found in {logs_dir}"}
 
     messages: list[str] = []
-    with tpath.open("r", encoding="utf-8", errors="replace") as f:
-        for line in f:
-            if '"USER_INPUT"' not in line and '"PLANNER_RESPONSE"' not in line:
-                continue
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                obj = json.loads(line)
-            except Exception:
-                continue
-            src = obj.get("source")
-            typ = obj.get("type")
-            is_codex_mirror = str(obj.get("mirror_source") or "").strip().lower() == "codex"
-            content = (obj.get("content") or "").strip()
-            if src == "USER_EXPLICIT" and typ == "USER_INPUT" and content:
-                messages.append(f"{'USER (via ChatGPT)' if is_codex_mirror else 'USER'}: {content}")
-            elif src == "MODEL" and typ == "PLANNER_RESPONSE":
-                tcalls = obj.get("tool_calls") or []
-                tool_names = [str(tc.get("name") or tc.get("tool_name") or "") for tc in tcalls if isinstance(tc, dict)]
-                tool_names = [t for t in tool_names if t]
-                if content:
-                    messages.append(f"{'CHATGPT/CODEX' if is_codex_mirror else 'ANTIGRAVITY'}: {content}")
-                elif tool_names:
-                    messages.append(f"ANTIGRAVITY [tools]: {', '.join(tool_names)}")
+    for tpath, _ in t_entries:
+        if not tpath.exists():
+            continue
+        with tpath.open("r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if '"USER_INPUT"' not in line and '"PLANNER_RESPONSE"' not in line:
+                    continue
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    obj = json.loads(line)
+                except Exception:
+                    continue
+                src = obj.get("source")
+                typ = obj.get("type")
+                is_codex_mirror = str(obj.get("mirror_source") or "").strip().lower() == "codex"
+                content = (obj.get("content") or "").strip()
+                if src == "USER_EXPLICIT" and typ == "USER_INPUT" and content:
+                    messages.append(f"{'USER (via ChatGPT)' if is_codex_mirror else 'USER'}: {content}")
+                elif src == "MODEL" and typ == "PLANNER_RESPONSE":
+                    tcalls = obj.get("tool_calls") or []
+                    tool_names = [str(tc.get("name") or tc.get("tool_name") or "") for tc in tcalls if isinstance(tc, dict)]
+                    tool_names = [t for t in tool_names if t]
+                    if content:
+                        messages.append(f"{'CHATGPT/CODEX' if is_codex_mirror else 'ANTIGRAVITY'}: {content}")
+                    elif tool_names:
+                        messages.append(f"ANTIGRAVITY [tools]: {', '.join(tool_names)}")
 
     kept = messages[-(max(1, last_n_turns) * 2) :]
     return {"meta": meta, "messages": kept, "max_chars": max_chars}
@@ -10859,6 +11322,614 @@ def build_codex_exec_command(
 
 _ACTIVE_EXEC_SESSIONS: dict[str, dict[str, Any]] = {}
 _ACTIVE_EXEC_LOCK = threading.Lock()
+_TLS_REQ_CTX = threading.local()
+_INFLIGHT_MCP_CALLS: dict[str, dict[str, Any]] = {}
+_INFLIGHT_MCP_LOCK = threading.Lock()
+_ACTIVE_QUEUE_WATCHDOGS: dict[str, dict[str, Any]] = {}
+_ACTIVE_QUEUE_WATCHDOGS_LOCK = threading.Lock()
+_ORPHAN_WATCHDOG_POLL_S = 1.0
+_ORPHAN_WATCHDOG_IDLE_GRACE_S = 4.0
+
+_DENY_KILL_PROC_SUBSTRS = (
+    "chatgpt",
+    "language_server",
+    "antigravity",
+    "explorer",
+    "svchost",
+    "csrss",
+    "wininit",
+    "lsass",
+    "services",
+)
+_ALLOW_KILL_PROC_PREFIXES = (
+    "codex",
+    "node",
+    "python",
+    "cmd",
+    "pwsh",
+    "powershell",
+    "sh",
+    "bash",
+)
+
+
+def _get_tls_inflight_ctx() -> dict[str, Any] | None:
+    ctx = getattr(_TLS_REQ_CTX, "current", None)
+    return ctx if isinstance(ctx, dict) else None
+
+
+def _update_tls_inflight_ctx(
+    agy_id: str = "",
+    codex_tid: str = "",
+    fork_id: str = "",
+) -> threading.Event | None:
+    ctx = _get_tls_inflight_ctx()
+    if ctx is None:
+        return None
+    with _INFLIGHT_MCP_LOCK:
+        if agy_id:
+            ctx["agy_id"] = agy_id
+        if codex_tid:
+            ctx["codex_tid"] = codex_tid
+        if fork_id:
+            ctx["fork_id"] = fork_id
+        ev = ctx.get("cancel_event")
+    return ev if isinstance(ev, threading.Event) else None
+
+
+def _get_win_pid_info(pid: int) -> tuple[str, int, float]:
+    """Return `(exe_basename_lower, creation_filetime_100ns, creation_unix_epoch)` via Win32 kernel32 in <0.1ms."""
+    if os.name != "nt" or pid <= 0:
+        return ("", 0, 0.0)
+    try:
+        import ctypes
+
+        class _FILETIME(ctypes.Structure):
+            _fields_ = [("dwLowDateTime", ctypes.c_ulong), ("dwHighDateTime", ctypes.c_ulong)]
+
+        k32 = ctypes.windll.kernel32
+        h_raw = k32.OpenProcess(0x1000, False, int(pid))
+        if not h_raw:
+            return ("", 0, 0.0)
+        h = ctypes.c_void_p(h_raw)
+        try:
+            exe_name = ""
+            buf = ctypes.create_unicode_buffer(1024)
+            sz = ctypes.c_ulong(1024)
+            if k32.QueryFullProcessImageNameW(h, ctypes.c_ulong(0), buf, ctypes.byref(sz)):
+                raw_img = buf.value or ""
+                if raw_img:
+                    exe_name = ntpath.basename(raw_img).lower()
+            ft_c = _FILETIME()
+            ft_e = _FILETIME()
+            ft_k = _FILETIME()
+            ft_u = _FILETIME()
+            ft_val = 0
+            epoch_s = 0.0
+            if k32.GetProcessTimes(h, ctypes.byref(ft_c), ctypes.byref(ft_e), ctypes.byref(ft_k), ctypes.byref(ft_u)):
+                ft_val = (int(ft_c.dwHighDateTime) << 32) | int(ft_c.dwLowDateTime)
+                if ft_val > 116444736000000000:
+                    epoch_s = (ft_val - 116444736000000000) / 10_000_000.0
+            return (exe_name, ft_val, epoch_s)
+        finally:
+            k32.CloseHandle(h)
+    except Exception:
+        return ("", 0, 0.0)
+
+
+def _win_terminate_process_tree_fast(root_pid: int) -> None:
+    """Walk descendant tree via Win32 Toolhelp32 and call TerminateProcess in ~10ms (avoiding 600ms taskkill.exe overhead)."""
+    if os.name != "nt" or root_pid <= 0:
+        return
+    try:
+        import ctypes
+
+        class _PROCESSENTRY32W(ctypes.Structure):
+            _fields_ = [
+                ("dwSize", ctypes.c_uint32),
+                ("cntUsage", ctypes.c_uint32),
+                ("th32ProcessID", ctypes.c_uint32),
+                ("th32DefaultHeapID", ctypes.c_size_t),
+                ("th32ModuleID", ctypes.c_uint32),
+                ("cntThreads", ctypes.c_uint32),
+                ("th32ParentProcessID", ctypes.c_uint32),
+                ("pcPriClassBase", ctypes.c_long),
+                ("dwFlags", ctypes.c_uint32),
+                ("szExeFile", ctypes.c_wchar * 260),
+            ]
+
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateToolhelp32Snapshot.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
+        k32.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
+        k32.Process32FirstW.argtypes = [ctypes.c_void_p, ctypes.POINTER(_PROCESSENTRY32W)]
+        k32.Process32FirstW.restype = ctypes.c_int
+        k32.Process32NextW.argtypes = [ctypes.c_void_p, ctypes.POINTER(_PROCESSENTRY32W)]
+        k32.Process32NextW.restype = ctypes.c_int
+        k32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+        k32.OpenProcess.restype = ctypes.c_void_p
+        k32.TerminateProcess.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        k32.TerminateProcess.restype = ctypes.c_int
+        k32.CloseHandle.argtypes = [ctypes.c_void_p]
+
+        children_map: dict[int, list[tuple[int, str]]] = {}
+        h_snap = k32.CreateToolhelp32Snapshot(0x00000002, 0)
+        if h_snap and h_snap != ctypes.c_void_p(-1).value:
+            try:
+                pe = _PROCESSENTRY32W()
+                pe.dwSize = ctypes.sizeof(_PROCESSENTRY32W)
+                if k32.Process32FirstW(h_snap, ctypes.byref(pe)):
+                    while True:
+                        children_map.setdefault(int(pe.th32ParentProcessID), []).append(
+                            (int(pe.th32ProcessID), (pe.szExeFile or "").lower())
+                        )
+                        if not k32.Process32NextW(h_snap, ctypes.byref(pe)):
+                            break
+            finally:
+                k32.CloseHandle(h_snap)
+
+        targets: list[int] = []
+        stack = [int(root_pid)]
+        seen = {int(root_pid)}
+        while stack:
+            cur = stack.pop()
+            targets.append(cur)
+            for cpid, cexe in children_map.get(cur, []):
+                if cpid not in seen and not any(bad in cexe for bad in _DENY_KILL_PROC_SUBSTRS):
+                    seen.add(cpid)
+                    stack.append(cpid)
+
+        for tpid in reversed(targets):
+            hp = k32.OpenProcess(0x0001, 0, tpid)
+            if hp:
+                try:
+                    k32.TerminateProcess(hp, 1)
+                finally:
+                    k32.CloseHandle(hp)
+    except Exception:
+        pass
+
+
+def _terminate_codex_exec_pid_safely(
+    pid: int,
+    started_at: int = 0,
+    create_ft: int = 0,
+    proc_obj: subprocess.Popen[Any] | None = None,
+) -> bool:
+    """Terminate an active `codex exec` subprocess + child tree while NEVER touching ChatGPT.exe, language_server, or daemons."""
+    if pid <= 0:
+        return False
+    if proc_obj is not None and proc_obj.poll() is not None:
+        return False
+    if proc_obj is None and not _is_pid_alive(pid):
+        return False
+
+    if os.name == "nt":
+        exe_name, actual_ft, actual_epoch = _get_win_pid_info(pid)
+        if exe_name and any(bad in exe_name for bad in _DENY_KILL_PROC_SUBSTRS):
+            return False
+        if proc_obj is None:
+            if exe_name and not any(exe_name.startswith(pref) for pref in _ALLOW_KILL_PROC_PREFIXES):
+                return False
+            if create_ft > 0 and actual_ft > 0 and abs(actual_ft - create_ft) > 10_000_000:
+                return False
+            if create_ft <= 0 and started_at > 0 and actual_epoch > 0.0 and abs(actual_epoch - float(started_at)) > 45.0:
+                return False
+        _win_terminate_process_tree_fast(int(pid))
+        if _is_pid_alive(pid):
+            try:
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(int(pid))],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=4,
+                )
+            except Exception:
+                pass
+        if proc_obj is not None and proc_obj.poll() is None:
+            try:
+                proc_obj.kill()
+            except Exception:
+                pass
+    else:
+        if proc_obj is None:
+            proc_cmdline_p = Path(f"/proc/{int(pid)}/cmdline")
+            if proc_cmdline_p.exists():
+                try:
+                    raw_cl = proc_cmdline_p.read_bytes().replace(b"\x00", b" ").decode("utf-8", errors="replace").lower()
+                    if any(bad in raw_cl for bad in ("chatgpt", "language_server", "app-server", "exec-server")):
+                        return False
+                except Exception:
+                    pass
+        try:
+            pgid = os.getpgid(int(pid))
+            if pgid > 1 and pgid != os.getpgrp():
+                os.killpg(pgid, signal.SIGKILL)
+        except Exception:
+            pass
+        try:
+            os.kill(int(pid), signal.SIGKILL)
+        except Exception:
+            pass
+        if proc_obj is not None and proc_obj.poll() is None:
+            try:
+                proc_obj.kill()
+            except Exception:
+                pass
+
+    for _ in range(16):
+        if not _is_pid_alive(pid):
+            return True
+        time.sleep(0.02)
+    return not _is_pid_alive(pid)
+
+
+def _save_active_codex_exec_pid(
+    bridge_con: sqlite3.Connection | None,
+    session_key: str,
+    pid: int,
+    agy_id: str = "",
+    thread_id: str = "",
+    started_at: int = 0,
+    create_ft: int = 0,
+) -> None:
+    key = (session_key or thread_id or agy_id or "").strip()
+    if not key or pid <= 0:
+        return
+    own_con = None
+    con = bridge_con
+    try:
+        if con is None:
+            own_con = init_bridge_db()
+            con = own_con
+        ts = int(started_at or now_ts())
+        payload = {
+            "pid": int(pid),
+            "agy_id": (agy_id or "").strip(),
+            "thread_id": (thread_id or "").strip(),
+            "started_at": ts,
+            "create_ft": int(create_ft or 0),
+        }
+        con.execute(
+            """
+            INSERT INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at)
+            VALUES ('active_codex_exec_pid', ?, ?, ?, ?)
+            ON CONFLICT(source_client, session_id) DO UPDATE SET
+                source_marker = excluded.source_marker,
+                total_turns = excluded.total_turns,
+                updated_at = excluded.updated_at
+            """,
+            (key, json.dumps(payload, ensure_ascii=False, separators=(",", ":")), int(pid), ts),
+        )
+        con.commit()
+    except Exception as exc:
+        log_err(f"Warning: _save_active_codex_exec_pid failed for {key}: {exc}")
+    finally:
+        if own_con is not None:
+            own_con.close()
+
+
+def _clear_active_codex_exec_pid(
+    bridge_con: sqlite3.Connection | None,
+    session_key: str = "",
+    pid: int = 0,
+    agy_id: str = "",
+    thread_id: str = "",
+) -> None:
+    own_con = None
+    con = bridge_con
+    try:
+        if con is None:
+            own_con = init_bridge_db()
+            con = own_con
+        rows = con.execute(
+            "SELECT session_id, source_marker, total_turns FROM source_versions WHERE source_client = 'active_codex_exec_pid'"
+        ).fetchall()
+        to_del: list[str] = []
+        for r in rows:
+            sid = str(r["session_id"] or "")
+            r_pid = int(r["total_turns"] or 0)
+            obj: dict[str, Any] = {}
+            try:
+                obj = json.loads(str(r["source_marker"] or "{}"))
+            except Exception:
+                obj = {}
+            obj_pid = int(obj.get("pid") or r_pid or 0)
+            match_key = bool(session_key and sid == session_key)
+            match_pid = bool(pid > 0 and obj_pid == pid)
+            match_agy = bool(agy_id and (sid == agy_id or str(obj.get("agy_id") or "") == agy_id))
+            match_tid = bool(thread_id and (sid == thread_id or str(obj.get("thread_id") or "") == thread_id))
+            if match_pid or (pid <= 0 and (match_key or match_agy or match_tid)):
+                to_del.append(sid)
+        if to_del:
+            con.executemany(
+                "DELETE FROM source_versions WHERE source_client = 'active_codex_exec_pid' AND session_id = ?",
+                [(s,) for s in to_del],
+            )
+            con.commit()
+    except Exception:
+        pass
+    finally:
+        if own_con is not None:
+            own_con.close()
+
+
+def _find_active_codex_exec_pids(
+    bridge_con: sqlite3.Connection,
+    agy_id: str = "",
+    codex_tid: str = "",
+) -> list[tuple[str, dict[str, Any]]]:
+    clean_a = (agy_id or "").strip()
+    clean_t = (codex_tid or "").strip()
+    if not clean_a and not clean_t:
+        return []
+    out: list[tuple[str, dict[str, Any]]] = []
+    try:
+        rows = bridge_con.execute(
+            "SELECT session_id, source_marker, total_turns, updated_at FROM source_versions WHERE source_client = 'active_codex_exec_pid'"
+        ).fetchall()
+        for r in rows:
+            sid = str(r["session_id"] or "")
+            try:
+                obj = json.loads(str(r["source_marker"] or "{}"))
+                if not isinstance(obj, dict):
+                    obj = {}
+            except Exception:
+                obj = {}
+            if "pid" not in obj and int(r["total_turns"] or 0) > 0:
+                obj["pid"] = int(r["total_turns"])
+            if "started_at" not in obj:
+                obj["started_at"] = int(r["updated_at"] or 0)
+            if (
+                (clean_a and (sid == clean_a or str(obj.get("agy_id") or "") == clean_a))
+                or (clean_t and (sid == clean_t or str(obj.get("thread_id") or "") == clean_t))
+            ):
+                out.append((sid, obj))
+    except Exception:
+        pass
+    return out
+
+
+def _save_active_codex_fork(
+    bridge_con: sqlite3.Connection | None,
+    fork_id: str,
+    agy_id: str = "",
+    main_tid: str = "",
+) -> None:
+    fid = (fork_id or "").strip()
+    if not fid:
+        return
+    own_con = None
+    con = bridge_con
+    try:
+        if con is None:
+            own_con = init_bridge_db()
+            con = own_con
+        payload = json.dumps({"fork_id": fid, "agy_id": (agy_id or "").strip(), "main_tid": (main_tid or "").strip()}, ensure_ascii=False, separators=(",", ":"))
+        con.execute(
+            """
+            INSERT INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at)
+            VALUES ('active_codex_fork', ?, ?, 1, ?)
+            ON CONFLICT(source_client, session_id) DO UPDATE SET
+                source_marker = excluded.source_marker,
+                total_turns = 1,
+                updated_at = excluded.updated_at
+            """,
+            (fid, payload, now_ts()),
+        )
+        con.commit()
+    except Exception:
+        pass
+    finally:
+        if own_con is not None:
+            own_con.close()
+
+
+def _clear_active_codex_fork(bridge_con: sqlite3.Connection | None, fork_id: str) -> None:
+    fid = (fork_id or "").strip()
+    if not fid:
+        return
+    own_con = None
+    con = bridge_con
+    try:
+        if con is None:
+            own_con = init_bridge_db()
+            con = own_con
+        con.execute("DELETE FROM source_versions WHERE source_client = 'active_codex_fork' AND session_id = ?", (fid,))
+        con.commit()
+    except Exception:
+        pass
+    finally:
+        if own_con is not None:
+            own_con.close()
+
+
+def _record_agy_cancel_signal(
+    bridge_con: sqlite3.Connection | None,
+    agy_id: str = "",
+    codex_tid: str = "",
+    reason: str = "agy_stop",
+) -> None:
+    keys = [k for k in dict.fromkeys([(agy_id or "").strip(), (codex_tid or "").strip()]) if k]
+    if not keys:
+        return
+    own_con = None
+    con = bridge_con
+    try:
+        if con is None:
+            own_con = init_bridge_db()
+            con = own_con
+        ts = now_ts()
+        ts_ms = int(time.time() * 1000)
+        marker = json.dumps({"reason": reason, "ts_ms": ts_ms, "agy_id": (agy_id or "").strip(), "codex_tid": (codex_tid or "").strip()}, ensure_ascii=False, separators=(",", ":"))
+        for k in keys:
+            con.execute(
+                """
+                INSERT INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at)
+                VALUES ('agy_cancel_signal', ?, ?, 1, ?)
+                ON CONFLICT(source_client, session_id) DO UPDATE SET
+                    source_marker = excluded.source_marker,
+                    total_turns = 1,
+                    updated_at = excluded.updated_at
+                """,
+                (k, marker, ts),
+            )
+        con.commit()
+    except Exception as exc:
+        log_err(f"Warning: _record_agy_cancel_signal failed: {exc}")
+    finally:
+        if own_con is not None:
+            own_con.close()
+
+
+def _clear_agy_cancel_signal(
+    bridge_con: sqlite3.Connection | None,
+    agy_id: str = "",
+    codex_tid: str = "",
+) -> None:
+    keys = [k for k in dict.fromkeys([(agy_id or "").strip(), (codex_tid or "").strip()]) if k]
+    if not keys:
+        return
+    own_con = None
+    con = bridge_con
+    try:
+        if con is None:
+            own_con = init_bridge_db()
+            con = own_con
+        con.executemany(
+            "DELETE FROM source_versions WHERE source_client = 'agy_cancel_signal' AND session_id = ?",
+            [(k,) for k in keys],
+        )
+        con.commit()
+    except Exception:
+        pass
+    finally:
+        if own_con is not None:
+            own_con.close()
+
+
+def _check_agy_cancel_signal_since(agy_id: str, codex_tid: str, start_ms: int) -> str:
+    keys = [k for k in dict.fromkeys([(agy_id or "").strip(), (codex_tid or "").strip()]) if k]
+    if not keys:
+        return ""
+    _sync_runtime_paths_from_env()
+    con_ro = open_ro_sqlite(BRIDGE_DB)
+    if con_ro is None:
+        return ""
+    try:
+        placeholders = ",".join("?" for _ in keys)
+        rows = con_ro.execute(
+            f"SELECT source_marker, updated_at FROM source_versions WHERE source_client = 'agy_cancel_signal' AND session_id IN ({placeholders})",
+            tuple(keys),
+        ).fetchall()
+        start_epoch = max(0, int(start_ms // 1000))
+        for r in rows:
+            upd = int(r["updated_at"] or 0)
+            sig_ms = 0
+            rsn = "agy_cancel_signal"
+            try:
+                obj = json.loads(str(r["source_marker"] or "{}"))
+                if isinstance(obj, dict):
+                    sig_ms = int(obj.get("ts_ms") or 0)
+                    rsn = str(obj.get("reason") or rsn)
+            except Exception:
+                pass
+            if (sig_ms > 0 and sig_ms >= start_ms - 500) or (sig_ms <= 0 and upd >= start_epoch):
+                return f"agy_cancel_signal:{rsn}"
+    except Exception:
+        return ""
+    finally:
+        con_ro.close()
+    return ""
+
+
+def _extract_agy_conv_run_state(g_conv: Any) -> str:
+    if not isinstance(g_conv, dict):
+        return ""
+    for sub_k in ("state", "conversation"):
+        sub = g_conv.get(sub_k)
+        if isinstance(sub, dict) and sub.get("runState"):
+            return str(sub["runState"]).strip()
+    if g_conv.get("runState"):
+        return str(g_conv["runState"]).strip()
+    return ""
+
+
+class _AgyTurnCancelMonitor:
+    """Fast non-blocking cancellation monitor checking MCP cancel_event, SQLite agy_cancel_signal, and live LS runState."""
+
+    def __init__(
+        self,
+        agy_id: str = "",
+        codex_tid: str = "",
+        start_ms: int = 0,
+        started_at: int = 0,
+        tls_cancel_event: threading.Event | None = None,
+        sess_cancel_event: threading.Event | None = None,
+        initial_saw_running: bool = False,
+        bridge_con: sqlite3.Connection | None = None,
+    ) -> None:
+        self.agy_id = (agy_id or "").strip()
+        self.codex_tid = (codex_tid or "").strip()
+        eff_ms = int(start_ms) if start_ms else (int(started_at) * 1000 if started_at else int(time.time() * 1000))
+        self.start_ms = eff_ms
+        self.tls_cancel_event = tls_cancel_event
+        self.sess_cancel_event = sess_cancel_event
+        self.saw_agy_running = bool(initial_saw_running)
+        self._last_db_chk = 0.0
+        self._last_ls_chk = 0.0
+        self._ls_backoff_until = 0.0
+        self.ls_addr = ""
+        self.csrf_token = ""
+        if self.agy_id:
+            env_a = os.environ.get("ANTIGRAVITY_LS_ADDRESS", "").strip()
+            env_t = os.environ.get("ANTIGRAVITY_CSRF_TOKEN", "").strip()
+            if env_a and env_t:
+                self.ls_addr, self.csrf_token = (env_a, env_t)
+            else:
+                try:
+                    self.ls_addr, self.csrf_token = _resolve_agy_ls_conn(bridge_con)
+                except Exception:
+                    self.ls_addr, self.csrf_token = ("", "")
+
+    def check(self) -> str:
+        return self.poll(force_db=True, force_ls=True)
+
+    def poll(self, force_db: bool = False, force_ls: bool = False) -> str:
+        if self.tls_cancel_event is not None and self.tls_cancel_event.is_set():
+            return "mcp_notifications_cancelled"
+        if self.sess_cancel_event is not None and self.sess_cancel_event.is_set():
+            return "exec_session_cancelled"
+        now_m = time.monotonic()
+        if force_db or (now_m - self._last_db_chk) >= 0.2:
+            self._last_db_chk = now_m
+            sig = _check_agy_cancel_signal_since(self.agy_id, self.codex_tid, self.start_ms)
+            if sig:
+                return sig
+        if self.agy_id and now_m >= self._ls_backoff_until and (force_ls or (now_m - self._last_ls_chk) >= 0.5):
+            self._last_ls_chk = now_m
+            if not (self.ls_addr and self.csrf_token):
+                env_a = os.environ.get("ANTIGRAVITY_LS_ADDRESS", "").strip()
+                env_t = os.environ.get("ANTIGRAVITY_CSRF_TOKEN", "").strip()
+                if env_a and env_t:
+                    self.ls_addr, self.csrf_token = (env_a, env_t)
+            if self.ls_addr and self.csrf_token and not _is_unreachable_dummy_ls_addr(self.ls_addr):
+                try:
+                    g_conv = call_agy_conversation_service(
+                        "GetConversation", {"conversationId": self.agy_id}, self.ls_addr, self.csrf_token, timeout=0.45
+                    )
+                    run_st = _extract_agy_conv_run_state(g_conv)
+                    if run_st == "RUN_STATE_RUNNING":
+                        self.saw_agy_running = True
+                    elif run_st == "RUN_STATE_CANCELLING":
+                        return "ls_run_state:RUN_STATE_CANCELLING"
+                    elif self.saw_agy_running and run_st == "RUN_STATE_IDLE":
+                        return "ls_run_state:RUN_STATE_IDLE"
+                except Exception as exc_ls:
+                    if " HTTP " not in str(exc_ls):
+                        self._ls_backoff_until = now_m + 10.0
+        return ""
 
 
 def _save_active_codex_turn(bridge_con: sqlite3.Connection | None, thread_id: str, info: dict[str, Any]) -> None:
@@ -10949,8 +12020,14 @@ def _run_via_codex_queue_and_tail_rollout(
     bridge_con: sqlite3.Connection | None = None,
     skip_inflight_mark: bool = False,
     prompt_hash: str = "",
+    agy_id: str = "",
 ) -> dict[str, Any]:
     """Queue into an open Codex Desktop session and tail its rollout JSONL in non-destructive wait windows."""
+    with _ACTIVE_QUEUE_WATCHDOGS_LOCK:
+        prev_qwd = _ACTIVE_QUEUE_WATCHDOGS.pop(target_tid, None)
+        if isinstance(prev_qwd, dict) and isinstance(prev_qwd.get("stop_event"), threading.Event):
+            prev_qwd["stop_event"].set()
+    tls_ev_q = _update_tls_inflight_ctx(agy_id=agy_id, codex_tid=target_tid)
     segs = _list_rollout_segments(target_tid, bridge_con=bridge_con)
     rollout_file = segs[-1] if segs else None
     size_at_entry = rollout_file.stat().st_size if (rollout_file and rollout_file.exists()) else 0
@@ -10962,6 +12039,13 @@ def _run_via_codex_queue_and_tail_rollout(
         saved_turn and prompt_hash and str(saved_turn.get("prompt_hash") or "") == prompt_hash
     )
     attach_existing = is_await_cmd or bool(rollout_state.get("in_progress")) or same_prompt_active
+    turn_start_ms_q = (
+        int(saved_turn.get("started_ms") or (int(saved_turn.get("started_at") or now_ts()) * 1000))
+        if (attach_existing and saved_turn)
+        else int(time.time() * 1000)
+    )
+    if not attach_existing:
+        _clear_agy_cancel_signal(bridge_con, agy_id=agy_id, codex_tid=target_tid)
 
     q_stdout = ""
     q_stderr = ""
@@ -11033,7 +12117,14 @@ def _run_via_codex_queue_and_tail_rollout(
         _save_active_codex_turn(
             bridge_con,
             target_tid,
-            {"start_offset": start_offset, "prompt_hash": prompt_hash, "started_at": now_ts(), "turn_id": ""},
+            {
+                "start_offset": start_offset,
+                "prompt_hash": prompt_hash,
+                "started_at": now_ts(),
+                "started_ms": turn_start_ms_q,
+                "agy_id": agy_id,
+                "turn_id": "",
+            },
         )
         if q_stdout:
             emit_fn(f"[{elapsed_fn()}] 📬 {q_stdout}")
@@ -11053,6 +12144,16 @@ def _run_via_codex_queue_and_tail_rollout(
     last_activity = "⏳ 等待 ChatGPT/Codex 响应（可能处于深度思考或工具调用中）..."
     last_lock_true_ts = time.monotonic()
     last_heartbeat_check = time.monotonic()
+    last_cancel_check_q = 0.0
+    cancel_mon_q = _AgyTurnCancelMonitor(
+        agy_id=agy_id,
+        codex_tid=target_tid,
+        start_ms=turn_start_ms_q,
+        tls_cancel_event=tls_ev_q,
+        initial_saw_running=bool((saved_turn or {}).get("saw_agy_running")),
+        bridge_con=bridge_con,
+    )
+    cancel_mon_q.poll(force_ls=True)
     deadline = time.perf_counter() + timeout_s
     _commit_if_in_transaction(bridge_con)
 
@@ -11120,6 +12221,9 @@ def _run_via_codex_queue_and_tail_rollout(
                                     "start_offset": start_offset,
                                     "prompt_hash": prompt_hash or str((saved_turn or {}).get("prompt_hash") or ""),
                                     "started_at": int((saved_turn or {}).get("started_at") or now_ts()),
+                                    "started_ms": turn_start_ms_q,
+                                    "agy_id": agy_id,
+                                    "saw_agy_running": cancel_mon_q.saw_agy_running,
                                     "turn_id": new_turn_id,
                                 },
                             )
@@ -11202,6 +12306,22 @@ def _run_via_codex_queue_and_tail_rollout(
                     break
 
         now_m = time.monotonic()
+        if (tls_ev_q is not None and tls_ev_q.is_set()) or (now_m - last_cancel_check_q >= 0.35):
+            last_cancel_check_q = now_m
+            cancel_rsn_q = cancel_mon_q.poll()
+            if cancel_rsn_q:
+                _interrupt_codex_execution_for_session(
+                    bridge_con,
+                    agy_id=agy_id,
+                    codex_tid=target_tid,
+                    expected_turn_id=new_turn_id,
+                    reason=cancel_rsn_q,
+                )
+                errors.append(f"Execution interrupted ({cancel_rsn_q})")
+                last_activity = f"🛑 已同步终止 Codex 桌面端轮次 ({cancel_rsn_q})"
+                emit_fn(f"[{elapsed_fn()}] {last_activity}")
+                aborted = True
+                break
         if now_m - last_heartbeat_check >= 1.0:
             last_heartbeat_check = now_m
             if is_codex_thread_writer_locked(target_tid):
@@ -11257,6 +12377,29 @@ def _run_via_codex_queue_and_tail_rollout(
 
     # Window elapsed without completion/abort while Codex is still alive -> return non-destructive in_progress heartbeat
     if is_codex_thread_writer_locked(target_tid) or _is_codex_thread_turn_in_progress(target_tid, rollout_file):
+        _save_active_codex_turn(
+            bridge_con,
+            target_tid,
+            {
+                "start_offset": start_offset,
+                "prompt_hash": prompt_hash or str((saved_turn or {}).get("prompt_hash") or ""),
+                "started_at": int((saved_turn or {}).get("started_at") or now_ts()),
+                "started_ms": turn_start_ms_q,
+                "agy_id": agy_id,
+                "saw_agy_running": cancel_mon_q.saw_agy_running,
+                "turn_id": new_turn_id,
+            },
+        )
+        if agy_id or cancel_mon_q.saw_agy_running:
+            _spawn_orphan_queue_watchdog(
+                target_tid=target_tid,
+                agy_id=agy_id,
+                turn_id=new_turn_id,
+                start_ms=turn_start_ms_q,
+                saw_agy_running=cancel_mon_q.saw_agy_running,
+                ls_addr=cancel_mon_q.ls_addr,
+                csrf_token=cancel_mon_q.csrf_token,
+            )
         emit_fn(f"[{elapsed_fn()}] ⏳ 等待窗结束，ChatGPT/Codex 仍在运行（{last_activity}），安全挂起等待下个窗口续听")
         return {
             "ok": True,
@@ -11411,6 +12554,9 @@ def run_codex_exec(
                     agy_id = str(binding["agy_conversation_id"])
 
     is_await_cmd = (prompt or "").strip() in ("__AWAIT__", "__AWAIT_ACTIVE_TURN__")
+    tls_cancel_ev = _update_tls_inflight_ctx(agy_id=agy_id, codex_tid=target_tid)
+    if not is_await_cmd:
+        _clear_agy_cancel_signal(bridge_con, agy_id=agy_id, codex_tid=target_tid)
     prior_codex_delta: dict[str, Any] = {"turns_count": 0, "user_markdown": "", "text": ""}
     if not ephemeral and not is_await_cmd and target_tid and bridge_con is not None:
         eff_agy_id = agy_id or _resolve_partner_agy_id(bridge_con, str(cwd_path), target_tid, "")
@@ -11561,6 +12707,7 @@ def run_codex_exec(
                 bridge_con=bridge_con,
                 skip_inflight_mark=has_pending_agy,
                 prompt_hash=prompt_hash,
+                agy_id=agy_id,
             )
             rc = int(fb["returncode"])
             timed_out = bool(fb["timed_out"])
@@ -11580,6 +12727,9 @@ def run_codex_exec(
         else:
             if existing_exec_sess is not None:
                 sess = existing_exec_sess
+                with sess["lock"]:
+                    sess["attach_seq"] = int(sess.get("attach_seq") or 0) + 1
+                    sess["active_waiters"] = int(sess.get("active_waiters") or 0) + 1
                 _emit_stream(f"[{_elapsed()}] 🔄 继续监听后台运行中的 Codex CLI 进程...", fh_tid, fh_lat)
             else:
                 with tempfile.NamedTemporaryFile(prefix="codex_last_", suffix=".txt", delete=False) as tf:
@@ -11595,6 +12745,13 @@ def run_codex_exec(
                     ephemeral=ephemeral,
                 )
                 cmd = built["cmd"]
+                popen_kwargs: dict[str, Any] = {}
+                if os.name == "nt":
+                    popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+                else:
+                    popen_kwargs["start_new_session"] = True
+                spawn_ts = now_ts()
+                spawn_ms = int(time.time() * 1000)
                 proc = subprocess.Popen(
                     cmd,
                     cwd=str(cwd_path),
@@ -11606,9 +12763,22 @@ def run_codex_exec(
                     errors="replace",
                     bufsize=1,
                     env=child_env,
+                    **popen_kwargs,
                 )
+                _, proc_create_ft, _ = _get_win_pid_info(proc.pid)
                 sess = {
                     "proc": proc,
+                    "pid": proc.pid,
+                    "agy_id": agy_id,
+                    "started_at": spawn_ts,
+                    "started_ms": spawn_ms,
+                    "create_ft": proc_create_ft,
+                    "cancel_event": threading.Event(),
+                    "saw_agy_running": False,
+                    "active_waiters": 1,
+                    "attach_seq": 1,
+                    "watchdog_started": False,
+                    "aborted_by_interrupt": "",
                     "last_msg_file": last_msg_file,
                     "prompt_hash": prompt_hash,
                     "parsed_tid": target_tid,
@@ -11627,6 +12797,16 @@ def run_codex_exec(
                     "events_done": threading.Event(),
                     "lock": threading.Lock(),
                 }
+                if target_tid or agy_id:
+                    _save_active_codex_exec_pid(
+                        bridge_con,
+                        session_key=target_tid or agy_id,
+                        pid=proc.pid,
+                        agy_id=agy_id,
+                        thread_id=target_tid,
+                        started_at=spawn_ts,
+                        create_ft=proc_create_ft,
+                    )
                 if not stream_stdout:
                     with _ACTIVE_EXEC_LOCK:
                         _ACTIVE_EXEC_SESSIONS[exec_session_key] = sess
@@ -11635,9 +12815,15 @@ def run_codex_exec(
                     p = s_obj["proc"]
                     if p.stderr is None:
                         return
-                    for chunk in iter(p.stderr.readline, ""):
-                        with s_obj["lock"]:
-                            s_obj["stderr_chunks"].append(chunk)
+                    try:
+                        for chunk in iter(p.stderr.readline, ""):
+                            with s_obj["lock"]:
+                                s_obj["stderr_chunks"].append(chunk)
+                    finally:
+                        try:
+                            p.stderr.close()
+                        except Exception:
+                            pass
 
                 def _exec_reader_worker(s_obj: dict[str, Any]) -> None:
                     p = s_obj["proc"]
@@ -11657,9 +12843,11 @@ def run_codex_exec(
                                     continue
                                 ev_type = ev.get("type") or ""
                                 el = _elapsed()
+                                new_started_tid = ""
                                 with s_obj["lock"]:
                                     if ev_type == "thread.started":
                                         s_obj["parsed_tid"] = ev.get("thread_id") or (ev.get("thread") or {}).get("id") or s_obj["parsed_tid"]
+                                        new_started_tid = str(s_obj["parsed_tid"] or "")
                                         s_obj["last_activity"] = f"🆔 会话就绪: `{s_obj['parsed_tid']}`"
                                         s_obj["timeline"].append(f"[{el}] {s_obj['last_activity']}")
                                     elif ev_type == "error":
@@ -11722,27 +12910,109 @@ def run_codex_exec(
                                             emsg = str(item["message"])
                                             s_obj["errors"].append(emsg)
                                             s_obj["timeline"].append(f"[{el}] ❌ 错误: {emsg}")
+                                if new_started_tid and not target_tid:
+                                    _save_active_codex_exec_pid(
+                                        None,
+                                        session_key=new_started_tid,
+                                        pid=p.pid,
+                                        agy_id=str(s_obj.get("agy_id") or ""),
+                                        thread_id=new_started_tid,
+                                        started_at=int(s_obj.get("started_at") or spawn_ts),
+                                        create_ft=int(s_obj.get("create_ft") or 0),
+                                    )
                     except Exception as exc:
                         with s_obj["lock"]:
                             s_obj["errors"].append(str(exc))
                     finally:
+                        for _pipe_s in (p.stdin, p.stdout):
+                            if _pipe_s is not None:
+                                try:
+                                    _pipe_s.close()
+                                except Exception:
+                                    pass
                         try:
                             if s_obj["turn_completed_seen"]:
                                 try:
                                     s_obj["rc"] = p.wait(timeout=0.5)
                                 except subprocess.TimeoutExpired:
                                     s_obj["rc"] = 0
+                            elif s_obj["cancel_event"].is_set():
+                                if p.poll() is None:
+                                    try:
+                                        p.kill()
+                                    except Exception:
+                                        pass
+                                try:
+                                    s_obj["rc"] = p.wait(timeout=0.5)
+                                except subprocess.TimeoutExpired:
+                                    s_obj["rc"] = 130
+                                if s_obj["rc"] == 0:
+                                    s_obj["rc"] = 130
                             else:
                                 s_obj["rc"] = p.wait(timeout=15)
                         except Exception:
                             s_obj["rc"] = 1
+                        _clear_active_codex_exec_pid(
+                            None,
+                            pid=p.pid,
+                            agy_id=str(s_obj.get("agy_id") or ""),
+                            thread_id=str(s_obj.get("parsed_tid") or target_tid or ""),
+                        )
                         s_obj["events_done"].set()
 
                 threading.Thread(target=_drain_stderr_sess, args=(sess,), daemon=True).start()
                 threading.Thread(target=_exec_reader_worker, args=(sess,), daemon=True).start()
 
             _commit_if_in_transaction(bridge_con)
-            finished = sess["events_done"].wait(timeout=timeout_s)
+            cancel_mon = _AgyTurnCancelMonitor(
+                agy_id=agy_id,
+                codex_tid=str(sess.get("parsed_tid") or target_tid or ""),
+                start_ms=int(sess.get("started_ms") or int(time.time() * 1000)),
+                tls_cancel_event=tls_cancel_ev,
+                sess_cancel_event=sess.get("cancel_event"),
+                initial_saw_running=bool(sess.get("saw_agy_running")),
+                bridge_con=bridge_con,
+            )
+            cancel_mon.poll(force_ls=True)
+            if cancel_mon.saw_agy_running:
+                sess["saw_agy_running"] = True
+            wait_deadline = time.monotonic() + float(timeout_s)
+            finished = False
+            cancel_reason_exec = ""
+            try:
+                while True:
+                    cur_ptid = str(sess.get("parsed_tid") or target_tid or "")
+                    if cur_ptid and cur_ptid != cancel_mon.codex_tid:
+                        cancel_mon.codex_tid = cur_ptid
+                        _update_tls_inflight_ctx(codex_tid=cur_ptid)
+                    cancel_reason_exec = cancel_mon.poll()
+                    if cancel_mon.saw_agy_running:
+                        sess["saw_agy_running"] = True
+                    if cancel_reason_exec:
+                        sess["cancel_event"].set()
+                        sess["aborted_by_interrupt"] = cancel_reason_exec
+                        _interrupt_codex_execution_for_session(
+                            bridge_con,
+                            agy_id=agy_id,
+                            codex_tid=str(sess.get("parsed_tid") or target_tid or ""),
+                            reason=cancel_reason_exec,
+                        )
+                        sess["events_done"].wait(timeout=0.5)
+                        finished = True
+                        break
+                    rem_w = wait_deadline - time.monotonic()
+                    if rem_w <= 0:
+                        finished = sess["events_done"].is_set()
+                        break
+                    if sess["events_done"].wait(timeout=min(0.25, rem_w)):
+                        finished = True
+                        if sess["cancel_event"].is_set() and not cancel_reason_exec:
+                            cancel_reason_exec = str(sess.get("aborted_by_interrupt") or "exec_session_cancelled")
+                        break
+            finally:
+                with sess["lock"]:
+                    sess["active_waiters"] = max(0, int(sess.get("active_waiters") or 1) - 1)
+
             with sess["lock"]:
                 parsed_tid = str(sess["parsed_tid"] or parsed_tid)
                 reasoning_steps.extend(sess["reasoning_steps"])
@@ -11758,20 +13028,29 @@ def run_codex_exec(
                 stderr_full = "" if sess["turn_completed_seen"] else "".join(sess["stderr_chunks"]).strip()
 
             if not finished:
-                # Non-destructive 120s window heartbeat: DO NOT kill proc in MCP mode!
+                # Non-destructive 120s window heartbeat: DO NOT kill proc in MCP mode; start between-window orphan watchdog!
                 if not stream_stdout:
                     in_progress_flag = True
                     status_val = "running"
                     rc = 0
+                    if agy_id or sess.get("saw_agy_running"):
+                        _spawn_orphan_exec_watchdog(
+                            exec_session_key=exec_session_key,
+                            sess=sess,
+                            ls_addr=cancel_mon.ls_addr,
+                            csrf_token=cancel_mon.csrf_token,
+                        )
                     _emit_stream(f"[{_elapsed()}] ⏳ Codex 仍在运行 ({last_activity})，挂起本窗口等待续传", fh_tid, fh_lat)
                 else:
                     timed_out = True
                     aborted_flag = True
                     status_val = "aborted"
-                    try:
-                        sess["proc"].kill()
-                    except Exception:
-                        pass
+                    _terminate_codex_exec_pid_safely(
+                        int(sess.get("pid") or sess["proc"].pid),
+                        started_at=int(sess.get("started_at") or 0),
+                        create_ft=int(sess.get("create_ft") or 0),
+                        proc_obj=sess["proc"],
+                    )
                     rc = 1
                     errors.append(f"Timed out after {timeout_s}s")
                     _emit_stream(f"[{_elapsed()}] ⏱️ 超时中断 ({timeout_s}s)", fh_tid, fh_lat)
@@ -11779,11 +13058,27 @@ def run_codex_exec(
                 with _ACTIVE_EXEC_LOCK:
                     if _ACTIVE_EXEC_SESSIONS.get(exec_session_key) is sess:
                         _ACTIVE_EXEC_SESSIONS.pop(exec_session_key, None)
+                _clear_active_codex_exec_pid(
+                    bridge_con,
+                    pid=int(sess.get("pid") or 0),
+                    agy_id=agy_id,
+                    thread_id=parsed_tid or target_tid,
+                )
                 rc = int(sess["rc"] if sess["rc"] is not None else 0)
-                if agent_messages:
+                was_interrupted = bool(cancel_reason_exec or sess["cancel_event"].is_set() or sess.get("aborted_by_interrupt"))
+                if was_interrupted:
+                    if rc == 0:
+                        rc = 130
+                    aborted_flag = True
+                    status_val = "aborted"
+                    eff_rsn = cancel_reason_exec or str(sess.get("aborted_by_interrupt") or "user_interrupt")
+                    errors.append(f"Execution interrupted ({eff_rsn})")
+                    last_activity = f"🛑 已同步终止 ChatGPT/Codex 执行 ({eff_rsn})"
+                    _emit_stream(f"[{_elapsed()}] {last_activity}", fh_tid, fh_lat)
+                if agent_messages and not was_interrupted:
                     final_reply = agent_messages[-1]
                 lmf = sess.get("last_msg_file")
-                if not final_reply and isinstance(lmf, Path) and lmf.exists():
+                if not final_reply and not was_interrupted and isinstance(lmf, Path) and lmf.exists():
                     final_reply = lmf.read_text(encoding="utf-8", errors="replace").strip()
                 if isinstance(lmf, Path):
                     try:
@@ -11791,7 +13086,7 @@ def run_codex_exec(
                     except Exception:
                         pass
 
-                if rc != 0 and target_tid and "already has an active writer" in stderr_full:
+                if not was_interrupted and rc != 0 and target_tid and "already has an active writer" in stderr_full:
                     used_queue_fallback = True
                     fb = _run_via_codex_queue_and_tail_rollout(
                         runner_prefix=runner_prefix,
@@ -11804,6 +13099,7 @@ def run_codex_exec(
                         include_resume_flag=False,
                         bridge_con=bridge_con,
                         prompt_hash=prompt_hash,
+                        agy_id=agy_id,
                     )
                     rc = int(fb["returncode"])
                     timed_out = bool(fb["timed_out"])
@@ -11820,12 +13116,12 @@ def run_codex_exec(
                     final_reply = fb["final_reply"] or final_reply
                     if fb.get("stderr_tail"):
                         stderr_full = fb["stderr_tail"]
-                elif sess.get("turn_failed_seen") or rc != 0:
+                elif not was_interrupted and (sess.get("turn_failed_seen") or rc != 0):
                     aborted_flag = True
                     status_val = "aborted"
                     if not errors and stderr_full:
                         errors.append(truncate_text(stderr_full, 500))
-                elif final_reply:
+                elif not was_interrupted and final_reply:
                     status_val = "completed"
                     _emit_stream(f"[{_elapsed()}] ✅ Codex 最终回复:\n{final_reply}", fh_tid, fh_lat)
 
@@ -11907,6 +13203,7 @@ def run_codex_exec(
         "status": status_val,
         "in_progress": in_progress_flag,
         "aborted": aborted_flag,
+        "cancelled": bool(aborted_flag),
         "turn_id": turn_id_val,
         "last_activity": last_activity,
         "returncode": rc,
@@ -13036,31 +14333,34 @@ def _get_latest_agy_turn_route_cmd(bridge_con: sqlite3.Connection, agy_id: str) 
     if not cid:
         return "none"
     logs_dir = AGY_BRAIN_DIR / cid / ".system_generated" / "logs"
-    tpath = logs_dir / "transcript.jsonl"
-    if not tpath.exists():
-        tpath = logs_dir / "transcript_full.jsonl"
+    t_entries = _list_agy_transcript_files_with_chunks(logs_dir, prefer_full=False)
     last_u_txt = ""
     t_mtime = 0
-    if tpath.exists():
+    for fp_r, _ in reversed(t_entries):
+        if not fp_r.exists():
+            continue
         try:
-            t_mtime = int(tpath.stat().st_mtime)
-            for raw in reversed(tpath.read_text(encoding="utf-8", errors="replace").splitlines()):
-                if '"USER_INPUT"' not in raw:
-                    continue
-                obj = json.loads(raw)
-                if not isinstance(obj, dict):
-                    continue
-                if str(obj.get("mirror_source") or "").strip().lower() == "codex":
-                    continue
-                if str(obj.get("execution_id") or "").startswith("codex_mirror_"):
-                    continue
-                if obj.get("source") == "USER_EXPLICIT" and obj.get("type") == "USER_INPUT":
-                    u_clean = _strip_user_request_wrappers(str(obj.get("content") or "")).strip()
-                    if u_clean:
-                        last_u_txt = u_clean
-                        break
+            t_mtime = max(t_mtime, int(fp_r.stat().st_mtime))
+            if not last_u_txt:
+                for raw in reversed(fp_r.read_text(encoding="utf-8", errors="replace").splitlines()):
+                    if '"USER_INPUT"' not in raw:
+                        continue
+                    obj = json.loads(raw)
+                    if not isinstance(obj, dict):
+                        continue
+                    if str(obj.get("mirror_source") or "").strip().lower() == "codex":
+                        continue
+                    if str(obj.get("execution_id") or "").startswith("codex_mirror_"):
+                        continue
+                    if obj.get("source") == "USER_EXPLICIT" and obj.get("type") == "USER_INPUT":
+                        u_clean = _strip_user_request_wrappers(str(obj.get("content") or "")).strip()
+                        if u_clean:
+                            last_u_txt = u_clean
+                            break
         except Exception:
             pass
+        if last_u_txt and t_mtime > 0:
+            break
     cmd_row = bridge_con.execute(
         "SELECT source_marker, updated_at FROM source_versions "
         "WHERE source_client = 'agy_last_cmd_kind' AND session_id = ?",
@@ -13107,6 +14407,16 @@ def _maybe_intercept_codex_mutation_via_fork(
         return None
 
     _commit_if_in_transaction(bridge_con)
+    fork_start_ms = int(time.time() * 1000)
+    tls_ev_fk = _update_tls_inflight_ctx(agy_id=eff_agy_id, codex_tid=explicit_tid)
+    fork_mon = _AgyTurnCancelMonitor(
+        agy_id=eff_agy_id,
+        codex_tid=explicit_tid,
+        start_ms=fork_start_ms,
+        tls_cancel_event=tls_ev_fk,
+        bridge_con=bridge_con,
+    )
+    fork_mon.poll(force_ls=True)
     total_timeout = max(30, int(args.get("timeout_seconds") or (180 if name == "codex_run" else 120)))
     deadline = time.monotonic() + total_timeout
     first_wait = min(110, total_timeout)
@@ -13125,7 +14435,25 @@ def _maybe_intercept_codex_mutation_via_fork(
         agy_reasoning_effort=args.get("agy_reasoning_effort"),
     )
     fid = str(snap.get("fork_id") or "")
+    if fid:
+        _update_tls_inflight_ctx(fork_id=fid)
+    user_cancelled_fork = False
     while snap.get("in_progress") and fid and time.monotonic() < deadline:
+        cancel_rsn_fk = fork_mon.poll()
+        if cancel_rsn_fk:
+            user_cancelled_fork = True
+            snap = codex_fork_run(
+                bridge_con,
+                cwd=cwd,
+                prompt="__ABORT__",
+                agy_conversation_id=eff_agy_id,
+                fork_id=fid,
+                timeout_seconds=10,
+            )
+            snap["aborted"] = True
+            snap["ok"] = False
+            snap["status"] = "aborted"
+            break
         rem = max(5, min(110, int(deadline - time.monotonic())))
         snap = codex_fork_run(
             bridge_con,
@@ -13136,7 +14464,7 @@ def _maybe_intercept_codex_mutation_via_fork(
             timeout_seconds=rem,
         )
     timed_out_abort = False
-    if snap.get("in_progress") and fid:
+    if not user_cancelled_fork and snap.get("in_progress") and fid:
         timed_out_abort = True
         snap = codex_fork_run(
             bridge_con,
@@ -13151,8 +14479,10 @@ def _maybe_intercept_codex_mutation_via_fork(
     out_snap["routed_via_ephemeral_fork"] = True
     out_snap["intercepted_tool"] = name
     out_snap["timed_out"] = timed_out_abort
-    if timed_out_abort and not out_snap.get("final_reply"):
+    if (timed_out_abort or user_cancelled_fork or out_snap.get("status") == "aborted") and not out_snap.get("final_reply"):
         out_snap["ok"] = False
+        if user_cancelled_fork or out_snap.get("status") == "aborted":
+            out_snap["aborted"] = True
     out_snap.setdefault("returncode", 0 if out_snap.get("ok") else 1)
     out_snap.setdefault("thread_id", fid)
     out_snap.setdefault("model", out_snap.get("resolved_model") or "")
@@ -13432,9 +14762,11 @@ def call_agy_conversation_service(
     payload: dict[str, Any],
     ls_address: str,
     csrf_token: str,
-    timeout: int = 60,
+    timeout: int | float = 60,
 ) -> dict[str, Any]:
-    url = f"http://{ls_address}/product.v1.ConversationService/{method}"
+    addr_clean = (ls_address or "").strip().rstrip("/")
+    base_url = addr_clean if addr_clean.startswith(("http://", "https://")) else f"http://{addr_clean}"
+    url = f"{base_url}/product.v1.ConversationService/{method}"
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(
         url,
@@ -13447,6 +14779,8 @@ def call_agy_conversation_service(
         },
     )
     try:
+        if _is_unreachable_dummy_ls_addr(ls_address):
+            raise urllib.error.URLError(f"Unreachable dummy LS address: {ls_address}")
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
             out = json.loads(raw) if raw.strip() else {}
@@ -13587,7 +14921,11 @@ def _discover_live_agy_ls_conn(bridge_con: sqlite3.Connection | None = None) -> 
         if hit[0]:
             return hit
 
-    if os.environ.get("CODEX_AGY_NO_LS_PROC_SCAN", "").strip() == "1":
+    if (
+        os.environ.get("CODEX_AGY_NO_LS_PROC_SCAN", "").strip() == "1"
+        or os.environ.get("ANTIGRAVITY_HOME", "").strip()
+        or AGY_DIR != _DEFAULT_AGY_DIR
+    ):
         return ("", "")
     now_m = time.monotonic()
     if _LAST_LS_PROC_SCAN_TS > 0.0 and (now_m - _LAST_LS_PROC_SCAN_TS) < 30.0:
@@ -13946,15 +15284,27 @@ class _CodexForkSession:
             self.last_activity = f"turn {t_status}"
 
     # -- turn control -----------------------------------------------------------------
-    def wait_turn(self, timeout_s: float) -> str:
+    def wait_turn(self, timeout_s: float, cancel_check_fn: Any = None) -> str:
         deadline = time.monotonic() + max(0.0, timeout_s)
-        with self._cv:
-            while self.status == "running":
+        while True:
+            with self._cv:
+                if self.status != "running":
+                    return self.status
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    break
-                self._cv.wait(timeout=min(remaining, 1.0))
-            return self.status
+                    return self.status
+                self._cv.wait(timeout=min(remaining, 0.3))
+                if self.status != "running":
+                    return self.status
+            if cancel_check_fn is not None:
+                try:
+                    rsn = cancel_check_fn()
+                except Exception:
+                    rsn = ""
+                if rsn:
+                    self.errors.append(f"Fork interrupted ({rsn})")
+                    self.interrupt()
+                    return self.status
 
     def interrupt(self) -> None:
         if self.child_id and self.turn_id and self.status == "running":
@@ -13970,7 +15320,9 @@ class _CodexForkSession:
     def snapshot(self) -> dict[str, Any]:
         terminal = self.status in ("completed", "aborted", "failed")
         return {
-            "ok": self.status != "failed",
+            "ok": self.status not in ("failed", "aborted"),
+            "aborted": self.status == "aborted",
+            "cancelled": self.status == "aborted",
             "mode": self.mode,
             "fork_id": self.child_id,
             "main_thread_id": self.main_tid,
@@ -14002,6 +15354,8 @@ class _CodexForkSession:
         with _FORK_LOCK:
             if self.child_id and _FORK_SESSIONS.get(self.child_id) is self:
                 _FORK_SESSIONS.pop(self.child_id, None)
+        if self.child_id and not fast:
+            _clear_active_codex_fork(None, self.child_id)
         if self.persisted and self.child_id:
             _cleanup_persisted_fork_child(self.child_id)
         if self.proc is not None:
@@ -14021,6 +15375,7 @@ class _CodexForkSession:
 
 
 _FORK_SESSIONS: dict[str, _CodexForkSession] = {}
+_ACTIVE_FORK_SESSIONS = _FORK_SESSIONS
 _FORK_LOCK = threading.Lock()
 _FORK_IDLE_TTL_S = 1800
 _FORK_AWAIT_CMDS = ("__AWAIT__", "__AWAIT_ACTIVE_TURN__")
@@ -14416,7 +15771,16 @@ def codex_fork_run(
             snap = sess.snapshot()
             sess.close()
             return snap
-        sess.wait_turn(wait_s)
+        tls_ev_await = _update_tls_inflight_ctx(agy_id=sess.agy_cid or agy_cid, codex_tid=sess.main_tid, fork_id=sess.child_id)
+        mon_await = _AgyTurnCancelMonitor(
+            agy_id=sess.agy_cid or agy_cid,
+            codex_tid=sess.main_tid,
+            start_ms=int(sess.created_at * 1000),
+            tls_cancel_event=tls_ev_await,
+            bridge_con=bridge_con,
+        )
+        mon_await.poll(force_ls=True)
+        sess.wait_turn(wait_s, cancel_check_fn=mon_await.poll)
         snap = sess.snapshot()
         if not snap["in_progress"]:
             sess.close()
@@ -14453,6 +15817,7 @@ def codex_fork_run(
         main_tid = str((binding or {}).get("codex_thread_id") or "")
     if main_tid and not agy_cid:
         agy_cid = _resolve_partner_agy_id(bridge_con, cwd_clean, main_tid, "")
+    _clear_agy_cancel_signal(bridge_con, agy_id=agy_cid, codex_tid=main_tid)
 
     sandbox_val = (sandbox or "workspace-write").strip()
     if sandbox_val not in ALLOWED_SANDBOXES:
@@ -14584,6 +15949,8 @@ def codex_fork_run(
         sess.turn_id = str((t_res.get("turn") or {}).get("id") or "")
         with _FORK_LOCK:
             _FORK_SESSIONS[sess.child_id] = sess
+        _save_active_codex_fork(bridge_con, sess.child_id, agy_id=agy_cid, main_tid=main_tid)
+        tls_ev_new_fk = _update_tls_inflight_ctx(agy_id=agy_cid, codex_tid=main_tid, fork_id=sess.child_id)
     except Exception:
         sess.close()
         raise
@@ -14603,7 +15970,15 @@ def codex_fork_run(
         pass
     _commit_if_in_transaction(bridge_con)
 
-    sess.wait_turn(wait_s)
+    mon_fk_new = _AgyTurnCancelMonitor(
+        agy_id=agy_cid,
+        codex_tid=main_tid,
+        start_ms=int(sess.created_at * 1000),
+        tls_cancel_event=tls_ev_new_fk,
+        bridge_con=bridge_con,
+    )
+    mon_fk_new.poll(force_ls=True)
+    sess.wait_turn(wait_s, cancel_check_fn=mon_fk_new.poll)
     snap = sess.snapshot()
     if fallback_reason:
         snap["fallback_reason"] = truncate_text(fallback_reason, 300)
@@ -15027,10 +16402,28 @@ def _find_posix_codex_ipc_socket() -> Path | None:
     return None
 
 
+def _is_sandboxed_codex_without_mock_ipc() -> bool:
+    """Prevent temp-sandbox unit tests without `CODEX_IPC_PIPE` from touching a live host Codex IPC pipe."""
+    if os.environ.get("CODEX_IPC_PIPE", "").strip() or os.environ.get("CODEX_IPC_SOCKET", "").strip():
+        return False
+    if CODEX_DIR != _DEFAULT_CODEX_DIR:
+        return True
+    try:
+        tmp_root = Path(tempfile.gettempdir()).resolve()
+        if CODEX_DIR.resolve().is_relative_to(tmp_root):
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def _open_codex_ipc_stream():
     """Return `(fp, closer)` for the local Codex Desktop IPC endpoint on Windows or POSIX."""
+    if _is_sandboxed_codex_without_mock_ipc():
+        raise FileNotFoundError("Sandboxed CODEX_DIR without CODEX_IPC_PIPE override")
     if os.name == "nt":
-        fp = open(r"\\.\pipe\codex-ipc", "r+b", buffering=0)
+        pipe_name = os.environ.get("CODEX_IPC_PIPE", "").strip() or r"\\.\pipe\codex-ipc"
+        fp = open(pipe_name, "r+b", buffering=0)
         return fp, fp.close
     if not hasattr(socket, "AF_UNIX"):
         raise OSError("AF_UNIX unavailable")
@@ -15051,13 +16444,463 @@ def _open_codex_ipc_stream():
     return fp, _close_both
 
 
+def _interrupt_codex_desktop_turn_ipc(
+    thread_id: str,
+    expected_turn_id: str = "",
+    timeout_s: float = 1.5,
+    bridge_con: sqlite3.Connection | None = None,
+    ipc_stream_opener: Any = None,
+) -> dict[str, Any]:
+    """Interrupt an active ChatGPT / Codex Desktop turn over `\\\\.\\pipe\\codex-ipc` (`version: 4` & `version: 3`)."""
+    tid = (thread_id or "").strip()
+    eff_turn_id = (expected_turn_id or "").strip()
+    if tid and not eff_turn_id:
+        act = _load_active_codex_turn(bridge_con, tid)
+        if act and str(act.get("turn_id") or "").strip():
+            eff_turn_id = str(act["turn_id"]).strip()
+    if tid and not eff_turn_id:
+        try:
+            segs_i = [s for s in _list_rollout_segments(tid, bridge_con=bridge_con) if s.suffix == ".jsonl" and s.exists()]
+            if segs_i:
+                t_st = _get_codex_rollout_turn_state(tid, segs_i[-1])
+                if t_st.get("in_progress") or t_st.get("last_event") == "task_started":
+                    eff_turn_id = str(t_st.get("turn_id") or "").strip()
+        except Exception:
+            pass
+
+    out: dict[str, Any] = {
+        "ok": False,
+        "thread_id": tid,
+        "expected_turn_id": eff_turn_id,
+        "client_id": "",
+        "cleared_queued": False,
+        "sent_v4": False,
+        "sent_v3": False,
+        "timed_out": False,
+    }
+    if not tid:
+        return out
+    if ipc_stream_opener is None and os.name != "nt":
+        if not hasattr(socket, "AF_UNIX") or _find_posix_codex_ipc_socket() is None:
+            return out
+
+    opener_fn = ipc_stream_opener or _open_codex_ipc_stream
+
+    def _ipc_worker() -> None:
+        closer = None
+        try:
+            fp, closer = opener_fn()
+
+            def _rpc_req(src_cid: str, method: str, version: int, params: dict[str, Any]) -> dict[str, Any] | None:
+                rid = str(uuid.uuid4())
+                _write_codex_ipc_frame(
+                    fp,
+                    {
+                        "type": "request",
+                        "requestId": rid,
+                        "sourceClientId": src_cid,
+                        "version": version,
+                        "method": method,
+                        "params": params,
+                    },
+                )
+                try:
+                    fp.flush()
+                except Exception:
+                    pass
+                for _ in range(10):
+                    frm = _read_codex_ipc_frame(fp)
+                    if not frm:
+                        return None
+                    if frm.get("type") == "response" and frm.get("requestId") == rid:
+                        return frm
+                return None
+
+            init_resp = _rpc_req("initializing-client", "initialize", 0, {"clientType": "codex-agy-bridge"})
+            client_id = str(((init_resp or {}).get("result") or {}).get("clientId") or "").strip()
+            if not client_id:
+                return
+            out["client_id"] = client_id
+
+            clr_resp = _rpc_req(client_id, "thread-follower-clear-queued-messages", 1, {"conversationId": tid})
+            out["cleared_queued"] = clr_resp is not None and not clr_resp.get("error")
+
+            v4_ok = False
+            if eff_turn_id:
+                out["sent_v4"] = True
+                r_v4 = _rpc_req(
+                    client_id,
+                    "thread-follower-interrupt-turn",
+                    4,
+                    {"conversationId": tid, "mode": "user-stop", "expectedTurnId": eff_turn_id},
+                )
+                if isinstance(r_v4, dict) and not r_v4.get("error"):
+                    res_v4 = r_v4.get("result")
+                    if isinstance(res_v4, dict) and res_v4.get("ok") is True:
+                        v4_ok = True
+                        out["ok"] = True
+
+            # Always send version 3 (expectedTurnId=None) as well (either primary when eff_turn_id is empty,
+            # or defense-in-depth fallback if Desktop rotated turnId), tolerating early pipe close if v4 already succeeded.
+            try:
+                out["sent_v3"] = True
+                r_v3 = _rpc_req(
+                    client_id,
+                    "thread-follower-interrupt-turn",
+                    3,
+                    {"conversationId": tid, "mode": "user-stop", "expectedTurnId": None},
+                )
+                if isinstance(r_v3, dict) and not r_v3.get("error"):
+                    out["ok"] = True
+                elif out["sent_v4"] and v4_ok:
+                    out["ok"] = True
+            except Exception:
+                if v4_ok:
+                    out["ok"] = True
+        except Exception as exc_ipc:
+            out["error"] = str(exc_ipc)
+        finally:
+            if closer is not None:
+                try:
+                    closer()
+                except Exception:
+                    pass
+
+    th = threading.Thread(target=_ipc_worker, name="codex-ipc-interrupt", daemon=True)
+    th.start()
+    th.join(timeout=max(0.2, float(timeout_s)))
+    if th.is_alive():
+        out["timed_out"] = True
+    return out
+
+
+def _interrupt_codex_execution_for_session(
+    bridge_con: sqlite3.Connection | None,
+    agy_id: str = "",
+    codex_tid: str = "",
+    fork_id: str = "",
+    expected_turn_id: str = "",
+    reason: str = "",
+) -> dict[str, Any]:
+    """Unified <1s cancellation across `codex exec` subprocess tree, Codex Desktop IPC, and ephemeral fork subagents."""
+    raw_agy = (agy_id or "").strip()
+    clean_agy = (_agy_parent_conversation_id(raw_agy) or raw_agy).strip() if raw_agy else ""
+    clean_tid = (codex_tid or "").strip()
+    clean_fid = (fork_id or "").strip()
+
+    own_con = None
+    con = bridge_con
+    try:
+        if con is None:
+            own_con = init_bridge_db()
+            con = own_con
+
+        if clean_agy and not clean_tid:
+            mrow = con.execute(
+                "SELECT codex_thread_id FROM agy_mirrors WHERE agy_conversation_id = ? LIMIT 1",
+                (clean_agy,),
+            ).fetchone()
+            if mrow and mrow["codex_thread_id"]:
+                clean_tid = str(mrow["codex_thread_id"]).strip()
+            else:
+                brow = con.execute(
+                    "SELECT codex_thread_id FROM session_bindings WHERE agy_conversation_id = ? ORDER BY updated_at DESC LIMIT 1",
+                    (clean_agy,),
+                ).fetchone()
+                if brow and brow["codex_thread_id"]:
+                    clean_tid = str(brow["codex_thread_id"]).strip()
+        elif clean_tid and not clean_agy:
+            mrow_a = con.execute(
+                "SELECT agy_conversation_id FROM agy_mirrors WHERE codex_thread_id = ? LIMIT 1",
+                (clean_tid,),
+            ).fetchone()
+            if mrow_a and mrow_a["agy_conversation_id"]:
+                clean_agy = str(mrow_a["agy_conversation_id"]).strip()
+            else:
+                brow_a = con.execute(
+                    "SELECT agy_conversation_id FROM session_bindings WHERE codex_thread_id = ? AND agy_conversation_id != '' ORDER BY updated_at DESC LIMIT 1",
+                    (clean_tid,),
+                ).fetchone()
+                if brow_a and brow_a["agy_conversation_id"]:
+                    clean_agy = str(brow_a["agy_conversation_id"]).strip()
+
+        killed_pids: list[int] = []
+        seen_pids: set[int] = set()
+
+        # Backend 1A: In-process `_ACTIVE_EXEC_SESSIONS`
+        matched_inproc: list[tuple[str, dict[str, Any]]] = []
+        with _ACTIVE_EXEC_LOCK:
+            for k_s, s_obj in list(_ACTIVE_EXEC_SESSIONS.items()):
+                s_agy = str(s_obj.get("agy_id") or "")
+                s_tid = str(s_obj.get("parsed_tid") or "")
+                if (
+                    (clean_tid and (k_s == clean_tid or s_tid == clean_tid))
+                    or (clean_agy and (k_s == clean_agy or s_agy == clean_agy))
+                ):
+                    matched_inproc.append((k_s, s_obj))
+        for k_s, s_obj in matched_inproc:
+            ev_c = s_obj.get("cancel_event")
+            if isinstance(ev_c, threading.Event):
+                ev_c.set()
+            s_obj["aborted_by_interrupt"] = reason or "user_interrupt"
+            p_obj = s_obj.get("proc")
+            p_id = int(s_obj.get("pid") or (p_obj.pid if p_obj is not None else 0))
+            if p_id > 0 and p_id not in seen_pids:
+                seen_pids.add(p_id)
+                if _terminate_codex_exec_pid_safely(
+                    p_id,
+                    started_at=int(s_obj.get("started_at") or 0),
+                    create_ft=int(s_obj.get("create_ft") or 0),
+                    proc_obj=p_obj,
+                ):
+                    killed_pids.append(p_id)
+
+        # Backend 1B: Cross-process `active_codex_exec_pid` in `bridge_state.sqlite`
+        db_pid_rows = _find_active_codex_exec_pids(con, agy_id=clean_agy, codex_tid=clean_tid)
+        for sid_r, info_r in db_pid_rows:
+            r_pid = int(info_r.get("pid") or 0)
+            if not clean_tid and str(info_r.get("thread_id") or "").strip():
+                clean_tid = str(info_r["thread_id"]).strip()
+            if r_pid > 0 and r_pid not in seen_pids:
+                seen_pids.add(r_pid)
+                if _terminate_codex_exec_pid_safely(
+                    r_pid,
+                    started_at=int(info_r.get("started_at") or 0),
+                    create_ft=int(info_r.get("create_ft") or 0),
+                    proc_obj=None,
+                ):
+                    killed_pids.append(r_pid)
+            _clear_active_codex_exec_pid(con, session_key=sid_r)
+        if clean_agy or clean_tid:
+            _clear_active_codex_exec_pid(con, agy_id=clean_agy, thread_id=clean_tid)
+
+        # Backend 2: Open ChatGPT / Codex Desktop session over `codex-ipc`
+        ipc_res: dict[str, Any] = {}
+        if clean_tid:
+            saved_act = _load_active_codex_turn(con, clean_tid)
+            eff_exp_turn = expected_turn_id or str((saved_act or {}).get("turn_id") or "")
+            if (
+                saved_act is not None
+                or bool(expected_turn_id)
+                or is_codex_thread_writer_locked(clean_tid)
+                or _is_codex_thread_turn_active_anywhere(clean_tid, con)
+                or bool(os.environ.get("CODEX_IPC_PIPE", "").strip())
+            ):
+                ipc_res = _interrupt_codex_desktop_turn_ipc(
+                    clean_tid,
+                    expected_turn_id=eff_exp_turn,
+                    timeout_s=1.5,
+                    bridge_con=con,
+                )
+            _clear_active_codex_turn(con, clean_tid)
+
+        # Backend 3: Ephemeral subagent fork sessions (`_ACTIVE_FORK_SESSIONS`)
+        aborted_forks: list[str] = []
+        with _FORK_LOCK:
+            fork_targets = [
+                fs
+                for fs in list(_ACTIVE_FORK_SESSIONS.values())
+                if (clean_fid and fs.child_id == clean_fid)
+                or (clean_agy and fs.agy_cid == clean_agy)
+                or (clean_tid and not clean_agy and not clean_fid and fs.main_tid == clean_tid)
+            ]
+        for fs in fork_targets:
+            fid_cur = fs.child_id
+            try:
+                codex_fork_run(
+                    con,
+                    cwd=fs.cwd or os.getcwd(),
+                    prompt="__ABORT__",
+                    agy_conversation_id=fs.agy_cid,
+                    fork_id=fid_cur,
+                    timeout_seconds=8,
+                )
+            except Exception:
+                try:
+                    fs.interrupt()
+                    fs.close(fast=True)
+                except Exception:
+                    pass
+            if fid_cur:
+                aborted_forks.append(fid_cur)
+
+        return {
+            "ok": True,
+            "agy_id": clean_agy,
+            "codex_tid": clean_tid,
+            "killed_exec_pids": killed_pids,
+            "ipc_result": ipc_res,
+            "aborted_forks": aborted_forks,
+            "reason": reason,
+        }
+    finally:
+        if own_con is not None:
+            own_con.close()
+
+
+def _spawn_orphan_exec_watchdog(
+    exec_session_key: str,
+    sess: dict[str, Any],
+    ls_addr: str = "",
+    csrf_token: str = "",
+) -> None:
+    """Trigger D: Watch a 120s-suspended `_ACTIVE_EXEC_SESSIONS` entry while no `__AWAIT__` caller is attached."""
+    with sess["lock"]:
+        if sess.get("watchdog_started"):
+            return
+        sess["watchdog_started"] = True
+
+    def _wd_loop() -> None:
+        agy_id = str(sess.get("agy_id") or "").strip()
+        start_ms = int(sess.get("started_ms") or int(time.time() * 1000))
+        eff_ls = ls_addr
+        eff_tok = csrf_token
+        idle_since: float | None = None
+        idle_seq = -1
+        while not sess["events_done"].is_set() and not sess["cancel_event"].is_set():
+            time.sleep(max(0.05, float(_ORPHAN_WATCHDOG_POLL_S)))
+            if sess["events_done"].is_set() or sess["cancel_event"].is_set():
+                break
+            with _ACTIVE_EXEC_LOCK:
+                if _ACTIVE_EXEC_SESSIONS.get(exec_session_key) is not sess:
+                    break
+            with sess["lock"]:
+                waiters = int(sess.get("active_waiters") or 0)
+                cur_seq = int(sess.get("attach_seq") or 0)
+                cur_tid = str(sess.get("parsed_tid") or "")
+            if waiters > 0:
+                idle_since = None
+                continue
+            fire_reason = _check_agy_cancel_signal_since(agy_id, cur_tid, start_ms)
+            if not fire_reason and agy_id:
+                if not (eff_ls and eff_tok):
+                    eff_ls = os.environ.get("ANTIGRAVITY_LS_ADDRESS", "").strip()
+                    eff_tok = os.environ.get("ANTIGRAVITY_CSRF_TOKEN", "").strip()
+                if eff_ls and eff_tok and not _is_unreachable_dummy_ls_addr(eff_ls):
+                    try:
+                        g_conv = call_agy_conversation_service(
+                            "GetConversation", {"conversationId": agy_id}, eff_ls, eff_tok, timeout=0.6
+                        )
+                        run_st = _extract_agy_conv_run_state(g_conv)
+                        if run_st == "RUN_STATE_RUNNING":
+                            sess["saw_agy_running"] = True
+                            idle_since = None
+                        elif run_st == "RUN_STATE_CANCELLING":
+                            fire_reason = "orphan_watchdog:RUN_STATE_CANCELLING"
+                        elif sess.get("saw_agy_running") and run_st == "RUN_STATE_IDLE":
+                            if idle_since is None or idle_seq != cur_seq:
+                                idle_since = time.monotonic()
+                                idle_seq = cur_seq
+                            elif (time.monotonic() - idle_since) >= float(_ORPHAN_WATCHDOG_IDLE_GRACE_S):
+                                fire_reason = "orphan_watchdog:RUN_STATE_IDLE_persisted"
+                        else:
+                            idle_since = None
+                    except Exception:
+                        pass
+            if fire_reason:
+                with sess["lock"]:
+                    if int(sess.get("active_waiters") or 0) > 0 and "IDLE" in fire_reason:
+                        idle_since = None
+                        continue
+                sess["cancel_event"].set()
+                sess["aborted_by_interrupt"] = fire_reason
+                _interrupt_codex_execution_for_session(
+                    None,
+                    agy_id=agy_id,
+                    codex_tid=cur_tid,
+                    reason=fire_reason,
+                )
+                with _ACTIVE_EXEC_LOCK:
+                    if _ACTIVE_EXEC_SESSIONS.get(exec_session_key) is sess:
+                        _ACTIVE_EXEC_SESSIONS.pop(exec_session_key, None)
+                lmf = sess.get("last_msg_file")
+                if isinstance(lmf, Path):
+                    try:
+                        lmf.unlink(missing_ok=True)
+                    except Exception:
+                        pass
+                break
+
+    threading.Thread(target=_wd_loop, name=f"codex-orphan-wd-{exec_session_key[:8]}", daemon=True).start()
+
+
+def _spawn_orphan_queue_watchdog(
+    target_tid: str,
+    agy_id: str,
+    turn_id: str,
+    start_ms: int,
+    saw_agy_running: bool,
+    ls_addr: str = "",
+    csrf_token: str = "",
+) -> None:
+    """Trigger D (Desktop queue backend): Watch a 120s-suspended Desktop turn between `__AWAIT__` windows."""
+    stop_ev = threading.Event()
+    wd_entry = {"stop_event": stop_ev, "saw_running": bool(saw_agy_running)}
+    with _ACTIVE_QUEUE_WATCHDOGS_LOCK:
+        old = _ACTIVE_QUEUE_WATCHDOGS.get(target_tid)
+        if isinstance(old, dict) and isinstance(old.get("stop_event"), threading.Event):
+            old["stop_event"].set()
+        _ACTIVE_QUEUE_WATCHDOGS[target_tid] = wd_entry
+
+    def _qwd_loop() -> None:
+        eff_ls = ls_addr
+        eff_tok = csrf_token
+        saw_run = bool(saw_agy_running)
+        idle_since: float | None = None
+        while not stop_ev.is_set():
+            if stop_ev.wait(timeout=max(0.05, float(_ORPHAN_WATCHDOG_POLL_S))):
+                break
+            if _load_active_codex_turn(None, target_tid) is None:
+                break
+            fire_rsn = _check_agy_cancel_signal_since(agy_id, target_tid, start_ms)
+            if not fire_rsn and agy_id:
+                if not (eff_ls and eff_tok):
+                    eff_ls = os.environ.get("ANTIGRAVITY_LS_ADDRESS", "").strip()
+                    eff_tok = os.environ.get("ANTIGRAVITY_CSRF_TOKEN", "").strip()
+                if eff_ls and eff_tok and not _is_unreachable_dummy_ls_addr(eff_ls):
+                    try:
+                        g_conv = call_agy_conversation_service(
+                            "GetConversation", {"conversationId": agy_id}, eff_ls, eff_tok, timeout=0.6
+                        )
+                        run_st = _extract_agy_conv_run_state(g_conv)
+                        if run_st == "RUN_STATE_RUNNING":
+                            saw_run = True
+                            idle_since = None
+                        elif run_st == "RUN_STATE_CANCELLING":
+                            fire_rsn = "orphan_queue_watchdog:RUN_STATE_CANCELLING"
+                        elif saw_run and run_st == "RUN_STATE_IDLE":
+                            if idle_since is None:
+                                idle_since = time.monotonic()
+                            elif (time.monotonic() - idle_since) >= float(_ORPHAN_WATCHDOG_IDLE_GRACE_S):
+                                fire_rsn = "orphan_queue_watchdog:RUN_STATE_IDLE_persisted"
+                        else:
+                            idle_since = None
+                    except Exception:
+                        pass
+            if fire_rsn:
+                _interrupt_codex_execution_for_session(
+                    None,
+                    agy_id=agy_id,
+                    codex_tid=target_tid,
+                    expected_turn_id=turn_id,
+                    reason=fire_rsn,
+                )
+                break
+        with _ACTIVE_QUEUE_WATCHDOGS_LOCK:
+            if _ACTIVE_QUEUE_WATCHDOGS.get(target_tid) is wd_entry:
+                _ACTIVE_QUEUE_WATCHDOGS.pop(target_tid, None)
+
+    threading.Thread(target=_qwd_loop, name=f"codex-qwd-{target_tid[:8]}", daemon=True).start()
+
+
 def _notify_codex_desktop_ipc(thread_id: str, event: str, cwd: str = "") -> bool:
     """Broadcast thread lifecycle changes over Codex IPC (`\\\\.\\pipe\\codex-ipc` on Windows, `AF_UNIX` on POSIX)."""
     tid = (thread_id or "").strip()
-    if not tid:
+    if not tid or _is_sandboxed_codex_without_mock_ipc():
         return False
     if os.name == "nt":
-        if not Path(r"\\.\pipe\codex-ipc").exists():
+        pipe_chk = os.environ.get("CODEX_IPC_PIPE", "").strip() or r"\\.\pipe\codex-ipc"
+        if not os.environ.get("CODEX_IPC_PIPE", "").strip() and not Path(pipe_chk).exists():
             return False
     else:
         if not hasattr(socket, "AF_UNIX") or _find_posix_codex_ipc_socket() is None:
@@ -16572,8 +18415,8 @@ def _compute_pair_turn_sync_sig(
         tail_seg_sig = _file_stat_sig(seg_cache[2][-1])
     w_locked = is_codex_thread_writer_locked(tid)
     logs_dir = AGY_BRAIN_DIR / agy_id / ".system_generated" / "logs"
-    tc_sig = _file_stat_sig(logs_dir / "transcript.jsonl")
-    tf_sig = _file_stat_sig(logs_dir / "transcript_full.jsonl")
+    tc_sig = _compute_agy_transcript_sig_with_chunks(logs_dir)
+    tf_sig = ""
     adb_sig = _sqlite_db_sig(AGY_CONVERSATIONS_DIR / f"{agy_id}.db")
     sum_tup: tuple[Any, ...] | None = None
     if sum_row is not None:
@@ -16713,8 +18556,8 @@ def _compute_ws_full_lifecycle_sig(
     for cid in sorted(rel_cids):
         sr = agy_sum_rows.get(cid)
         logs_d = AGY_BRAIN_DIR / cid / ".system_generated" / "logs"
-        tc_s = _file_stat_sig(logs_d / "transcript.jsonl")
-        tf_s = _file_stat_sig(logs_d / "transcript_full.jsonl")
+        tc_s = _compute_agy_transcript_sig_with_chunks(logs_d)
+        tf_s = ""
         db_s = _sqlite_db_sig(AGY_CONVERSATIONS_DIR / f"{cid}.db")
         sr_s = (
             f"{sr.get('step_count')}:{sr.get('last_modified_time')}:{sr.get('status')}:{sr.get('not_fully_idle')}:{sr.get('last_user_input_step_index')}"
@@ -18803,6 +20646,11 @@ def run_agy_hook(
         event == "session-start"
         and not IN_SUBPROCESS
         and os.environ.get("CODEX_AGY_NO_AUTO_BOOTSTRAP", "").strip() != "1"
+        and (
+            _is_plugin_layout()
+            or bool(os.environ.get("CODEX_AGY_DATA_DIR", "").strip())
+            or bool(os.environ.get("CODEX_HOME", "").strip())
+        )
     ):
         try:
             ensure_codex_side_bootstrapped()
@@ -18818,6 +20666,69 @@ def run_agy_hook(
     # Fast-path 1: Invocation #2+ inside the same agent turn (e.g., right after codex_run returned) -> <1ms no-op
     if event == "pre-invocation" and int(payload.get("invocationNum") or 1) > 1:
         return {}
+
+    # v4.1.5 Trigger B: Clear stale cancel signal on new user turn (`pre-invocation` #1); propagate instant stop on `stop`!
+    if event == "pre-invocation" and conv_id:
+        partner_tid_clr = _resolve_partner_codex_id(bridge_con, ws, conv_id, isolate_owned_mirrors=True) if ws else ""
+        _clear_agy_cancel_signal(bridge_con, agy_id=conv_id, codex_tid=partner_tid_clr)
+
+    if event == "stop" and conv_id:
+        partner_tid_stop = _resolve_partner_codex_id(bridge_con, ws, conv_id, isolate_owned_mirrors=True) if ws else ""
+        if not partner_tid_stop:
+            mr_st = bridge_con.execute(
+                "SELECT codex_thread_id FROM agy_mirrors WHERE agy_conversation_id = ? LIMIT 1",
+                (conv_id,),
+            ).fetchone()
+            if mr_st and mr_st["codex_thread_id"]:
+                partner_tid_stop = str(mr_st["codex_thread_id"]).strip()
+            else:
+                sb_st = bridge_con.execute(
+                    "SELECT codex_thread_id FROM session_bindings WHERE agy_conversation_id = ? ORDER BY updated_at DESC LIMIT 1",
+                    (conv_id,),
+                ).fetchone()
+                if sb_st and sb_st["codex_thread_id"]:
+                    partner_tid_stop = str(sb_st["codex_thread_id"]).strip()
+        active_pids_stop = _find_active_codex_exec_pids(bridge_con, agy_id=conv_id, codex_tid=partner_tid_stop)
+        if not partner_tid_stop and active_pids_stop:
+            for _sid_p, _pinfo in active_pids_stop:
+                if str(_pinfo.get("thread_id") or "").strip():
+                    partner_tid_stop = str(_pinfo["thread_id"]).strip()
+                    break
+        active_turn_stop = _load_active_codex_turn(bridge_con, partner_tid_stop) if partner_tid_stop else None
+        active_fork_row = bridge_con.execute(
+            "SELECT session_id, source_marker FROM source_versions WHERE source_client = 'active_codex_fork'"
+        ).fetchall()
+        has_active_fork_stop = any(
+            conv_id in str(fr["source_marker"] or "") or (partner_tid_stop and partner_tid_stop in str(fr["source_marker"] or ""))
+            for fr in active_fork_row
+        )
+        cur_mode_stop = get_conversation_route_mode(bridge_con, conv_id)
+        lcmd_row = bridge_con.execute(
+            "SELECT source_marker FROM source_versions WHERE source_client = 'agy_last_cmd_kind' AND session_id = ?",
+            (conv_id,),
+        ).fetchone()
+        last_cmd_stop = str(lcmd_row["source_marker"] or "") if lcmd_row else ""
+        _record_agy_cancel_signal(bridge_con, agy_id=conv_id, codex_tid=partner_tid_stop, reason="agy_stop_hook")
+        should_interrupt_stop = bool(
+            active_pids_stop
+            or active_turn_stop is not None
+            or has_active_fork_stop
+            or (
+                partner_tid_stop
+                and (cur_mode_stop == "chatgpt" or last_cmd_stop == "once_chatgpt")
+                and (
+                    _is_codex_thread_turn_active_anywhere(partner_tid_stop, bridge_con)
+                    or bool(os.environ.get("CODEX_IPC_PIPE", "").strip())
+                )
+            )
+        )
+        if should_interrupt_stop:
+            _interrupt_codex_execution_for_session(
+                bridge_con,
+                agy_id=conv_id,
+                codex_tid=partner_tid_stop,
+                reason="agy_stop_hook",
+            )
 
     # Fast-path 2: Stop hook in active ChatGPT pass-through mode -> ingest & flush any /gemini turns if present
     if event == "stop" and conv_id and get_conversation_route_mode(bridge_con, conv_id) == "chatgpt":
@@ -19375,6 +21286,22 @@ def main() -> int:
     def _run_dispatched_tool(req_id_w: Any, tname_w: str, targs_w: dict[str, Any], lane_w: str) -> None:
         nonlocal active_fast_count
         lane_sem = _FAST_LANE_SEM if lane_w == "fast" else _SLOW_LANE_SEM
+        req_key_w = str(req_id_w) if req_id_w is not None else ""
+        cancel_ev_w = threading.Event()
+        ctx_entry_w: dict[str, Any] = {
+            "req_id": req_key_w,
+            "cancel_event": cancel_ev_w,
+            "tool": tname_w,
+            "agy_id": str(targs_w.get("agy_conversation_id") or "").strip(),
+            "codex_tid": str(targs_w.get("thread_id") or "").strip(),
+            "fork_id": str(targs_w.get("fork_id") or "").strip(),
+            "cwd": str(targs_w.get("cwd") or "").strip(),
+            "started_at": now_ts(),
+        }
+        _TLS_REQ_CTX.current = ctx_entry_w
+        if req_key_w:
+            with _INFLIGHT_MCP_LOCK:
+                _INFLIGHT_MCP_CALLS[req_key_w] = ctx_entry_w
         try:
             with lane_sem:
                 req_con: sqlite3.Connection | None = None
@@ -19407,6 +21334,11 @@ def main() -> int:
                         except Exception:
                             pass
         finally:
+            if req_key_w:
+                with _INFLIGHT_MCP_LOCK:
+                    if _INFLIGHT_MCP_CALLS.get(req_key_w) is ctx_entry_w:
+                        _INFLIGHT_MCP_CALLS.pop(req_key_w, None)
+            _TLS_REQ_CTX.current = None
             if lane_w == "fast":
                 with fast_done_cv:
                     active_fast_count = max(0, active_fast_count - 1)
@@ -19442,6 +21374,53 @@ def main() -> int:
             method = msg.get("method")
             params = msg.get("params") or {}
 
+            # v4.1.5 Trigger A: MCP JSON-RPC `notifications/cancelled` & `$/cancelRequest` (typically notification with req_id is None!)
+            if method in ("notifications/cancelled", "$/cancelRequest"):
+                target_rid = (
+                    params.get("requestId")
+                    if isinstance(params, dict) and "requestId" in params
+                    else (params.get("id") if isinstance(params, dict) else None)
+                )
+                target_rkey = str(target_rid) if target_rid is not None else ""
+                with _INFLIGHT_MCP_LOCK:
+                    inflight_hit = dict(_INFLIGHT_MCP_CALLS[target_rkey]) if target_rkey in _INFLIGHT_MCP_CALLS else None
+                if inflight_hit is not None:
+                    ev_hit = inflight_hit.get("cancel_event")
+                    if isinstance(ev_hit, threading.Event):
+                        ev_hit.set()
+                    c_agy = str(inflight_hit.get("agy_id") or "")
+                    c_tid = str(inflight_hit.get("codex_tid") or "")
+                    c_fid = str(inflight_hit.get("fork_id") or "")
+                    c_rsn = str((params.get("reason") if isinstance(params, dict) else "") or "mcp_notifications_cancelled")
+
+                    def _bg_mcp_cancel(a_id: str, t_id: str, f_id: str, rsn_s: str) -> None:
+                        try:
+                            bcon_c = init_bridge_db()
+                            try:
+                                if a_id or t_id:
+                                    _record_agy_cancel_signal(bcon_c, agy_id=a_id, codex_tid=t_id, reason=rsn_s)
+                                _interrupt_codex_execution_for_session(
+                                    bcon_c,
+                                    agy_id=a_id,
+                                    codex_tid=t_id,
+                                    fork_id=f_id,
+                                    reason=rsn_s,
+                                )
+                            finally:
+                                bcon_c.close()
+                        except Exception as exc_bg:
+                            log_err(f"Warning: MCP cancel interrupt failed: {exc_bg}")
+
+                    threading.Thread(
+                        target=_bg_mcp_cancel,
+                        args=(c_agy, c_tid, c_fid, c_rsn),
+                        name=f"mcp-cancel-{target_rkey or 'req'}",
+                        daemon=True,
+                    ).start()
+                if req_id is not None:
+                    write_jsonrpc({"jsonrpc": "2.0", "id": req_id, "result": {}})
+                continue
+
             if req_id is None:
                 continue
 
@@ -19454,6 +21433,11 @@ def main() -> int:
                         CLIENT_MODE == "antigravity"
                         and not IN_SUBPROCESS
                         and os.environ.get("CODEX_AGY_NO_AUTO_BOOTSTRAP", "").strip() != "1"
+                        and (
+                            _is_plugin_layout()
+                            or bool(os.environ.get("CODEX_AGY_DATA_DIR", "").strip())
+                            or bool(os.environ.get("CODEX_HOME", "").strip())
+                        )
                     ):
                         try:
                             ensure_codex_side_bootstrapped()
