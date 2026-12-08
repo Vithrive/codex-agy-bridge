@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cross-platform stdio MCP & lifecycle bridge between Antigravity (Gemini) and Codex (ChatGPT) — v4.1.5.
+"""Cross-platform stdio MCP & lifecycle bridge between Antigravity (Gemini) and Codex (ChatGPT) — v4.1.6.
 
 Features:
 - Zero third-party dependencies (Python 3.10+ stdlib only; Windows, macOS, and Linux).
@@ -71,8 +71,8 @@ if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 SERVER_NAME = "codex-agy-bridge"
-SERVER_VERSION = "4.1.5"
-BRIDGE_DB_SCHEMA_VERSION = 415
+SERVER_VERSION = "4.1.6"
+BRIDGE_DB_SCHEMA_VERSION = 416
 BRIDGE_SCHEMA_VERSION = BRIDGE_DB_SCHEMA_VERSION
 DEFAULT_PROTOCOL_VERSION = "2025-03-26"
 ROUTER_APP_URI = "ui://codex-agy-bridge/router.html"
@@ -827,6 +827,53 @@ def _migrate_bridge_db_locked(con: sqlite3.Connection, cur_ver: int) -> sqlite3.
         con.execute(
             "DELETE FROM source_versions WHERE source_client IN ('active_codex_exec_pid', 'agy_cancel_signal', 'active_codex_fork')"
         )
+    if cur_ver < 416:
+        try:
+            stale_rw_cids: set[str] = set()
+            tl_rows_416 = con.execute(
+                "SELECT session_id, source_marker, total_turns FROM source_versions WHERE source_client = 'agy_timeline_state'"
+            ).fetchall()
+            for tr_416 in tl_rows_416:
+                sid_416 = str(tr_416[0] or "").strip()
+                if not sid_416:
+                    continue
+                sm_416 = str(tr_416[1] or "")
+                tt_416 = int(tr_416[2] or 0)
+                has_stale_sig = tt_416 > 0
+                if not has_stale_sig and sm_416:
+                    try:
+                        tl_o416 = json.loads(sm_416)
+                        if isinstance(tl_o416, dict) and (
+                            str(tl_o416.get("rewind_sig") or "").strip()
+                            or bool(tl_o416.get("had_rewind"))
+                            or bool(tl_o416.get("rewound_exec_ids"))
+                            or bool(tl_o416.get("rewound_users"))
+                        ):
+                            has_stale_sig = True
+                    except Exception:
+                        has_stale_sig = True
+                if has_stale_sig:
+                    stale_rw_cids.add(sid_416)
+            for rr_416 in con.execute(
+                "SELECT session_id FROM source_versions WHERE source_client = 'agy_reconciled_rewind' AND TRIM(source_marker) != ''"
+            ).fetchall():
+                sid_rr = str(rr_416[0] or "").strip()
+                if sid_rr:
+                    stale_rw_cids.add(sid_rr)
+            for ant_416 in con.execute(
+                "SELECT session_id, source_marker FROM source_versions WHERE source_client = 'antigravity'"
+            ).fetchall():
+                sid_ant = str(ant_416[0] or "").strip()
+                sm_ant = str(ant_416[1] or "")
+                if sid_ant and not (sm_ant.startswith("ck=0:") and "|fk=0:" in sm_ant):
+                    stale_rw_cids.add(sid_ant)
+            if stale_rw_cids:
+                con.executemany(
+                    "DELETE FROM source_versions WHERE session_id = ? AND source_client IN ('agy_reconciled_rewind', 'agy_timeline_state', 'antigravity')",
+                    [(sid_c,) for sid_c in sorted(stale_rw_cids)],
+                )
+        except Exception:
+            pass
     if cur_ver < BRIDGE_DB_SCHEMA_VERSION:
         con.execute(f"PRAGMA user_version = {BRIDGE_DB_SCHEMA_VERSION}")
     con.commit()
@@ -3753,6 +3800,7 @@ def _parse_rollout_jsonl(
     all_turns: list[dict[str, Any]] = []
     final_messages: list[str] = []
     aborted_empty_turn_ids: set[str] = set()
+    pending_aborted_user_msgs: list[str] = []
     for tid in turn_order:
         final_txt = (
             turn_task_complete.get(tid)
@@ -3761,11 +3809,18 @@ def _parse_rollout_jsonl(
             or ""
         ).strip()
         if tid in turn_aborted_tids and not final_txt:
+            if turn_user_msgs[tid]:
+                pending_aborted_user_msgs = list(turn_user_msgs[tid])
             aborted_empty_turn_ids.add(tid)
             continue
 
+        eff_user_msgs = list(turn_user_msgs[tid])
+        if not eff_user_msgs and pending_aborted_user_msgs and final_txt:
+            eff_user_msgs = list(pending_aborted_user_msgs)
+        pending_aborted_user_msgs = []
+
         entries: list[str] = []
-        for u in turn_user_msgs[tid]:
+        for u in eff_user_msgs:
             entries.append(f"USER: {u}")
         entries.extend(turn_plans[tid])
         if include_commands:
@@ -4616,6 +4671,10 @@ def ingest_agy_transcript_turns(
         return {"conversation_id": cid, "total_turns": 0, "real_turns": 0, "changed": False, "cached": True}
 
     fork_lineage = _read_agy_fork_lineage(cid)
+    _raw_pfs = fork_lineage.get("parent_fork_step_index") if fork_lineage is not None else None
+    parent_fork_step = int(_raw_pfs) if isinstance(_raw_pfs, int) else -1
+    _raw_sfs = fork_lineage.get("side_step_index") if fork_lineage is not None else None
+    side_fork_step = int(_raw_sfs) if isinstance(_raw_sfs, int) else -1
     logs_dir = AGY_BRAIN_DIR / cid / ".system_generated" / "logs"
     compact_entries = _list_agy_transcript_files_with_chunks(logs_dir, prefer_full=False)
     full_entries = _list_agy_transcript_files_with_chunks(logs_dir, prefer_full=True)
@@ -4726,15 +4785,15 @@ def ingest_agy_transcript_turns(
 
     def _iter_transcript_entries(entries_list: list[tuple[Path, bool]]):
         g_line = 0
-        for fp_it, _ in entries_list:
+        for fp_it, is_chunk_it in entries_list:
             if not fp_it.exists():
                 continue
             with fp_it.open("r", encoding="utf-8", errors="replace") as f_it:
                 for raw_ln in f_it:
                     g_line += 1
-                    yield g_line, raw_ln
+                    yield g_line, bool(is_chunk_it), raw_ln
 
-    for line_no, raw in _iter_transcript_entries(primary_entries):
+    for line_no, is_chunk_entry, raw in _iter_transcript_entries(primary_entries):
             if (
                 '"USER_INPUT"' not in raw
                 and '"PLANNER_RESPONSE"' not in raw
@@ -4802,6 +4861,9 @@ def ingest_agy_transcript_turns(
                 if not clean_u:
                     continue
                 _flush_cur()
+                is_historical_chunk_or_prefork = bool(
+                    is_chunk_entry or (parent_fork_step >= 0 and s_idx is not None and s_idx <= parent_fork_step)
+                )
                 if step_cap >= 0 and s_idx is not None and s_idx >= step_cap:
                     if not is_mirror and ev_ts > step_cap_ts:
                         # A new post-undo native user turn arrived -> clear stale cap and rewind at s_idx
@@ -4811,8 +4873,9 @@ def ingest_agy_transcript_turns(
                             (cid,),
                         )
                     elif ev_ts <= step_cap_ts:
-                        had_rewind = True
-                        rewound_turns.append({"line_no": line_no, "u_step_idx": s_idx, "is_mirror": is_mirror, "ram_loaded": ram_loaded, "exec_id": exec_id, "user_text": clean_u})
+                        if not is_historical_chunk_or_prefork:
+                            had_rewind = True
+                            rewound_turns.append({"line_no": line_no, "u_step_idx": s_idx, "is_mirror": is_mirror, "ram_loaded": ram_loaded, "exec_id": exec_id, "user_text": clean_u})
                         continue
                 is_legacy_zero_steps = (
                     s_idx == 0
@@ -4831,16 +4894,72 @@ def ingest_agy_transcript_turns(
                         None,
                     )
                     if first_rw_idx is not None:
-                        had_rewind = True
-                        for prev_t in all_step_turns[first_rw_idx:]:
-                            rewound_turns.append({**prev_t, "rewind_at_line": line_no})
-                        all_step_turns = all_step_turns[:first_rw_idx]
+                        raw_tail_slice = all_step_turns[first_rw_idx:]
+                        kept_prefix_mirrors = (
+                            [
+                                pt
+                                for pt in raw_tail_slice
+                                if not bool(pt.get("from_chunk"))
+                                and bool(pt.get("is_mirror"))
+                                and pt.get("u_step_idx") is not None
+                                and int(pt["u_step_idx"]) < s_idx
+                            ]
+                            if bool(all_step_turns[first_rw_idx].get("from_chunk"))
+                            else []
+                        )
+                        kept_ids = {id(pt) for pt in kept_prefix_mirrors}
+                        candidate_rewound = [pt for pt in raw_tail_slice if id(pt) not in kept_ids]
+                        is_chunk_tail_dual_write_overlap = bool(
+                            not is_chunk_entry
+                            and candidate_rewound
+                            and all(bool(pt.get("from_chunk")) for pt in candidate_rewound)
+                            and any(
+                                pt.get("u_step_idx") == s_idx
+                                and str(pt.get("user_text") or "").strip() == clean_u.strip()
+                                and (
+                                    ev_ts <= 0
+                                    or int(pt.get("started_ts") or 0) <= 0
+                                    or int(pt.get("started_ts") or 0) == ev_ts
+                                )
+                                for pt in candidate_rewound
+                            )
+                        )
+                        is_prefork_or_promotion_reset = bool(
+                            is_chunk_entry
+                            or (
+                                candidate_rewound
+                                and parent_fork_step >= 0
+                                and (
+                                    all(
+                                        bool(pt.get("from_chunk"))
+                                        and pt.get("u_step_idx") is not None
+                                        and int(pt["u_step_idx"]) <= max(parent_fork_step, side_fork_step)
+                                        for pt in candidate_rewound
+                                    )
+                                    or (
+                                        parent_fork_step > 0
+                                        and s_idx < parent_fork_step
+                                        and all(
+                                            pt.get("u_step_idx") is not None
+                                            and int(pt["u_step_idx"]) >= parent_fork_step
+                                            for pt in candidate_rewound
+                                        )
+                                    )
+                                )
+                            )
+                        )
+                        if not (is_chunk_tail_dual_write_overlap or is_prefork_or_promotion_reset):
+                            had_rewind = True
+                            for prev_t in candidate_rewound:
+                                rewound_turns.append({**prev_t, "rewind_at_line": line_no})
+                        all_step_turns = all_step_turns[:first_rw_idx] + kept_prefix_mirrors
                 is_seed = 1 if (
                     clean_u.startswith("# 历史会话与全量记忆同步：")
                     or clean_u.startswith("# 历史会话与记忆同步：")
                 ) else 0
                 cur = {
                     "line_no": line_no,
+                    "from_chunk": bool(is_chunk_entry),
                     "u_step_idx": s_idx,
                     "is_mirror": is_mirror,
                     "ram_loaded": ram_loaded,
@@ -6209,18 +6328,50 @@ def _parse_agy_jsonl_turn_spans(tpath: Path, include_chunks: bool = True) -> tup
                 if clean_u.startswith("# 历史会话与全量记忆同步：") or clean_u.startswith("# 历史会话与记忆同步："):
                     cur = None
                     continue
+                s_idx_sp = int(obj["step_index"]) if isinstance(obj.get("step_index"), int) else None
+                ev_ts_sp = int(_iso_to_epoch(str(obj.get("created_at") or "")))
+                is_legacy_zero_sp = (
+                    s_idx_sp == 0
+                    and ev_ts_sp == 0
+                    and not any((t.get("u_step_idx") or 0) > 0 for t in turns)
+                )
+                if s_idx_sp is not None and not is_legacy_zero_sp and not is_mirror:
+                    first_rw_sp = next(
+                        (
+                            idx_p
+                            for idx_p, prev_sp in enumerate(turns)
+                            if prev_sp.get("ram_loaded", True)
+                            and prev_sp.get("u_step_idx") is not None
+                            and int(prev_sp["u_step_idx"]) >= s_idx_sp
+                        ),
+                        None,
+                    )
+                    if first_rw_sp is not None:
+                        kept_prefix_sp = (
+                            [
+                                pt_sp
+                                for pt_sp in turns[first_rw_sp:]
+                                if not bool(pt_sp.get("from_chunk_file"))
+                                and bool(pt_sp.get("is_mirror"))
+                                and pt_sp.get("u_step_idx") is not None
+                                and int(pt_sp["u_step_idx"]) < s_idx_sp
+                            ]
+                            if bool(turns[first_rw_sp].get("from_chunk_file"))
+                            else []
+                        )
+                        turns = turns[:first_rw_sp] + kept_prefix_sp
                 cur = {
                     "line_idx": cur_g_ln if is_chunk else idx_ln,
                     "from_chunk_file": bool(is_chunk),
                     "tail_line_idx": None if is_chunk else idx_ln,
-                    "u_step_idx": int(obj["step_index"]) if isinstance(obj.get("step_index"), int) else None,
+                    "u_step_idx": s_idx_sp,
                     "is_mirror": is_mirror,
                     "ram_loaded": ram_loaded,
                     "exec_id": exec_id,
                     "user_text": clean_u,
                     "assistant_parts": [],
                     "has_assistant": False,
-                    "created_at": int(_iso_to_epoch(str(obj.get("created_at") or ""))),
+                    "created_at": ev_ts_sp,
                 }
                 turns.append(cur)
             elif src == "MODEL" and typ == "PLANNER_RESPONSE" and cur is not None:
@@ -6418,10 +6569,13 @@ def reconcile_agy_rollback_to_codex(
                         if k_ls == 0:
                             ls_shrank_proof = prev_hwm > 0 and cur_ls_len == 0 and sum_step_cnt == 0 and not has_chunk_files
                         else:
-                            # v4.1.5: Never treat an interrupted turn (`not first_undone["has_assistant"]`) as UI Undo unless
-                            # loaded LS RAM step count genuinely decreased (`cur_ls_len > 0 and prev_hwm > 0 and cur_ls_len < prev_hwm`)!
+                            # v4.1.5/v4.1.6: Never treat an interrupted turn (`not first_undone["has_assistant"]`), a Codex mirror turn,
+                            # or a rotated chunk turn as UI Undo unless loaded LS RAM step count genuinely decreased!
                             genuine_ram_shrink = bool(cur_ls_len > 0 and prev_hwm > 0 and cur_ls_len < prev_hwm)
-                            ls_shrank_proof = genuine_ram_shrink or in_codex_already
+                            if first_undone.get("is_mirror") or first_undone.get("from_chunk_file"):
+                                ls_shrank_proof = genuine_ram_shrink
+                            else:
+                                ls_shrank_proof = genuine_ram_shrink or in_codex_already
                         if ls_shrank_proof:
                             # 1. Truncate mutable tail transcript.jsonl & transcript_full.jsonl ONLY at tail_line_idx (never touch chunks/)
                             if (
@@ -6476,7 +6630,7 @@ def reconcile_agy_rollback_to_codex(
                                 st_it = surviving_turns[k_c]
                                 st_exec = str(st_it.get("exec_id") or "")
                                 st_u = str(st_it.get("user_text") or "").strip()
-                                if (st_exec and st_exec == f"codex_mirror_{ct_id}") or (ct_u and st_u and ct_u == st_u):
+                                if (st_exec and st_exec in (f"codex_mirror_{ct_id}", f"codex_mirror_{tid[:8]}_t{k_c + 1}")) or (ct_u and st_u and ct_u == st_u):
                                     k_c += 1
                                 else:
                                     break
@@ -6687,7 +6841,7 @@ def reconcile_agy_rollback_to_codex(
     if not had_rewind:
         return {"reverted": False}
 
-    timeline = tl_obj.get("timeline") or []
+    timeline = list(tl_obj.get("timeline") or [])
     rewound_users = set(tl_obj.get("rewound_users") or [])
     rewound_exec_ids = set(tl_obj.get("rewound_exec_ids") or [])
 
@@ -6713,6 +6867,50 @@ def reconcile_agy_rollback_to_codex(
                 (agy_id, cur_rewind_sig, ts_r),
             )
         bridge_con.commit()
+
+    if rec_row is None and not pure_ls_undo_triggered and not bool(tl_obj.get("had_rewind")):
+        _mark_rewind_reconciled()
+        return {"reverted": False}
+
+    # v4.1.6: DB tail mirror awareness — include any `.db`-materialized `codex_mirror_<tid8>_*` turns after `timeline`'s
+    # max `step_idx` so `.db`-only Codex turns are never mistaken for missing/undone turns.
+    if (AGY_CONVERSATIONS_DIR / f"{agy_id}.db").exists():
+        cap_r_tl = bridge_con.execute(
+            "SELECT total_turns FROM source_versions WHERE source_client = 'agy_step_cap' AND session_id = ?",
+            (agy_id,),
+        ).fetchone()
+        eff_cap_tl = int(cap_r_tl["total_turns"]) if cap_r_tl is not None else -1
+        max_tl_step = -1
+        existing_tl_eids: set[str] = set()
+        for tl_e in timeline:
+            s_v = tl_e.get("step_idx")
+            if isinstance(s_v, int) and s_v > max_tl_step:
+                max_tl_step = s_v
+            e_v = str(tl_e.get("exec_id") or "").strip()
+            if e_v:
+                existing_tl_eids.add(e_v)
+        tid8_low = tid[:8].lower()
+        for dbt_tail in _extract_turns_from_agy_db_steps(agy_id):
+            db_u_s = dbt_tail.get("u_step_idx")
+            db_eid_t = str(dbt_tail.get("exec_id") or "").strip()
+            if not db_eid_t or not db_eid_t.lower().startswith(f"codex_mirror_{tid8_low}_"):
+                continue
+            if db_eid_t in existing_tl_eids or db_eid_t in rewound_exec_ids:
+                continue
+            if db_u_s is not None:
+                if int(db_u_s) <= max_tl_step:
+                    continue
+                if eff_cap_tl >= 0 and int(db_u_s) >= eff_cap_tl:
+                    continue
+            timeline.append(
+                {
+                    "is_mirror": True,
+                    "exec_id": db_eid_t,
+                    "user_text": str(dbt_tail.get("user_text") or ""),
+                    "step_idx": db_u_s,
+                }
+            )
+            existing_tl_eids.add(db_eid_t)
 
     c_data = read_codex_thread_data(
         thread_id=tid,
@@ -6740,7 +6938,7 @@ def reconcile_agy_rollback_to_codex(
         tl_it = timeline[k]
         tl_exec = str(tl_it.get("exec_id") or "")
         tl_u = str(tl_it.get("user_text") or "").strip()
-        if (tl_exec and tl_exec == f"codex_mirror_{ct_id}") or (ct_u and tl_u and ct_u == tl_u):
+        if (tl_exec and tl_exec in (f"codex_mirror_{ct_id}", f"codex_mirror_{tid[:8]}_t{k + 1}")) or (ct_u and tl_u and ct_u == tl_u):
             k += 1
         else:
             break
@@ -6755,8 +6953,9 @@ def reconcile_agy_rollback_to_codex(
         or cand_ct_id.startswith(f"agy_mirror_{agy_id[:8]}_")
         or k < len(timeline)
         or cand_ct_u in rewound_users
-        or any(cand_ct_id in eid for eid in rewound_exec_ids)
-        or any(eid.startswith(f"codex_mirror_{tid[:8]}_") for eid in rewound_exec_ids)
+        or f"codex_mirror_{cand_ct_id}" in rewound_exec_ids
+        or f"codex_mirror_{tid[:8]}_t{k + 1}" in rewound_exec_ids
+        or any(cand_ct_id and cand_ct_id in eid for eid in rewound_exec_ids)
     )
     if not is_undone_in_agy:
         return {"reverted": False}
@@ -7979,9 +8178,16 @@ def _call_agy_ls_rpc(method: str, payload: dict[str, Any], ls_address: str, csrf
             "x-codeium-csrf-token": csrf_token,
         },
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        raw = resp.read().decode("utf-8", errors="replace")
-        out = json.loads(raw) if raw.strip() else {}
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            out = json.loads(raw) if raw.strip() else {}
+    except urllib.error.HTTPError as exc:
+        try:
+            err_body = exc.read().decode("utf-8", errors="replace")
+        finally:
+            exc.close()
+        raise RuntimeError(f"LanguageServerService/{method} HTTP {exc.code}: {err_body}") from None
     if method not in ("GetCascadeTrajectorySteps", "LoadTrajectory", "GetAllCascadeTrajectories"):
         _invalidate_agy_state_cache(
             str(payload.get("cascadeId") or payload.get("conversationId") or ""),
@@ -8379,6 +8585,25 @@ def _snapshot_agy_summary_state(
         finally:
             con.close()
 
+    has_proto_pb = True
+    proto_pb_path = AGY_SUMMARIES_DB.parent / "agyhub_summaries_proto.pb"
+    if agy_id and proto_pb_path.exists():
+        try:
+            cur_pb = proto_pb_path.read_bytes()
+            cid_b = agy_id.encode("utf-8")
+            has_proto_pb = False
+            if cid_b in cur_pb:
+                for fnum, wtype, fval in _pb_decode_fields(cur_pb):
+                    if fnum == 1 and wtype == 2 and isinstance(fval, bytes) and cid_b in fval:
+                        for efn, efw, efv in _pb_decode_fields(fval):
+                            if efn == 1 and efw == 2 and efv == cid_b:
+                                has_proto_pb = True
+                                break
+                        if has_proto_pb:
+                            break
+        except Exception:
+            has_proto_pb = True
+
     ls_summary: dict[str, Any] | None = None
     if include_ls and ls_addr and csrf_token:
         try:
@@ -8395,6 +8620,7 @@ def _snapshot_agy_summary_state(
         "parent_rows": parent_rows,
         "has_fts_header": has_fts_header,
         "has_fts_body": has_fts_body,
+        "has_proto_pb": has_proto_pb,
         "ls_summary": ls_summary,
     }
 
@@ -9082,8 +9308,9 @@ def _push_agy_ls_summary_and_annotations(
     tags: list[str],
     ls_addr: str,
     csrf_token: str,
+    is_rollback: bool = False,
 ) -> None:
-    """Best-effort post-reload / post-heal JetboxWriteSummary + UpdateConversationAnnotations + UpdateConversation sync."""
+    """Best-effort post-sync / post-heal JetboxWriteSummary + UpdateConversationAnnotations + UpdateConversation sync."""
     if not agy_id or not ls_addr or not csrf_token:
         return
     eff_summary = dict(summary_json or {})
@@ -9095,7 +9322,13 @@ def _push_agy_ls_summary_and_annotations(
             if title:
                 merged_s["summary"] = title
             if eff_summary.get("stepCount") is not None:
-                merged_s["stepCount"] = max(int(live_s.get("stepCount") or 0), int(eff_summary["stepCount"]))
+                if is_rollback:
+                    merged_s["stepCount"] = int(eff_summary["stepCount"])
+                else:
+                    merged_s["stepCount"] = max(int(live_s.get("stepCount") or 0), int(eff_summary["stepCount"]))
+            for ts_k in ("lastModifiedTime", "lastUserInputTime", "lastUserInputStepIndex"):
+                if ts_k in eff_summary:
+                    merged_s[ts_k] = eff_summary[ts_k]
             ann_m = dict(merged_s.get("annotations") or {})
             if title:
                 ann_m["title"] = title
@@ -9165,7 +9398,13 @@ def _maybe_self_heal_agy_summary_store(
         return False
     snap = _snapshot_agy_summary_state(agy_id, ls_addr, csrf_token, include_ls=False)
     if snap["sum_row"] is not None and snap["has_fts_header"] and snap["has_fts_body"]:
-        return False
+        if snap.get("has_proto_pb", True):
+            return False
+        raw_sum = snap["sum_row"].get("raw_summary")
+        if isinstance(raw_sum, (bytes, bytearray)) and len(raw_sum) > 0:
+            _upsert_agy_proto_pb_entry(AGY_SUMMARIES_DB.parent / "agyhub_summaries_proto.pb", agy_id, bytes(raw_sum))
+            _invalidate_agy_state_cache(agy_id)
+            return True
     if ls_addr and csrf_token and snap["ls_summary"] is None:
         try:
             all_resp = _call_agy_ls_rpc("GetAllCascadeTrajectories", {}, ls_addr, csrf_token, timeout=5)
@@ -9398,127 +9637,20 @@ def sync_codex_turns_to_agy_conversation(
                     needs_inplace_rebuild = True
                     break
 
-    reloaded_ls_ram_same_uuid = False
-    saved_ann_title = ""
-    saved_ann_tags: list[str] = []
-    saved_traj_id = ""
-    saved_tmeta_blob: bytes | None = None
-    saved_parent_refs: list[tuple[int, bytes]] = []
-    pre_unload_snap: dict[str, Any] | None = None
-    needs_append_ram_reload = False
-    if (
-        not needs_inplace_rebuild
-        and was_loaded_in_ls_ram
-        and ls_addr
-        and csrf_token
-        and db_path.exists()
-        and not _is_agy_conv_currently_viewed(agy_id)
-    ):
-        con_pre_chk = open_ro_sqlite(db_path)
-        if con_pre_chk:
-            try:
-                pre_rows = con_pre_chk.execute("SELECT metadata FROM steps").fetchall()
-                db_step_cnt = len(pre_rows)
-                db_mirror_blobs = [bytes(r[0] or b"") for r in pre_rows if b"codex_mirror_" in (r[0] or b"")]
-                if db_step_cnt > len(ls_steps) or any(
-                    str(it.get("origin")) == "codex"
-                    and str(it.get("exec_id") or "").startswith("codex_mirror_")
-                    and not any(str(it["exec_id"]).encode("utf-8") in mb for mb in db_mirror_blobs)
-                    for it in unified_turns
-                ):
-                    needs_append_ram_reload = True
-            except Exception:
-                pass
-            finally:
-                con_pre_chk.close()
-
-    if (
-        needs_inplace_rebuild
-        and was_loaded_in_ls_ram
-        and ls_addr
-        and csrf_token
-        and (len(ls_steps) > len(unified_turns) * 2 or not _is_agy_conv_currently_viewed(agy_id))
-    ) or needs_append_ram_reload:
-        # v4.1.4: Pre-unload snapshot of conversation_summaries, conversations_fts, conversation_parents, and LS trajectorySummary
-        pre_unload_snap = _snapshot_agy_summary_state(agy_id, ls_addr, csrf_token, include_ls=True)
-        saved_ann_title, saved_ann_tags = _resolve_agy_summary_title_and_tags(
-            bridge_con,
-            agy_id,
-            tid,
-            preferred_title=preferred_title,
-            pre_sum_row=pre_unload_snap.get("sum_row"),
-            pre_ls_summary=pre_unload_snap.get("ls_summary"),
-            fallback_first_user=str(unified_turns[0].get("user_text") or "") if unified_turns else "",
-        )
-        pb_file = AGY_ANNOTATIONS_DIR / f"{agy_id}.pbtxt"
-        pb_bak_bytes = pb_file.read_bytes() if pb_file.exists() else None
-        if db_path.exists():
-            con_pre = open_ro_sqlite(db_path)
-            if con_pre:
-                try:
-                    r_tm = con_pre.execute("SELECT trajectory_id FROM trajectory_meta LIMIT 1").fetchone()
-                    if r_tm and r_tm[0]:
-                        saved_traj_id = str(r_tm[0])
-                    r_tb = con_pre.execute("SELECT data FROM trajectory_metadata_blob WHERE id = 'main'").fetchone()
-                    if r_tb and r_tb[0]:
-                        saved_tmeta_blob = bytes(r_tb[0])
-                    saved_parent_refs = [
-                        (int(pr[0]), bytes(pr[1]))
-                        for pr in con_pre.execute("SELECT idx, data FROM parent_references ORDER BY idx ASC").fetchall()
-                        if pr[1] is not None
-                    ]
-                except Exception:
-                    pass
-                finally:
-                    con_pre.close()
-        bdir_keep = AGY_BRAIN_DIR / agy_id
-        tmp_bdir_keep = AGY_BRAIN_DIR / f".rb_keep_{agy_id}_{uuid.uuid4().hex[:6]}"
-        tmp_db_keep = AGY_CONVERSATIONS_DIR / f".rb_db_{agy_id}_{uuid.uuid4().hex[:6]}"
-        copied_bdir = False
-        copied_db = False
-        try:
-            if bdir_keep.exists():
-                shutil.copytree(bdir_keep, tmp_bdir_keep, dirs_exist_ok=True)
-                copied_bdir = True
-            if (needs_append_ram_reload or needs_inplace_rebuild) and db_path.exists():
-                shutil.copy2(db_path, tmp_db_keep)
-                copied_db = True
-            _call_agy_ls_rpc("DeleteCascadeTrajectory", {"cascadeId": agy_id}, ls_addr, csrf_token, timeout=5)
-            was_loaded_in_ls_ram = False
-            ls_steps = []
-            reloaded_ls_ram_same_uuid = True
-        except Exception as exc:
-            log_err(f"Warning: atomic LS trajectory reload pre-unload skipped for {agy_id}: {exc}")
-        finally:
-            if copied_db and tmp_db_keep.exists():
-                try:
-                    if not db_path.exists():
-                        shutil.copy2(tmp_db_keep, db_path)
-                except OSError:
-                    pass
-                tmp_db_keep.unlink(missing_ok=True)
-            if copied_bdir and tmp_bdir_keep.exists():
-                try:
-                    shutil.copytree(tmp_bdir_keep, bdir_keep, dirs_exist_ok=True)
-                except OSError:
-                    pass
-                shutil.rmtree(tmp_bdir_keep, ignore_errors=True)
-            if pb_bak_bytes is not None and not pb_file.exists():
-                try:
-                    pb_file.write_bytes(pb_bak_bytes)
-                except OSError:
-                    pass
-
+    # v4.1.6 Zero-Tombstone Law: NEVER unload same-UUID trajectories via LS delete-trajectory RPC!
+    # In language_server.exe v2.38.0, deleting a trajectory summary permanently inserts s.deletedIDs[agy_id] = true in memory,
+    # pushing a live sidebar deletion and causing all subsequent JetboxWriteSummary calls on that UUID to silently no-op.
     con_a = sqlite3.connect(str(db_path), timeout=5.0)
     written_turns = 0
     to_insert_transcript: list[dict[str, Any]] = []
+    preserved_prefix_mirror_u_idx: dict[str, int] = {}
     try:
         _ensure_agy_conv_db_schema(con_a)
         meta_row = con_a.execute("SELECT trajectory_id FROM trajectory_meta LIMIT 1").fetchone()
         if meta_row and meta_row[0]:
             traj_id = str(meta_row[0])
         else:
-            traj_id = saved_traj_id or str(uuid.uuid5(uuid.NAMESPACE_URL, f"agy_traj:{agy_id}"))
+            traj_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"agy_traj:{agy_id}"))
             con_a.execute(
                 "INSERT OR IGNORE INTO trajectory_meta (trajectory_id, cascade_id, trajectory_type, source) VALUES (?, ?, 4, 19)",
                 (traj_id, agy_id),
@@ -9526,16 +9658,10 @@ def sync_codex_turns_to_agy_conversation(
         tblob_row = con_a.execute("SELECT 1 FROM trajectory_metadata_blob WHERE id = 'main'").fetchone()
         if not tblob_row:
             init_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"agy_init:{agy_id}"))
-            tmeta_blob = saved_tmeta_blob or _build_agy_tmeta_blob(cwd, first_ts, init_id, agy_id, eff_pid)
+            tmeta_blob = _build_agy_tmeta_blob(cwd, first_ts, init_id, agy_id, eff_pid)
             con_a.execute("INSERT OR IGNORE INTO trajectory_metadata_blob (id, data) VALUES ('main', ?)", (tmeta_blob,))
-        if saved_parent_refs:
-            pref_row = con_a.execute("SELECT 1 FROM parent_references LIMIT 1").fetchone()
-            if not pref_row:
-                con_a.executemany("INSERT OR IGNORE INTO parent_references (idx, data) VALUES (?, ?)", saved_parent_refs)
 
-        db_has_parent_refs = bool(
-            saved_parent_refs or con_a.execute("SELECT 1 FROM parent_references LIMIT 1").fetchone() is not None
-        )
+        db_has_parent_refs = con_a.execute("SELECT 1 FROM parent_references LIMIT 1").fetchone() is not None
         existing_rows = con_a.execute("SELECT idx, metadata, step_type FROM steps ORDER BY idx ASC").fetchall()
         existing_exec_tags: set[bytes] = set()
         has_native_agy_steps = False
@@ -9581,7 +9707,6 @@ def sync_codex_turns_to_agy_conversation(
         reverted_any_agy_mirror = any("agy_mirror_" in str(rt) for rt in reverted_tids_set)
         is_protected_fork_or_native = bool(
             fork_base_c_idx > 0
-            or saved_parent_refs
             or db_has_parent_refs
             or fork_lineage_sync is not None
             or has_chunk_files
@@ -9593,38 +9718,73 @@ def sync_codex_turns_to_agy_conversation(
             )
         )
 
-        # Check if LS RAM overwrote an earlier codex_mirror_* step in `.db` while idle (requiring `.db`-only chronological order repair)
+        # Check if LS RAM overwrote an earlier own `codex_mirror_*` step in `.db` while loaded (requiring `.db`-only order repair)
         needs_db_steps_reorder = False
-        if fork_base_c_idx <= 0 and not is_new_db and not needs_inplace_rebuild and has_native_agy_steps and unified_turns:
+        if not is_new_db and not needs_inplace_rebuild and has_native_agy_steps and unified_turns:
             seen_later_present = False
             for item_rev in reversed(unified_turns):
-                etag = str(item_rev["exec_id"]).encode("utf-8")
-                is_present = any(etag in m for m in existing_exec_tags) or str(item_rev["origin"]) == "antigravity"
-                if is_present and str(item_rev["origin"]) == "antigravity":
+                rev_eid = str(item_rev["exec_id"])
+                etag = rev_eid.encode("utf-8")
+                rev_origin = str(item_rev["origin"])
+                is_present = any(etag in m for m in existing_exec_tags) or rev_origin == "antigravity"
+                if is_present and rev_origin == "antigravity":
                     seen_later_present = True
-                elif str(item_rev["origin"]) == "codex" and not any(etag in m for m in existing_exec_tags) and seen_later_present:
+                elif (
+                    rev_origin == "codex"
+                    and _is_own_codex_mirror_exec_id(rev_eid, tid, agy_id, is_fork_protected, fork_base_c_idx)
+                    and not any(etag in m for m in existing_exec_tags)
+                    and seen_later_present
+                ):
                     needs_db_steps_reorder = True
                     break
 
         if needs_inplace_rebuild or needs_db_steps_reorder:
             if is_protected_fork_or_native:
                 # NEVER execute global DELETE FROM steps / gen_metadata / executor_metadata / parent_references!
-                own_mirror_indices: set[int] = set()
-                max_preserved_idx = -1
+                max_non_mirror_idx = -1
                 for er in existing_rows:
                     er_idx = int(er[0])
                     er_eid = _extract_step_meta_exec_id(er[1])
+                    if not _is_own_codex_mirror_exec_id(er_eid, tid, agy_id, is_fork_protected, fork_base_c_idx):
+                        if er_idx > max_non_mirror_idx:
+                            max_non_mirror_idx = er_idx
+                own_mirror_indices: set[int] = set()
+                max_preserved_idx = max_non_mirror_idx
+                for er in existing_rows:
+                    er_idx = int(er[0])
+                    er_eid = _extract_step_meta_exec_id(er[1])
+                    er_stype = int(er[2] or 0)
                     if _is_own_codex_mirror_exec_id(er_eid, tid, agy_id, is_fork_protected, fork_base_c_idx):
-                        own_mirror_indices.add(er_idx)
+                        if er_idx < max_non_mirror_idx and er_eid in expected_exec_ids:
+                            if er_stype == 14 and er_eid not in preserved_prefix_mirror_u_idx:
+                                preserved_prefix_mirror_u_idx[er_eid] = er_idx
+                            if er_idx > max_preserved_idx:
+                                max_preserved_idx = er_idx
+                        else:
+                            own_mirror_indices.add(er_idx)
                     elif er_idx > max_preserved_idx:
                         max_preserved_idx = er_idx
                 if own_mirror_indices:
                     con_a.executemany("DELETE FROM steps WHERE idx = ?", [(di,) for di in sorted(own_mirror_indices)])
                 rebuilt_steps = []
+                in_place_prefix_updates = 0
                 next_p_idx = max_preserved_idx + 1
                 for item in unified_turns:
                     exec_id = str(item["exec_id"])
                     origin = str(item["origin"])
+                    if exec_id in preserved_prefix_mirror_u_idx:
+                        if needs_inplace_rebuild:
+                            u_txt = str(item["user_text"] or "").strip()
+                            a_txt = str(item["assistant_text"] or "").strip()
+                            sec = int(item["created_at"] or 0) or now_ts()
+                            client_msg_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{exec_id}:client"))
+                            u_sidx_p = preserved_prefix_mirror_u_idx[exec_id]
+                            m_u, p_u = _build_agy_user_input_step(sec, exec_id, traj_id, u_sidx_p, agy_id, u_txt, client_msg_id)
+                            m_a, p_a = _build_agy_planner_response_step(sec + 1, exec_id, traj_id, u_sidx_p + 1, agy_id, a_txt)
+                            rebuilt_steps.append((u_sidx_p, 14, 3, 0, m_u, p_u, 0))
+                            rebuilt_steps.append((u_sidx_p + 1, 15, 3, 0, m_a, p_a, 0))
+                            in_place_prefix_updates += 1
+                        continue
                     if origin == "antigravity" and (has_native_agy_steps or has_native_agy_turns_any or is_fork_protected):
                         continue
                     u_txt = str(item["user_text"] or "").strip()
@@ -9670,7 +9830,7 @@ def sync_codex_turns_to_agy_conversation(
                         "VALUES (?, ?, ?, ?, ?, ?, ?)",
                         rebuilt_steps,
                     )
-                written_turns = len(rebuilt_steps) // 2
+                written_turns = (len(rebuilt_steps) // 2) - in_place_prefix_updates + (in_place_prefix_updates if needs_inplace_rebuild else 0)
             else:
                 for tbl_clr in ("steps", "gen_metadata", "executor_metadata", "battle_mode_infos"):
                     con_a.execute(f"DELETE FROM {tbl_clr}")
@@ -9830,7 +9990,10 @@ def sync_codex_turns_to_agy_conversation(
                             obj_rb = json.loads(ln_rb)
                             if isinstance(obj_rb, dict):
                                 rb_eid = str(obj_rb.get("execution_id") or "")
-                                if _is_own_codex_mirror_exec_id(rb_eid, tid, agy_id, is_fork_protected, fork_base_c_idx):
+                                if (
+                                    rb_eid not in preserved_prefix_mirror_u_idx
+                                    and _is_own_codex_mirror_exec_id(rb_eid, tid, agy_id, is_fork_protected, fork_base_c_idx)
+                                ):
                                     drop_ln = True
                         except Exception:
                             pass
@@ -9880,12 +10043,8 @@ def sync_codex_turns_to_agy_conversation(
                         af.write("\n")
                     af.write("\n".join(add_lines) + "\n")
 
-    # v4.1.4: Complete schema-aware SummaryStore + FTS5 UPSERT & automatic self-heal (even when written_turns == 0)
-    cur_summary_snap = (
-        pre_unload_snap
-        if pre_unload_snap is not None
-        else (_snapshot_agy_summary_state(agy_id, ls_addr, csrf_token, include_ls=False) if AGY_SUMMARIES_DB.exists() else None)
-    )
+    # v4.1.4/v4.1.6: Complete schema-aware SummaryStore + FTS5 + proto.pb UPSERT & automatic self-heal (zero tombstone RPCs!)
+    cur_summary_snap = _snapshot_agy_summary_state(agy_id, ls_addr, csrf_token, include_ls=False) if AGY_SUMMARIES_DB.exists() else None
     needs_summary_self_heal = bool(
         total_db_steps > 0
         and AGY_SUMMARIES_DB.exists()
@@ -9894,13 +10053,17 @@ def sync_codex_turns_to_agy_conversation(
             cur_summary_snap.get("sum_row") is None
             or not cur_summary_snap.get("has_fts_header")
             or not cur_summary_snap.get("has_fts_body")
+            or not cur_summary_snap.get("has_proto_pb", True)
         )
     )
+    did_summary_mutation = bool(
+        written_turns > 0 or is_new_db or needs_inplace_rebuild or needs_db_steps_reorder or needs_summary_self_heal
+    )
     upserted_summary_json: dict[str, Any] = {}
-    resolved_sum_title = saved_ann_title
-    resolved_sum_tags = list(saved_ann_tags)
-    if reloaded_ls_ram_same_uuid or written_turns > 0 or is_new_db or needs_inplace_rebuild or needs_summary_self_heal:
-        if needs_summary_self_heal and cur_summary_snap is not None and cur_summary_snap.get("ls_summary") is None and ls_addr and csrf_token:
+    resolved_sum_title = ""
+    resolved_sum_tags: list[str] = []
+    if did_summary_mutation:
+        if cur_summary_snap is not None and cur_summary_snap.get("ls_summary") is None and ls_addr and csrf_token:
             try:
                 all_sh = _call_agy_ls_rpc("GetAllCascadeTrajectories", {}, ls_addr, csrf_token, timeout=5)
                 cand_sh = (all_sh.get("trajectorySummaries") or {}).get(agy_id)
@@ -9917,7 +10080,7 @@ def sync_codex_turns_to_agy_conversation(
             total_db_steps,
             db_path,
             pre_snap=cur_summary_snap,
-            preferred_title=preferred_title or saved_ann_title,
+            preferred_title=preferred_title,
             is_rollback=needs_inplace_rebuild,
         )
 
@@ -10047,32 +10210,17 @@ def sync_codex_turns_to_agy_conversation(
         ram_mat_row = {"source_marker": tid, "total_turns": 0}
 
     ls_summary_pushed = False
-    if (load_if_unloaded or reloaded_ls_ram_same_uuid) and ls_addr and csrf_token:
+    if load_if_unloaded and ls_addr and csrf_token:
         try:
-            if total_db_steps > 0:
-                if not was_loaded_in_ls_ram:
-                    try:
-                        _call_agy_ls_rpc("LoadTrajectory", {"cascadeId": agy_id}, ls_addr, csrf_token, timeout=5)
-                    except Exception:
-                        pass
-                    st_resp2 = _call_agy_ls_rpc("GetCascadeTrajectorySteps", {"cascadeId": agy_id}, ls_addr, csrf_token, timeout=5)
-                    ls_steps = st_resp2.get("steps") or []
-                if reloaded_ls_ram_same_uuid or needs_summary_self_heal or is_new_db:
-                    _push_agy_ls_summary_and_annotations(
-                        agy_id,
-                        upserted_summary_json,
-                        resolved_sum_title,
-                        resolved_sum_tags,
-                        ls_addr,
-                        csrf_token,
-                    )
-                    ls_summary_pushed = True
-            elif reloaded_ls_ram_same_uuid:
+            if total_db_steps > 0 and not was_loaded_in_ls_ram:
                 try:
                     _call_agy_ls_rpc("LoadTrajectory", {"cascadeId": agy_id}, ls_addr, csrf_token, timeout=5)
                 except Exception:
                     pass
-                ls_steps = []
+                st_resp2 = _call_agy_ls_rpc("GetCascadeTrajectorySteps", {"cascadeId": agy_id}, ls_addr, csrf_token, timeout=5)
+                ls_steps = st_resp2.get("steps") or []
+
+            if did_summary_mutation:
                 _push_agy_ls_summary_and_annotations(
                     agy_id,
                     upserted_summary_json,
@@ -10080,10 +10228,11 @@ def sync_codex_turns_to_agy_conversation(
                     resolved_sum_tags,
                     ls_addr,
                     csrf_token,
+                    is_rollback=needs_inplace_rebuild,
                 )
                 ls_summary_pushed = True
 
-            if len(ls_steps) > 0 or reloaded_ls_ram_same_uuid:
+            if len(ls_steps) > 0:
                 bridge_con.execute(
                     """
                     INSERT INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at)
@@ -10110,7 +10259,7 @@ def sync_codex_turns_to_agy_conversation(
         except Exception as exc:
             log_err(f"Warning: LS step verification for {agy_id} failed: {exc}")
 
-    if not ls_summary_pushed and needs_summary_self_heal and ls_addr and csrf_token:
+    if not ls_summary_pushed and did_summary_mutation and ls_addr and csrf_token:
         _push_agy_ls_summary_and_annotations(
             agy_id,
             upserted_summary_json,
@@ -10118,6 +10267,7 @@ def sync_codex_turns_to_agy_conversation(
             resolved_sum_tags,
             ls_addr,
             csrf_token,
+            is_rollback=needs_inplace_rebuild,
         )
 
     if ram_verified and max_codex_idx > 0:
@@ -14788,8 +14938,11 @@ def call_agy_conversation_service(
             _invalidate_agy_state_cache(str(payload.get("conversationId") or ""), bump_ls=True)
         return out
     except urllib.error.HTTPError as exc:
-        err_body = exc.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"ConversationService/{method} HTTP {exc.code}: {err_body}") from exc
+        try:
+            err_body = exc.read().decode("utf-8", errors="replace")
+        finally:
+            exc.close()
+        raise RuntimeError(f"ConversationService/{method} HTTP {exc.code}: {err_body}") from None
     except Exception as exc:
         raise RuntimeError(f"ConversationService/{method} failed: {exc}") from exc
 
@@ -17470,6 +17623,7 @@ def _compute_lifecycle_watch_sig() -> str:
             _fast_str_stat_sig(str(_codex_config_toml_path())),
             _fast_str_stat_sig(s_sum),
             _fast_str_stat_sig(s_sum + "-wal"),
+            _fast_str_stat_sig(str(AGY_SUMMARIES_DB.parent / "agyhub_summaries_proto.pb")),
             str(_dir_mtime_ns(AGY_CONVERSATIONS_DIR)),
             f"{rollout_max_mtime}:{rollout_total_sz}",
             proj_hash,
@@ -19689,10 +19843,29 @@ def _sync_session_lifecycle_unlocked(
                             loaded_disk_first = True
                     except Exception as exc:
                         log_err(f"Warning: Phase B disk-first mirror creation failed for {tid}, falling back to CreateConversation: {exc}")
+                        for _sfx_cand in ("", "-wal", "-shm"):
+                            try:
+                                (AGY_CONVERSATIONS_DIR / f"{cand_uuid}.db{_sfx_cand}").unlink(missing_ok=True)
+                            except OSError:
+                                pass
                         try:
-                            _call_agy_ls_rpc("DeleteCascadeTrajectory", {"cascadeId": cand_uuid}, ls_addr, tok, timeout=5)
-                        except Exception:
+                            (AGY_ANNOTATIONS_DIR / f"{cand_uuid}.pbtxt").unlink(missing_ok=True)
+                        except OSError:
                             pass
+                        shutil.rmtree(AGY_BRAIN_DIR / cand_uuid, ignore_errors=True)
+                        if AGY_SUMMARIES_DB.exists():
+                            try:
+                                _cs_cand = sqlite3.connect(str(AGY_SUMMARIES_DB), timeout=5.0)
+                                try:
+                                    _cs_cand.execute("PRAGMA busy_timeout=5000")
+                                    _cs_cand.execute("DELETE FROM conversation_summaries WHERE conversation_id = ?", (cand_uuid,))
+                                    _cs_cand.execute("DELETE FROM conversations_fts WHERE conversation_id = ?", (cand_uuid,))
+                                    _cs_cand.commit()
+                                finally:
+                                    _cs_cand.close()
+                                _delete_agy_proto_pb_entry(AGY_SUMMARIES_DB.parent / "agyhub_summaries_proto.pb", cand_uuid)
+                            except Exception:
+                                pass
                 if not loaded_disk_first:
                     created = call_agy_conversation_service(
                         "CreateConversation",

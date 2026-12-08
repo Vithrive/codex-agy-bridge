@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Comprehensive zero-dependency QA & security audit suite for codex-agy-bridge v4.1.5 plugin package.
+"""Comprehensive zero-dependency QA & security audit suite for codex-agy-bridge v4.1.6 plugin package.
 
 Validates:
 1. Privacy & zero-hardcoded-path scan across the entire repository (including this test file),
    plus absence of runtime SQLite/lock/bytecode/transcript artifacts.
 2. Manifest (`plugin.json`), MCP config (`mcp_config.json`), lifecycle hooks (`hooks.json`),
    launcher line-endings/modes (`bin/run-bridge`, `bin/launch.mjs`, `bin/run-bridge.cmd`), and SVG logo.
-3. 100% read-only `PLUGIN_ROOT` enforcement and external `CODEX_AGY_DATA_DIR` SQLite (`user_version == 415`) isolation.
+3. 100% read-only `PLUGIN_ROOT` enforcement and external `CODEX_AGY_DATA_DIR` SQLite (`user_version == 416`) isolation.
 4. Sandboxed first-launch `~/.codex` auto-bootstrap (cold empty + rich pre-existing config/hooks),
    end-to-end paired ChatGPT hook & MCP execution, `<5ms` stamp cache fast path, `--uninstall-codex`,
    and full `install.py` (`install` -> `--doctor` -> `--uninstall`) lifecycle.
@@ -25,6 +25,9 @@ Validates:
     ironclad forked/native `.db` step preservation across unloaded LS RAM & aborted Codex turns, and `<1s`
     bidirectional interruption propagation across MCP `notifications/cancelled`, `--agy-hook stop`,
     `codex-ipc` (`version: 4` & `version: 3`), LS `runState` polling, and orphan window watchdogs.
+11. v4.1.6 Zero-Tombstone Law (zero same-UUID `DeleteCascadeTrajectory` calls across sync, append,
+    in-place rebuild, `needs_db_steps_reorder`, and Phase B disk-first fallback; AST-verified), plus
+    chunk/pre-fork historical `REWIND` isolation, `.db` tail mirror turn awareness, and Schema 416 migration.
 """
 
 from __future__ import annotations
@@ -307,7 +310,7 @@ class Test02ManifestLauncherAndHookContracts(unittest.TestCase):
         self.assertEqual(unexpected, set(), f"Unsupported top-level keys in plugin.json: {unexpected}")
 
         self.assertEqual(data.get("name"), "codex-agy-bridge")
-        self.assertEqual(data.get("version"), "4.1.5")
+        self.assertEqual(data.get("version"), "4.1.6")
         self.assertTrue(str(data.get("displayName") or "").strip())
         self.assertTrue(str(data.get("description") or "").strip())
 
@@ -393,7 +396,7 @@ class Test02ManifestLauncherAndHookContracts(unittest.TestCase):
             by_id = {r["id"]: r for r in responses}
             init_res = by_id[1]["result"]
             self.assertEqual(init_res["serverInfo"]["name"], "codex-agy-bridge")
-            self.assertEqual(init_res["serverInfo"]["version"], "4.1.5")
+            self.assertEqual(init_res["serverInfo"]["version"], "4.1.6")
 
             tools = by_id[2]["result"]["tools"]
             tool_names = {t["name"] for t in tools}
@@ -413,7 +416,7 @@ class Test02ManifestLauncherAndHookContracts(unittest.TestCase):
 
             html_contents = by_id[4]["result"]["contents"]
             self.assertEqual(len(html_contents), 1)
-            self.assertIn("4.1.5", html_contents[0]["text"])
+            self.assertIn("4.1.6", html_contents[0]["text"])
             self.assertIn("<html", html_contents[0]["text"].lower())
 
     def test_hooks_json_contract_and_shell_execution(self) -> None:
@@ -553,13 +556,13 @@ class Test03ReadOnlyPluginRootAndDataDirIsolation(unittest.TestCase):
                 )
                 self.assertEqual(cp.returncode, 0)
 
-            # Verify external SQLite DB lives strictly in CODEX_AGY_DATA_DIR with user_version == 415
+            # Verify external SQLite DB lives strictly in CODEX_AGY_DATA_DIR with user_version == 416
             db_path = paths["data_dir"] / "bridge_state.sqlite"
             self.assertTrue(db_path.is_file(), "bridge_state.sqlite must be created in CODEX_AGY_DATA_DIR")
             con = sqlite3.connect(str(db_path))
             try:
                 user_ver = con.execute("PRAGMA user_version").fetchone()[0]
-                self.assertEqual(user_ver, 415)
+                self.assertEqual(user_ver, 416)
                 mem_count = con.execute(
                     "SELECT COUNT(*) FROM shared_memories WHERE dedup_key = 'audit-ro-check-1'"
                 ).fetchone()[0]
@@ -653,7 +656,7 @@ class Test04CodexBootstrapStampAndInstallerLifecycle(unittest.TestCase):
                 env=codex_mcp_env,
             )
             by_id = {r["id"]: r for r in codex_mcp_res}
-            self.assertEqual(by_id[10]["result"]["serverInfo"]["version"], "4.1.5")
+            self.assertEqual(by_id[10]["result"]["serverInfo"]["version"], "4.1.6")
             self.assertGreater(len(by_id[11]["result"]["tools"]), 5)
 
     def test_rich_preexisting_codex_home_surgical_upgrade_stamp_fastpath_and_uninstall(self) -> None:
@@ -864,7 +867,7 @@ class Test04CodexBootstrapStampAndInstallerLifecycle(unittest.TestCase):
             self.assertEqual(cp_doc.returncode, 0, cp_doc.stderr)
             doc_json = json.loads(cp_doc.stdout)
             self.assertTrue(doc_json["ok"])
-            self.assertEqual(doc_json["version"], "4.1.5")
+            self.assertEqual(doc_json["version"], "4.1.6")
             self.assertTrue(doc_json["checks"]["python"]["ok"])
             self.assertTrue(doc_json["checks"]["bundle"]["ok"])
             self.assertTrue(doc_json["checks"]["codex_home"]["has_config_toml"])
@@ -1434,9 +1437,9 @@ class Test07V412ForkModelEffortNotices(unittest.TestCase):
                 assert spec and spec.loader
                 srv = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(srv)
-                self.assertEqual(srv.SERVER_VERSION, "4.1.5")
-                self.assertEqual(srv.BRIDGE_DB_SCHEMA_VERSION, 415)
-                self.assertEqual(srv.BRIDGE_SCHEMA_VERSION, 415)
+                self.assertEqual(srv.SERVER_VERSION, "4.1.6")
+                self.assertEqual(srv.BRIDGE_DB_SCHEMA_VERSION, 416)
+                self.assertEqual(srv.BRIDGE_SCHEMA_VERSION, 416)
 
                 # (a) modelName parser
                 resolve = srv._resolve_agy_session_model_and_effort
@@ -1455,7 +1458,7 @@ class Test07V412ForkModelEffortNotices(unittest.TestCase):
                 ws_dir.mkdir(parents=True, exist_ok=True)
                 con = srv.init_bridge_db()
                 try:
-                    self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 415)
+                    self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 416)
                     cid = "c0ffee00-0000-4000-8000-000000000412"
                     # (b) pre-invocation hook records `agy_conv_model` and the bilateral instruction carries both 1-sentence rules
                     res_h = srv.run_agy_hook(
@@ -1747,14 +1750,14 @@ rl.on("line", (line) => {
                     }
                 )
                 _wait_ids([0], timeout_s=10.0)
-                self.assertEqual(responses[0][1]["result"]["serverInfo"]["version"], "4.1.5")
+                self.assertEqual(responses[0][1]["result"]["serverInfo"]["version"], "4.1.6")
 
                 db_path = paths["data_dir"] / "bridge_state.sqlite"
                 wal_path = Path(str(db_path) + "-wal")
                 self.assertTrue(db_path.is_file())
                 ext_con = sqlite3.connect(str(db_path), timeout=2.0)
                 try:
-                    self.assertEqual(ext_con.execute("PRAGMA user_version").fetchone()[0], 415)
+                    self.assertEqual(ext_con.execute("PRAGMA user_version").fetchone()[0], 416)
                     ext_con.execute(
                         "INSERT INTO shared_events (workspace_norm, workspace_raw, source_client, event_type, "
                         "codex_thread_id, agy_conversation_id, summary, details, created_at) "
@@ -1769,7 +1772,7 @@ rl.on("line", (line) => {
                     ext_con.close()
                 self.assertEqual(wal_path.stat().st_size if wal_path.exists() else 0, 0)
 
-                # Warm fast-lane caches once before strict <250ms latency measurement
+                # Warm fast-lane caches and newly written fake_codex_cli.mjs once before strict timing benchmarks
                 _send_req(
                     {
                         "jsonrpc": "2.0",
@@ -1778,7 +1781,23 @@ rl.on("line", (line) => {
                         "params": {"name": "chatgpt_router_panel", "arguments": {"cwd": ws_str}},
                     }
                 )
-                _wait_ids([90], timeout_s=10.0)
+                _send_req(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 91,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "codex_fork_run",
+                            "arguments": {
+                                "cwd": ws_str,
+                                "prompt": "warmup HOLD_MS=20",
+                                "agy_conversation_id": "conv-warmup-91",
+                                "timeout_seconds": 15,
+                            },
+                        },
+                    }
+                )
+                _wait_ids([90, 91], timeout_s=10.0)
 
                 # (a) Real Subprocess Stdio Head-of-Line Blocking Proof:
                 # Pipeline TWO concurrent slow `codex_fork_run` requests (id=1 and id=101, ~2.3s each) WITHOUT waiting,
@@ -1868,7 +1887,7 @@ rl.on("line", (line) => {
 
                 toggle_sc = responses[3][1]["result"].get("structuredContent") or {}
                 self.assertIn("ChatGPT (Codex)", str(toggle_sc.get("status_banner") or ""))
-                self.assertIn("4.1.5", responses[4][1]["result"]["contents"][0]["text"])
+                self.assertIn("4.1.6", responses[4][1]["result"]["contents"][0]["text"])
                 self.assertEqual(responses[5][1]["result"], {})
 
                 # Wait for both concurrent slow requests to finish cleanly as well
@@ -2066,7 +2085,7 @@ rl.on("line", (line) => {
                 chk_con = sqlite3.connect(str(db_path), timeout=5.0)
                 try:
                     self.assertEqual(chk_con.execute("PRAGMA integrity_check").fetchone()[0], "ok")
-                    self.assertEqual(chk_con.execute("PRAGMA user_version").fetchone()[0], 415)
+                    self.assertEqual(chk_con.execute("PRAGMA user_version").fetchone()[0], 416)
                 finally:
                     chk_con.close()
             finally:
@@ -2097,8 +2116,8 @@ class Test09SummaryStorePreservationAndSelfHeal(unittest.TestCase):
                 spec.loader.exec_module(srv)
                 srv._sync_runtime_paths_from_env()
 
-                self.assertEqual(srv.SERVER_VERSION, "4.1.5")
-                self.assertEqual(srv.BRIDGE_SCHEMA_VERSION, 415)
+                self.assertEqual(srv.SERVER_VERSION, "4.1.6")
+                self.assertEqual(srv.BRIDGE_SCHEMA_VERSION, 416)
                 self.assertTrue(srv.AGY_SUMMARIES_DB.is_relative_to(td_path))
                 self.assertTrue(srv.BRIDGE_DB.is_relative_to(td_path))
 
@@ -2481,8 +2500,7 @@ class Test09SummaryStorePreservationAndSelfHeal(unittest.TestCase):
                             methods_a = [m for m, _ in rpc_log]
                             jetbox_a = [p for m, p in rpc_log if m == "JetboxWriteSummary"]
                             upd_ann_a = [p for m, p in rpc_log if m == "UpdateConversationAnnotations"]
-                        self.assertIn("DeleteCascadeTrajectory", methods_a)
-                        self.assertIn("LoadTrajectory", methods_a)
+                        self.assertNotIn("DeleteCascadeTrajectory", methods_a)
                         self.assertGreaterEqual(len(jetbox_a), 1)
                         self.assertEqual(jetbox_a[-1]["cascadeId"], agy_cid)
                         self.assertEqual(int(jetbox_a[-1]["summary"]["stepCount"]), 4)
@@ -2546,8 +2564,7 @@ class Test09SummaryStorePreservationAndSelfHeal(unittest.TestCase):
                             methods_b = [m for m, _ in rpc_log]
                             jetbox_b = [p for m, p in rpc_log if m == "JetboxWriteSummary"]
                             upd_ann_b = [p for m, p in rpc_log if m == "UpdateConversationAnnotations"]
-                        self.assertIn("DeleteCascadeTrajectory", methods_b)
-                        self.assertIn("LoadTrajectory", methods_b)
+                        self.assertNotIn("DeleteCascadeTrajectory", methods_b)
                         self.assertGreaterEqual(len(jetbox_b), 1)
                         self.assertEqual(int(jetbox_b[-1]["summary"]["stepCount"]), 2)
                         self.assertGreaterEqual(len(upd_ann_b), 1)
@@ -2801,7 +2818,7 @@ for _ in range(150):
             th_s.start()
             return None, _posix_opener, frames_seen, th_s
 
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
             td_path = Path(td)
             fake_runner = td_path / "fake_codex_runner.py"
             fake_runner.write_text(fake_codex_py_source, encoding="utf-8", newline="\n")
@@ -2901,8 +2918,8 @@ for _ in range(150):
                 srv = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(srv)
                 srv._sync_runtime_paths_from_env()
-                self.assertEqual(srv.SERVER_VERSION, "4.1.5")
-                self.assertEqual(srv.BRIDGE_SCHEMA_VERSION, 415)
+                self.assertEqual(srv.SERVER_VERSION, "4.1.6")
+                self.assertEqual(srv.BRIDGE_SCHEMA_VERSION, 416)
 
                 try:
                     _send_b(
@@ -2938,7 +2955,7 @@ for _ in range(150):
                         }
                     )
                     _wait_b([0, 10, 11], timeout_s=10.0)
-                    self.assertEqual(responses_b[0][1]["result"]["serverInfo"]["version"], "4.1.5")
+                    self.assertEqual(responses_b[0][1]["result"]["serverInfo"]["version"], "4.1.6")
 
                     _send_b(
                         {
@@ -3129,7 +3146,7 @@ for _ in range(150):
                 try:
                     con = srv.init_bridge_db()
                     try:
-                        self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 415)
+                        self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 416)
 
                         # =========================================================================
                         # Test A: Crime-Scene Reproduction — Chunked Fork (264 steps, fork_base_c_idx=7,
@@ -3868,6 +3885,787 @@ for _ in range(150):
                     finally:
                         con.close()
                 finally:
+                    httpd.shutdown()
+                    httpd.server_close()
+                    srv_th.join(timeout=2.0)
+            finally:
+                for k, v in prev_env.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+
+
+class Test11ZeroTombstoneAndChunkRewindIsolation(unittest.TestCase):
+    """11. v4.1.6: Zero-Tombstone Law (zero same-UUID DeleteCascadeTrajectory calls, AST-verified),
+    chunk & pre-fork historical REWIND isolation, DB-tail mirror awareness, and Schema 416 migration."""
+
+    def test_zero_tombstone_chunk_rewind_isolation_and_ast_contract(self) -> None:
+        import ast
+        import http.server
+
+        # Test C (Part 1): AST + static source check on bin/server.py
+        raw_srv_bytes = SERVER_PY.read_bytes()
+        self.assertNotIn(b"\r\n", raw_srv_bytes, "bin/server.py must use strict LF line endings")
+        src_txt = raw_srv_bytes.decode("utf-8")
+        tree = ast.parse(src_txt, filename=str(SERVER_PY))
+        dct_functions: list[str] = []
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                seg = ast.get_source_segment(src_txt, node) or ""
+                has_const = any(
+                    isinstance(sub, ast.Constant) and isinstance(sub.value, str) and "DeleteCascadeTrajectory" in sub.value
+                    for sub in ast.walk(node)
+                )
+                if "DeleteCascadeTrajectory" in seg or has_const:
+                    dct_functions.append(node.name)
+        self.assertEqual(
+            dct_functions,
+            ["_delete_agy_conversation_completely"],
+            f"DeleteCascadeTrajectory must exist ONLY in _delete_agy_conversation_completely; found in {dct_functions}",
+        )
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            td_path = Path(td)
+            env, paths = _make_sandbox_env(td_path)
+            prev_env = {k: os.environ.get(k) for k in env}
+            try:
+                os.environ.update(env)
+                spec = importlib.util.spec_from_file_location("bridge_srv_v416_test11", str(SERVER_PY))
+                assert spec and spec.loader
+                srv = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(srv)
+                srv._sync_runtime_paths_from_env()
+
+                self.assertEqual(srv.SERVER_VERSION, "4.1.6")
+                self.assertEqual(srv.BRIDGE_SCHEMA_VERSION, 416)
+                self.assertTrue(srv.AGY_SUMMARIES_DB.is_relative_to(td_path))
+                self.assertTrue(srv.BRIDGE_DB.is_relative_to(td_path))
+
+                ws_dir = paths["workspace"] / "optics_v416_demo"
+                ws_dir.mkdir(parents=True, exist_ok=True)
+                ws_str = str(ws_dir)
+                codex_home = paths["codex_home"]
+                sess_dir = codex_home / "sessions" / "2026" / "12" / "08"
+                sess_dir.mkdir(parents=True, exist_ok=True)
+                for d_p in (srv.AGY_CONVERSATIONS_DIR, srv.AGY_BRAIN_DIR, srv.AGY_ANNOTATIONS_DIR, srv.AGY_PROJECTS_DIR):
+                    d_p.mkdir(parents=True, exist_ok=True)
+
+                proj_id = "23720416-0000-4500-a3aa-000000000416"
+                fork_agy_cid = "aaaa0416-1111-4222-8333-444444440416"
+                parent_agy_cid = "bbbb0416-1111-4222-8333-444444440416"
+                side_agy_cid = "cccc0416-1111-4222-8333-444444440416"
+                fork_codex_tid = "019d0416-1111-7222-8333-444444440416"
+                tid8 = fork_codex_tid[:8]
+                cid8 = fork_agy_cid[:8]
+                conv_title = "V4.3-Wavefront-Tolerance-Restoration-Demo"
+
+                (srv.AGY_PROJECTS_DIR / f"{proj_id}.json").write_text(
+                    json.dumps({"id": proj_id, "workspacePaths": [ws_str]}),
+                    encoding="utf-8",
+                )
+                srv.CODEX_GLOBAL_STATE_FILE.write_text(
+                    json.dumps(
+                        {
+                            "electron-saved-workspace-roots": [ws_str],
+                            "local-projects": {"p416": {"id": "p416", "rootPaths": [ws_str]}},
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                c_sum_init = sqlite3.connect(str(srv.AGY_SUMMARIES_DB), timeout=5.0)
+                try:
+                    srv._ensure_agy_summaries_db_schema(c_sum_init)
+                    c_sum_init.commit()
+                finally:
+                    c_sum_init.close()
+                proto_pb_path = srv.AGY_SUMMARIES_DB.parent / "agyhub_summaries_proto.pb"
+                proto_pb_path.write_bytes(
+                    srv._pb_field(
+                        1,
+                        2,
+                        srv._pb_field(1, 2, "ffffffff-0416-4000-8000-000000000001")
+                        + srv._pb_field(2, 2, srv._pb_field(1, 2, "KeepSibling")),
+                    )
+                )
+
+                # Mock LS enforcing language_server.exe v2.38.0 append-only `s.deletedIDs` tombstone map!
+                ls_lock = threading.Lock()
+                ls_ram_steps: dict[str, list[dict[str, Any]]] = {}
+                ls_summaries: dict[str, dict[str, Any]] = {}
+                ls_convs: dict[str, dict[str, Any]] = {}
+                ls_deleted_tombstones: set[str] = set()
+                rpc_log: list[tuple[str, dict[str, Any]]] = []
+                fail_load_trajectory_cids: set[str] = set()
+
+                class _FakeLs416Handler(http.server.BaseHTTPRequestHandler):
+                    def log_message(self, fmt: str, *args: Any) -> None:
+                        return
+
+                    def do_POST(self) -> None:
+                        n_len = int(self.headers.get("Content-Length") or "0")
+                        raw_b = self.rfile.read(n_len).decode("utf-8", errors="replace") if n_len > 0 else "{}"
+                        pay = json.loads(raw_b) if raw_b.strip() else {}
+                        method = self.path.rsplit("/", 1)[-1]
+                        out_obj: dict[str, Any] = {}
+                        status_code = 200
+                        with ls_lock:
+                            rpc_log.append((method, pay))
+                            if method == "GetCascadeTrajectorySteps":
+                                cid = str(pay.get("cascadeId") or "")
+                                out_obj = {"steps": list(ls_ram_steps.get(cid, []))}
+                            elif method == "GetAllCascadeTrajectories":
+                                out_obj = {
+                                    "trajectorySummaries": {
+                                        k: v for k, v in ls_summaries.items() if k not in ls_deleted_tombstones
+                                    }
+                                }
+                            elif method == "DeleteCascadeTrajectory":
+                                cid = str(pay.get("cascadeId") or "")
+                                ls_deleted_tombstones.add(cid)
+                                ls_ram_steps.pop(cid, None)
+                                ls_summaries.pop(cid, None)
+                            elif method == "LoadTrajectory":
+                                cid = str(pay.get("cascadeId") or "")
+                                if cid in fail_load_trajectory_cids:
+                                    status_code = 500
+                                    out_obj = {"error": "simulated LoadTrajectory disk failure"}
+                                else:
+                                    cdb = srv.AGY_CONVERSATIONS_DIR / f"{cid}.db"
+                                    cnt = 0
+                                    if cdb.exists():
+                                        rc = sqlite3.connect(str(cdb), timeout=5.0)
+                                        try:
+                                            cnt = int(rc.execute("SELECT COUNT(*) FROM steps").fetchone()[0])
+                                        finally:
+                                            rc.close()
+                                    ls_ram_steps[cid] = [{"stepIndex": idx} for idx in range(cnt)]
+                            elif method == "JetboxWriteSummary":
+                                cid = str(pay.get("cascadeId") or "")
+                                if cid not in ls_deleted_tombstones and isinstance(pay.get("summary"), dict):
+                                    ls_summaries[cid] = dict(pay["summary"])
+                            elif method == "UpdateConversationAnnotations":
+                                cid = str(pay.get("cascadeId") or "")
+                                if cid not in ls_deleted_tombstones and cid in ls_summaries:
+                                    cur_a = dict(ls_summaries[cid].get("annotations") or {})
+                                    cur_a.update(pay.get("annotations") or {})
+                                    ls_summaries[cid]["annotations"] = cur_a
+                            elif method == "GetConversation":
+                                cid = str(pay.get("conversationId") or "")
+                                conv_o = ls_convs.get(cid) or {"id": cid, "projectId": proj_id, "annotations": {"title": conv_title}}
+                                out_obj = {"conversation": conv_o, "state": {"runState": "RUN_STATE_IDLE"}}
+                            elif method == "ListConversations":
+                                out_obj = {"conversations": list(ls_convs.values())}
+                            elif method == "CreateConversation":
+                                ncid = f"created0416-0000-4000-8000-{len(ls_convs) + 1:012d}"
+                                c_obj = {
+                                    "id": ncid,
+                                    "projectId": str(pay.get("projectId") or proj_id),
+                                    "title": str(pay.get("title") or ""),
+                                    "annotations": {"title": str(pay.get("title") or ""), "tags": list(pay.get("tags") or [])},
+                                }
+                                ls_convs[ncid] = c_obj
+                                out_obj = {"conversation": c_obj}
+                            elif method == "UpdateConversation":
+                                cid = str(pay.get("conversationId") or "")
+                                if cid in fail_load_trajectory_cids:
+                                    status_code = 500
+                                    out_obj = {"error": "simulated UpdateConversation failure"}
+                                else:
+                                    c_obj = ls_convs.setdefault(cid, {"id": cid, "projectId": proj_id, "annotations": {}})
+                                    ann = dict(c_obj.get("annotations") or {})
+                                    ann.update(pay.get("annotations") or {})
+                                    c_obj["annotations"] = ann
+                                    out_obj = {"conversation": c_obj}
+                        body = json.dumps(out_obj, ensure_ascii=False).encode("utf-8")
+                        self.send_response(status_code)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        self.wfile.write(body)
+
+                httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _FakeLs416Handler)
+                ls_addr = f"127.0.0.1:{httpd.server_address[1]}"
+                ls_tok = "fake-ls-csrf-416"
+                srv_th = threading.Thread(target=httpd.serve_forever, daemon=True)
+                srv_th.start()
+                os.environ["ANTIGRAVITY_LS_ADDRESS"] = ls_addr
+                os.environ["ANTIGRAVITY_CSRF_TOKEN"] = ls_tok
+
+                rp_file = sess_dir / f"rollout-2026-12-08T01-00-00-{fork_codex_tid}.jsonl"
+
+                def _write_codex_rollout(turn_list: list[tuple[str, str, str]]) -> None:
+                    lines = [
+                        json.dumps(
+                            {
+                                "timestamp": "2026-12-08T01:00:00Z",
+                                "ordinal": 0,
+                                "type": "session_meta",
+                                "payload": {"id": fork_codex_tid, "cwd": ws_str, "source": "vscode", "thread_source": "user"},
+                            },
+                            ensure_ascii=False,
+                        )
+                    ]
+                    ord_c = 1
+                    for t_id, u_t, a_t in turn_list:
+                        if t_id == "codex_post_t9":
+                            ab_id = f"{t_id}_aborted"
+                            lines.extend(
+                                [
+                                    json.dumps(
+                                        {
+                                            "timestamp": f"2026-12-08T01:{ord_c // 60:02d}:{ord_c % 60:02d}Z",
+                                            "ordinal": ord_c,
+                                            "type": "event_msg",
+                                            "payload": {"type": "task_started", "turn_id": ab_id},
+                                        },
+                                        ensure_ascii=False,
+                                    ),
+                                    json.dumps(
+                                        {
+                                            "timestamp": f"2026-12-08T01:{(ord_c + 1) // 60:02d}:{(ord_c + 1) % 60:02d}Z",
+                                            "ordinal": ord_c + 1,
+                                            "type": "event_msg",
+                                            "payload": {
+                                                "type": "item_completed",
+                                                "thread_id": fork_codex_tid,
+                                                "turn_id": ab_id,
+                                                "item": {"type": "UserMessage", "id": f"u_{ab_id}", "content": [{"type": "text", "text": u_t}]},
+                                            },
+                                        },
+                                        ensure_ascii=False,
+                                    ),
+                                    json.dumps(
+                                        {
+                                            "timestamp": f"2026-12-08T01:{(ord_c + 2) // 60:02d}:{(ord_c + 2) % 60:02d}Z",
+                                            "ordinal": ord_c + 2,
+                                            "type": "event_msg",
+                                            "payload": {"type": "turn_aborted", "turn_id": ab_id, "reason": "interrupted"},
+                                        },
+                                        ensure_ascii=False,
+                                    ),
+                                    json.dumps(
+                                        {
+                                            "timestamp": f"2026-12-08T01:{(ord_c + 3) // 60:02d}:{(ord_c + 3) % 60:02d}Z",
+                                            "ordinal": ord_c + 3,
+                                            "type": "event_msg",
+                                            "payload": {
+                                                "type": "task_started",
+                                                "turn_id": t_id,
+                                                "turn_attribution": {"turn_trigger": "resume_interrupted_task"},
+                                            },
+                                        },
+                                        ensure_ascii=False,
+                                    ),
+                                    json.dumps(
+                                        {
+                                            "timestamp": f"2026-12-08T01:{(ord_c + 4) // 60:02d}:{(ord_c + 4) % 60:02d}Z",
+                                            "ordinal": ord_c + 4,
+                                            "type": "event_msg",
+                                            "payload": {"type": "task_complete", "turn_id": t_id, "last_agent_message": a_t},
+                                        },
+                                        ensure_ascii=False,
+                                    ),
+                                ]
+                            )
+                            ord_c += 5
+                            continue
+                        lines.append(
+                            json.dumps(
+                                {
+                                    "timestamp": f"2026-12-08T01:{ord_c // 60:02d}:{ord_c % 60:02d}Z",
+                                    "ordinal": ord_c,
+                                    "type": "event_msg",
+                                    "payload": {"type": "task_started", "turn_id": t_id},
+                                },
+                                ensure_ascii=False,
+                            )
+                        )
+                        lines.append(
+                            json.dumps(
+                                {
+                                    "timestamp": f"2026-12-08T01:{ord_c // 60:02d}:{(ord_c + 1) % 60:02d}Z",
+                                    "ordinal": ord_c + 1,
+                                    "type": "event_msg",
+                                    "payload": {
+                                        "type": "item_completed",
+                                        "thread_id": fork_codex_tid,
+                                        "turn_id": t_id,
+                                        "item": {"type": "UserMessage", "id": f"u_{t_id}", "content": [{"type": "text", "text": u_t}]},
+                                    },
+                                },
+                                ensure_ascii=False,
+                            )
+                        )
+                        lines.append(
+                            json.dumps(
+                                {
+                                    "timestamp": f"2026-12-08T01:{ord_c // 60:02d}:{(ord_c + 2) % 60:02d}Z",
+                                    "ordinal": ord_c + 2,
+                                    "type": "event_msg",
+                                    "payload": {"type": "task_complete", "turn_id": t_id, "last_agent_message": a_t},
+                                },
+                                ensure_ascii=False,
+                            )
+                        )
+                        ord_c += 3
+                    rp_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+                    srv._ROLLOUT_SEGMENTS_MEM_CACHE.pop(fork_codex_tid, None)
+                    srv._SEGMENT_EVENTS_MEM_CACHE.clear()
+                    srv._invalidate_codex_state_cache(fork_codex_tid)
+
+                ten_turns: list[tuple[str, str, str]] = [
+                    *((f"pref_c_t{i}", f"PreFork Question {i}", f"PreFork Answer {i}") for i in range(1, 8)),
+                    (f"agy_mirror_{cid8}_t8_11223344", "PostFork Native Question 8", "PostFork Native Answer 8"),
+                    ("codex_post_t9", "PostFork Codex Question 9", "PostFork Codex Answer 9"),
+                    ("codex_post_t10", "PostFork Codex Question 10 DBOnly", "PostFork Codex Answer 10 DBOnly"),
+                ]
+                current_codex_turns = list(ten_turns)
+                _write_codex_rollout(current_codex_turns)
+
+                revert_calls: list[tuple[str, str]] = []
+                orig_revert_fn = srv.codex_revert_from_turn
+
+                def _fake_revert(b_con: Any, thread_id: str, before_turn_id: str, cwd: str = "", suppress_revert_flag: bool = False) -> dict[str, Any]:
+                    revert_calls.append((thread_id, before_turn_id))
+                    cut_i = next((i for i, t in enumerate(current_codex_turns) if t[0] == before_turn_id), None)
+                    if cut_i is None:
+                        return {"ok": False, "reverted": False}
+                    del current_codex_turns[cut_i:]
+                    _write_codex_rollout(current_codex_turns)
+                    srv.ingest_codex_thread_turns(b_con, thread_id, cwd, force=True, export_transcript=False)
+                    if suppress_revert_flag:
+                        b_con.execute(
+                            "UPDATE source_versions SET total_turns = 0 WHERE source_client = 'codex_revert_state' AND session_id = ?",
+                            (thread_id,),
+                        )
+                        b_con.commit()
+                    return {"ok": True, "reverted": True, "used_rpc": False}
+
+                srv.codex_revert_from_turn = _fake_revert
+
+                try:
+                    s5 = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                    try:
+                        s5.execute(
+                            "CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT, created_at INTEGER, updated_at INTEGER, "
+                            "source TEXT, thread_source TEXT, model_provider TEXT, cwd TEXT, title TEXT, name TEXT, "
+                            "first_user_message TEXT, preview TEXT, tokens_used INTEGER, archived INTEGER, has_user_event INTEGER, "
+                            "originator TEXT, model TEXT, reasoning_effort TEXT, git_branch TEXT)"
+                        )
+                        s5.execute(
+                            "INSERT INTO threads VALUES (?, ?, 1733616000, 1733619600, 'vscode', 'user', 'openai', ?, ?, ?, "
+                            "'PreFork Question 1', 'PostFork Codex Question 10 DBOnly', 500, 0, 1, 'Codex Desktop', 'gpt-5.4', 'xhigh', 'main')",
+                            (fork_codex_tid, str(rp_file), ws_str, conv_title, conv_title),
+                        )
+                        s5.commit()
+                    finally:
+                        s5.close()
+
+                    fork_db_p = srv.AGY_CONVERSATIONS_DIR / f"{fork_agy_cid}.db"
+                    fdb = sqlite3.connect(str(fork_db_p), timeout=5.0)
+                    try:
+                        srv._ensure_agy_conv_db_schema(fdb)
+                        fdb.execute(
+                            "INSERT INTO trajectory_meta (trajectory_id, cascade_id, trajectory_type, source) VALUES (?, ?, 4, 1)",
+                            ("traj-416-fork", fork_agy_cid),
+                        )
+                        fdb.execute(
+                            "INSERT INTO trajectory_metadata_blob (id, data) VALUES ('main', ?)",
+                            (srv._build_agy_tmeta_blob(ws_str, 1733616000, "init-416-fork", fork_agy_cid, proj_id),),
+                        )
+                        pref_0 = (
+                            srv._pb_field(1, 2, "traj-parent-416")
+                            + srv._pb_field(2, 0, 263)
+                            + srv._pb_field(3, 0, 4)
+                            + srv._pb_field(4, 0, 15)
+                            + srv._pb_field(5, 0, 2)
+                            + srv._pb_field(6, 2, parent_agy_cid)
+                        )
+                        pref_1 = (
+                            srv._pb_field(1, 2, "traj-side-416")
+                            + srv._pb_field(2, 0, 265)
+                            + srv._pb_field(3, 0, 22)
+                            + srv._pb_field(4, 0, 15)
+                            + srv._pb_field(5, 0, 2)
+                            + srv._pb_field(6, 2, side_agy_cid)
+                        )
+                        fdb.execute("INSERT INTO parent_references (idx, data) VALUES (0, ?), (1, ?)", (pref_0, pref_1))
+                        fdb.execute("INSERT INTO gen_metadata (idx, data) VALUES (0, ?)", (b"gen-keep-416",))
+                        fdb.execute("INSERT INTO executor_metadata (idx, data) VALUES (0, ?)", (b"exec-keep-416",))
+
+                        prefork_u_indices = [0, 40, 66, 100, 140, 180, 220]
+                        filled: set[int] = set()
+                        for t_num, u_i in enumerate(prefork_u_indices, 1):
+                            eid_pf = f"native-prefork-{t_num}"
+                            mu, pu = srv._build_agy_user_input_step(1733616000 + u_i, eid_pf, "traj-416-fork", u_i, fork_agy_cid, f"PreFork Question {t_num}", f"cm-pf-{t_num}")
+                            ma, pa = srv._build_agy_planner_response_step(1733616001 + u_i, eid_pf, "traj-416-fork", u_i + 1, fork_agy_cid, f"PreFork Answer {t_num}")
+                            fdb.execute("INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (?, 14, 3, 0, ?, ?, 0)", (u_i, mu, pu))
+                            fdb.execute("INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (?, 15, 3, 0, ?, ?, 0)", (u_i + 1, ma, pa))
+                            filled.update((u_i, u_i + 1))
+
+                        mu8, pu8 = srv._build_agy_user_input_step(1733616300, "native-postfork-8", "traj-416-fork", 264, fork_agy_cid, "PostFork Native Question 8", "cm-pf-8")
+                        ma8, pa8 = srv._build_agy_planner_response_step(1733616340, "native-postfork-8", "traj-416-fork", 308, fork_agy_cid, "PostFork Native Answer 8")
+                        fdb.execute("INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (264, 14, 3, 0, ?, ?, 0)", (mu8, pu8))
+                        fdb.execute("INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (308, 15, 3, 0, ?, ?, 0)", (ma8, pa8))
+                        filled.update((264, 308))
+
+                        dummy_tool_meta = srv._build_agy_step_meta(1733616100, 3, "tool-step-416", "traj-416-fork", 1, fork_agy_cid, "")
+                        for s_fill in range(0, 309):
+                            if s_fill not in filled:
+                                fdb.execute("INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (?, 132, 3, 0, ?, ?, 0)", (s_fill, dummy_tool_meta, b""))
+
+                        for m_idx, m_tnum, m_q, m_a in (
+                            (309, 9, "PostFork Codex Question 9", "PostFork Codex Answer 9"),
+                            (311, 10, "PostFork Codex Question 10 DBOnly", "PostFork Codex Answer 10 DBOnly"),
+                        ):
+                            eid_m = f"codex_mirror_{tid8}_t{m_tnum}"
+                            mum, pum = srv._build_agy_user_input_step(1733616400 + m_tnum, eid_m, "traj-416-fork", m_idx, fork_agy_cid, m_q, f"cm-m-{m_tnum}")
+                            mam, pam = srv._build_agy_planner_response_step(1733616401 + m_tnum, eid_m, "traj-416-fork", m_idx + 1, fork_agy_cid, m_a)
+                            fdb.execute("INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (?, 14, 3, 0, ?, ?, 0)", (m_idx, mum, pum))
+                            fdb.execute("INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (?, 15, 3, 0, ?, ?, 0)", (m_idx + 1, mam, pam))
+                        fdb.commit()
+                        self.assertEqual(int(fdb.execute("SELECT COUNT(*) FROM steps").fetchone()[0]), 313)
+                    finally:
+                        fdb.close()
+
+                    (srv.AGY_ANNOTATIONS_DIR / f"{fork_agy_cid}.pbtxt").write_text(
+                        f'title: "{conv_title}"\ntags: "codex-sync"\ntags: "codex:{fork_codex_tid}"\nlast_user_view_time {{ seconds: 1733616000 }}\n',
+                        encoding="utf-8",
+                    )
+
+                    logs_dir = srv.AGY_BRAIN_DIR / fork_agy_cid / ".system_generated" / "logs"
+                    chunks_dir = logs_dir / "chunks" / "transcript"
+                    chunks_dir.mkdir(parents=True, exist_ok=True)
+                    chunk_lines = [
+                        json.dumps({"step_index": 0, "created_at": "2026-12-08T00:01:00Z", "source": "USER_EXPLICIT", "type": "USER_INPUT", "mirror_source": "codex", "ram_loaded": True, "execution_id": f"codex_mirror_{tid8}_t1", "content": "<USER_REQUEST>\nAncient Superseded Mirror T1\n</USER_REQUEST>"}),
+                        json.dumps({"step_index": 1, "created_at": "2026-12-08T00:01:01Z", "source": "MODEL", "type": "PLANNER_RESPONSE", "mirror_source": "codex", "ram_loaded": True, "execution_id": f"codex_mirror_{tid8}_t1", "content": "Ancient Superseded Mirror A1"}),
+                        json.dumps({"step_index": 0, "created_at": "2026-12-08T00:02:00Z", "source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "<USER_REQUEST>\nPreFork Question 1\n</USER_REQUEST>"}),
+                        json.dumps({"step_index": 1, "created_at": "2026-12-08T00:02:01Z", "source": "MODEL", "type": "PLANNER_RESPONSE", "content": "PreFork Answer 1"}),
+                        json.dumps({"step_index": 40, "created_at": "2026-12-08T00:03:00Z", "source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "<USER_REQUEST>\nPreFork Question 2\n</USER_REQUEST>"}),
+                        json.dumps({"step_index": 41, "created_at": "2026-12-08T00:03:01Z", "source": "MODEL", "type": "PLANNER_RESPONSE", "content": "PreFork Answer 2"}),
+                        json.dumps({"step_index": 66, "created_at": "2026-12-08T00:04:00Z", "source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "<USER_REQUEST>\nAbandoned Chunk Q3a\n</USER_REQUEST>"}),
+                        json.dumps({"step_index": 67, "created_at": "2026-12-08T00:04:01Z", "source": "MODEL", "type": "PLANNER_RESPONSE", "content": "Abandoned Chunk A3a"}),
+                        json.dumps({"step_index": 70, "created_at": "2026-12-08T00:04:10Z", "source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "<USER_REQUEST>\nAbandoned Chunk Q3b\n</USER_REQUEST>"}),
+                        json.dumps({"step_index": 71, "created_at": "2026-12-08T00:04:11Z", "source": "MODEL", "type": "PLANNER_RESPONSE", "content": "Abandoned Chunk A3b"}),
+                        json.dumps({"step_index": 66, "created_at": "2026-12-08T00:05:00Z", "source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "<USER_REQUEST>\nPreFork Question 3\n</USER_REQUEST>"}),
+                        json.dumps({"step_index": 67, "created_at": "2026-12-08T00:05:01Z", "source": "MODEL", "type": "PLANNER_RESPONSE", "content": "PreFork Answer 3"}),
+                        *[
+                            json.dumps(obj_c)
+                            for idx_c, s_c in ((4, 100), (5, 140), (6, 180), (7, 220))
+                            for obj_c in (
+                                {"step_index": s_c, "created_at": f"2026-12-08T00:1{idx_c}:00Z", "source": "USER_EXPLICIT", "type": "USER_INPUT", "content": f"<USER_REQUEST>\nPreFork Question {idx_c}\n</USER_REQUEST>"},
+                                {"step_index": s_c + 1, "created_at": f"2026-12-08T00:1{idx_c}:01Z", "source": "MODEL", "type": "PLANNER_RESPONSE", "content": f"PreFork Answer {idx_c}"},
+                            )
+                        ],
+                        json.dumps({"step_index": 264, "created_at": "2026-12-08T00:30:00Z", "source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "<USER_REQUEST>\nPostFork Native Question 8\n</USER_REQUEST>"}),
+                        json.dumps({"step_index": 308, "created_at": "2026-12-08T00:30:40Z", "source": "MODEL", "type": "PLANNER_RESPONSE", "content": "PostFork Native Answer 8"}),
+                    ]
+                    chunk0_file = chunks_dir / "00000000.jsonl"
+                    chunk0_file.write_text("\n".join(chunk_lines) + "\n", encoding="utf-8")
+                    chunk0_sha_before = hashlib.sha256(chunk0_file.read_bytes()).hexdigest()
+
+                    tail_file = logs_dir / "transcript.jsonl"
+                    tail_base_lines = [
+                        json.dumps({"step_index": 264, "created_at": "2026-12-08T00:30:00Z", "source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "<USER_REQUEST>\nPostFork Native Question 8\n</USER_REQUEST>"}),
+                        json.dumps({"step_index": 308, "created_at": "2026-12-08T00:30:40Z", "source": "MODEL", "type": "PLANNER_RESPONSE", "content": "PostFork Native Answer 8"}),
+                        json.dumps({"step_index": 309, "created_at": "2026-12-08T00:35:00Z", "source": "USER_EXPLICIT", "type": "USER_INPUT", "mirror_source": "codex", "ram_loaded": False, "execution_id": f"codex_mirror_{tid8}_t9", "content": "<USER_REQUEST>\nPostFork Codex Question 9\n</USER_REQUEST>"}),
+                        json.dumps({"step_index": 310, "created_at": "2026-12-08T00:35:01Z", "source": "MODEL", "type": "PLANNER_RESPONSE", "mirror_source": "codex", "ram_loaded": False, "execution_id": f"codex_mirror_{tid8}_t9", "content": "PostFork Codex Answer 9"}),
+                    ]
+                    tail_file.write_text("\n".join(tail_base_lines) + "\n", encoding="utf-8")
+
+                    with ls_lock:
+                        ls_ram_steps[fork_agy_cid] = [
+                            (
+                                {"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": f"PreFork Question {prefork_u_indices.index(i) + 1}"}}
+                                if i in prefork_u_indices
+                                else (
+                                    {"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "PostFork Native Question 8"}}
+                                    if i == 264
+                                    else {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}
+                                )
+                            )
+                            for i in range(309)
+                        ]
+                        ls_summaries[fork_agy_cid] = {
+                            "summary": conv_title,
+                            "stepCount": 309,
+                            "status": "CASCADE_RUN_STATUS_IDLE",
+                            "annotations": {"title": conv_title, "tags": ["codex-sync", f"codex:{fork_codex_tid}"]},
+                        }
+                        ls_convs[fork_agy_cid] = {
+                            "id": fork_agy_cid,
+                            "projectId": proj_id,
+                            "title": conv_title,
+                            "annotations": {"title": conv_title, "tags": ["codex-sync", f"codex:{fork_codex_tid}"]},
+                        }
+
+                    # Pre-seed Schema 415 stale chunk rewind markers and verify Schema 416 migration
+                    con_pre415 = srv.init_bridge_db()
+                    con_pre415.execute(
+                        "INSERT INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES "
+                        "('agy_timeline_state', ?, ?, 1, 100), "
+                        "('agy_reconciled_rewind', ?, '2:10:-1', 0, 100), "
+                        "('antigravity', ?, 'ck=1:1000:1:1000|c=1:500|fk=0:0:0:0|f=0:0|cap=-1|fr=0|inf=0', 8, 100)",
+                        (
+                            fork_agy_cid,
+                            json.dumps({"had_rewind": True, "rewind_sig": "3:66:-1", "timeline": [], "rewound_users": [], "rewound_exec_ids": [f"codex_mirror_{tid8}_t1"]}),
+                            fork_agy_cid,
+                            fork_agy_cid,
+                        ),
+                    )
+                    con_pre415.execute("PRAGMA user_version = 415")
+                    con_pre415.commit()
+                    con_pre415.close()
+
+                    con = srv.init_bridge_db()
+                    try:
+                        self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 416)
+                        stale_rows = con.execute(
+                            "SELECT source_client FROM source_versions WHERE session_id = ? AND source_client IN ('agy_timeline_state', 'agy_reconciled_rewind', 'antigravity')",
+                            (fork_agy_cid,),
+                        ).fetchall()
+                        self.assertEqual(stale_rows, [])
+
+                        ws_norm = srv.normalize_path(ws_str)
+                        con.execute(
+                            "INSERT INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, "
+                            "title, seed_mode, lifecycle_state, synced_source_updated_at, created_at, updated_at) "
+                            "VALUES (?, ?, ?, ?, ?, 'silent', 'active', 1, 1, 1)",
+                            (fork_codex_tid, ws_norm, proj_id, fork_agy_cid, conv_title),
+                        )
+                        srv.upsert_binding(con, ws_str, fork_codex_tid, fork_agy_cid, title=conv_title)
+                        con.execute(
+                            "INSERT INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) "
+                            "VALUES ('agy_fork_base_codex_idx', ?, ?, 7, ?)",
+                            (fork_agy_cid, fork_codex_tid, srv.now_ts()),
+                        )
+                        con.commit()
+
+                        # Test A: 313-step chunked fork crime-scene reproduction
+                        ing_a = srv.ingest_agy_transcript_turns(con, fork_agy_cid, ws_str, force=True)
+                        self.assertEqual(ing_a["total_turns"], 8)
+                        ledger_users = [
+                            str(r[0])
+                            for r in con.execute(
+                                "SELECT user_text FROM conversation_turn_ledger WHERE source_client = 'antigravity' AND session_id = ? ORDER BY turn_index ASC",
+                                (fork_agy_cid,),
+                            ).fetchall()
+                        ]
+                        self.assertNotIn("Abandoned Chunk Q3a", ledger_users)
+                        self.assertNotIn("Abandoned Chunk Q3b", ledger_users)
+
+                        tl_obj_a = json.loads(
+                            str(
+                                con.execute(
+                                    "SELECT source_marker FROM source_versions WHERE source_client = 'agy_timeline_state' AND session_id = ?",
+                                    (fork_agy_cid,),
+                                ).fetchone()[0]
+                            )
+                        )
+                        self.assertEqual(tl_obj_a["rewind_sig"], "")
+                        self.assertFalse(tl_obj_a["had_rewind"])
+                        self.assertEqual(tl_obj_a["rewound_exec_ids"], [])
+
+                        rec_a1 = srv.reconcile_agy_rollback_to_codex(
+                            con, ws_str, fork_codex_tid, fork_agy_cid, ls_addr=ls_addr, csrf_token=ls_tok, notify_desktop=False
+                        )
+                        self.assertFalse(rec_a1.get("reverted"))
+                        self.assertEqual(revert_calls, [])
+
+                        forced_tl = dict(tl_obj_a)
+                        forced_tl["had_rewind"] = True
+                        forced_tl["rewind_sig"] = "1:3:-1"
+                        forced_tl["rewound_exec_ids"] = [f"codex_mirror_{tid8}_t1"]
+                        con.execute(
+                            "UPDATE source_versions SET source_marker = ?, total_turns = 1 WHERE source_client = 'agy_timeline_state' AND session_id = ?",
+                            (json.dumps(forced_tl), fork_agy_cid),
+                        )
+                        con.commit()
+                        rec_a2 = srv.reconcile_agy_rollback_to_codex(
+                            con, ws_str, fork_codex_tid, fork_agy_cid, ls_addr=ls_addr, csrf_token=ls_tok, notify_desktop=False
+                        )
+                        self.assertFalse(rec_a2.get("reverted"))
+                        self.assertEqual(revert_calls, [])
+                        self.assertEqual(len(current_codex_turns), 10)
+
+                        # Append Turn 11 -> 315 steps, 0 DeleteCascadeTrajectory, JetboxWriteSummary succeeds
+                        with ls_lock:
+                            rpc_log.clear()
+                        current_codex_turns.append(("codex_post_t11", "PostFork Codex Question 11", "PostFork Codex Answer 11"))
+                        _write_codex_rollout(current_codex_turns)
+
+                        sync_app = srv.sync_codex_turns_to_agy_conversation(
+                            con, ws_str, fork_codex_tid, agy_conversation_id=fork_agy_cid, ls_addr=ls_addr, csrf_token=ls_tok, project_id=proj_id, preferred_title=conv_title
+                        )
+                        self.assertTrue(sync_app["ok"])
+                        self.assertEqual(sync_app["total_db_steps"], 315)
+                        with ls_lock:
+                            m_app = [m for m, _ in rpc_log]
+                            jb_app = [p for m, p in rpc_log if m == "JetboxWriteSummary"]
+                        self.assertNotIn("DeleteCascadeTrajectory", m_app)
+                        self.assertNotIn(fork_agy_cid, ls_deleted_tombstones)
+                        self.assertGreaterEqual(len(jb_app), 1)
+                        self.assertEqual(int(ls_summaries[fork_agy_cid]["stepCount"]), 315)
+
+                        # Rollback Turn 11 -> needs_inplace_rebuild -> 313 steps, 0 DeleteCascadeTrajectory
+                        with ls_lock:
+                            rpc_log.clear()
+                        current_codex_turns.pop()
+                        _write_codex_rollout(current_codex_turns)
+                        con.execute(
+                            "INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) "
+                            "VALUES ('codex_revert_state', ?, ?, 1, ?)",
+                            (fork_codex_tid, json.dumps({"reverted_turn_ids": ["codex_post_t11"]}), srv.now_ts()),
+                        )
+                        con.commit()
+
+                        sync_rb = srv.sync_codex_turns_to_agy_conversation(
+                            con, ws_str, fork_codex_tid, agy_conversation_id=fork_agy_cid, ls_addr=ls_addr, csrf_token=ls_tok, project_id=proj_id, preferred_title=conv_title
+                        )
+                        self.assertTrue(sync_rb["ok"])
+                        self.assertTrue(sync_rb["rebuilt_inplace"])
+                        self.assertEqual(sync_rb["total_db_steps"], 313)
+                        with ls_lock:
+                            m_rb = [m for m, _ in rpc_log]
+                        self.assertNotIn("DeleteCascadeTrajectory", m_rb)
+                        self.assertNotIn(fork_agy_cid, ls_deleted_tombstones)
+                        self.assertEqual(int(ls_summaries[fork_agy_cid]["stepCount"]), 313)
+
+                        chk_db = sqlite3.connect(str(fork_db_p), timeout=5.0)
+                        try:
+                            self.assertEqual(int(chk_db.execute("SELECT COUNT(*) FROM steps").fetchone()[0]), 313)
+                            self.assertEqual(int(chk_db.execute("SELECT COUNT(*) FROM parent_references").fetchone()[0]), 2)
+                            self.assertEqual(chk_db.execute("SELECT data FROM gen_metadata WHERE idx = 0").fetchone()[0], b"gen-keep-416")
+                            self.assertEqual(chk_db.execute("SELECT data FROM executor_metadata WHERE idx = 0").fetchone()[0], b"exec-keep-416")
+                        finally:
+                            chk_db.close()
+                        self.assertEqual(hashlib.sha256(chunk0_file.read_bytes()).hexdigest(), chunk0_sha_before)
+                        self.assertIn(fork_agy_cid.encode("utf-8"), proto_pb_path.read_bytes())
+
+                        # Simulate language_server.exe persist() overwriting agyhub_summaries_proto.pb without fork_agy_cid
+                        # while conversation_summaries.db + FTS5 remain intact; _maybe_self_heal_agy_summary_store heals proto.pb in-place!
+                        proto_pb_path.write_bytes(
+                            srv._pb_field(
+                                1,
+                                2,
+                                srv._pb_field(1, 2, "ffffffff-0416-4000-8000-000000000001")
+                                + srv._pb_field(2, 2, srv._pb_field(1, 2, "KeepSibling")),
+                            )
+                        )
+                        self.assertNotIn(fork_agy_cid.encode("utf-8"), proto_pb_path.read_bytes())
+                        snap_missing_pb = srv._snapshot_agy_summary_state(fork_agy_cid)
+                        self.assertIsNotNone(snap_missing_pb["sum_row"])
+                        self.assertTrue(snap_missing_pb["has_fts_header"])
+                        self.assertTrue(snap_missing_pb["has_fts_body"])
+                        self.assertFalse(snap_missing_pb["has_proto_pb"])
+                        healed_pb = srv._maybe_self_heal_agy_summary_store(
+                            con, fork_agy_cid, fork_codex_tid, ws_str, project_id=proj_id, ls_addr=ls_addr, csrf_token=ls_tok, preferred_title=conv_title
+                        )
+                        self.assertTrue(healed_pb)
+                        self.assertIn(fork_agy_cid.encode("utf-8"), proto_pb_path.read_bytes())
+                        self.assertIn(b"ffffffff-0416-4000-8000-000000000001", proto_pb_path.read_bytes())
+                        self.assertTrue(srv._snapshot_agy_summary_state(fork_agy_cid)["has_proto_pb"])
+                        self.assertFalse(
+                            srv._maybe_self_heal_agy_summary_store(
+                                con, fork_agy_cid, fork_codex_tid, ws_str, project_id=proj_id, ls_addr=ls_addr, csrf_token=ls_tok, preferred_title=conv_title
+                            )
+                        )
+
+                        # Test B: Genuine post-fork mutable-tail Undo + replacement turn in logs/transcript.jsonl
+                        with ls_lock:
+                            rpc_log.clear()
+                        tail_undo_lines = list(tail_base_lines) + [
+                            json.dumps({"step_index": 311, "created_at": "2026-12-08T00:36:00Z", "source": "USER_EXPLICIT", "type": "USER_INPUT", "mirror_source": "codex", "ram_loaded": True, "execution_id": f"codex_mirror_{tid8}_t10", "content": "<USER_REQUEST>\nPostFork Codex Question 10 DBOnly\n</USER_REQUEST>"}),
+                            json.dumps({"step_index": 312, "created_at": "2026-12-08T00:36:01Z", "source": "MODEL", "type": "PLANNER_RESPONSE", "mirror_source": "codex", "ram_loaded": True, "execution_id": f"codex_mirror_{tid8}_t10", "content": "PostFork Codex Answer 10 DBOnly"}),
+                            json.dumps({"step_index": 264, "created_at": "2026-12-08T00:45:00Z", "source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "<USER_REQUEST>\nReplacement PostFork Question 8R\n</USER_REQUEST>"}),
+                            json.dumps({"step_index": 265, "created_at": "2026-12-08T00:45:05Z", "source": "MODEL", "type": "PLANNER_RESPONSE", "content": "Replacement PostFork Answer 8R"}),
+                        ]
+                        tail_file.write_text("\n".join(tail_undo_lines) + "\n", encoding="utf-8")
+                        with ls_lock:
+                            ls_ram_steps[fork_agy_cid][264] = {"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "Replacement PostFork Question 8R"}}
+
+                        ing_b = srv.ingest_agy_transcript_turns(con, fork_agy_cid, ws_str, force=True)
+                        self.assertEqual(ing_b["total_turns"], 8)
+                        tl_obj_b = json.loads(
+                            str(
+                                con.execute(
+                                    "SELECT source_marker FROM source_versions WHERE source_client = 'agy_timeline_state' AND session_id = ?",
+                                    (fork_agy_cid,),
+                                ).fetchone()[0]
+                            )
+                        )
+                        self.assertTrue(tl_obj_b["had_rewind"])
+                        self.assertNotEqual(tl_obj_b["rewind_sig"], "")
+
+                        rec_b = srv.reconcile_agy_rollback_to_codex(
+                            con, ws_str, fork_codex_tid, fork_agy_cid, ls_addr=ls_addr, csrf_token=ls_tok, notify_desktop=False
+                        )
+                        self.assertTrue(rec_b.get("reverted"))
+                        self.assertEqual(revert_calls, [(fork_codex_tid, f"agy_mirror_{cid8}_t8_11223344")])
+                        self.assertEqual(len(current_codex_turns), 7)
+
+                        sync_after_b = srv.sync_codex_turns_to_agy_conversation(
+                            con, ws_str, fork_codex_tid, agy_conversation_id=fork_agy_cid, ls_addr=ls_addr, csrf_token=ls_tok, project_id=proj_id, preferred_title=conv_title, force_unified_refresh=True
+                        )
+                        self.assertTrue(sync_after_b["ok"])
+                        self.assertEqual(sync_after_b["total_db_steps"], 309)
+                        with ls_lock:
+                            m_after_b = [m for m, _ in rpc_log]
+                        self.assertNotIn("DeleteCascadeTrajectory", m_after_b)
+
+                        # Test C (Part 2): Phase B `cand_uuid` disk-first failure fallback makes 0 DeleteCascadeTrajectory calls
+                        p_b_tid = "019e0416-9999-7222-8333-444444440416"
+                        p_b_rp = sess_dir / f"rollout-2026-12-08T02-00-00-{p_b_tid}.jsonl"
+                        p_b_rp.write_text(
+                            "\n".join(
+                                [
+                                    json.dumps({"timestamp": "2026-12-08T02:00:00Z", "ordinal": 0, "type": "session_meta", "payload": {"id": p_b_tid, "cwd": ws_str, "source": "vscode", "thread_source": "user"}}),
+                                    json.dumps({"timestamp": "2026-12-08T02:00:01Z", "ordinal": 1, "type": "event_msg", "payload": {"type": "item_completed", "thread_id": p_b_tid, "turn_id": "pb_t1", "item": {"type": "UserMessage", "id": "u_pb1", "content": [{"type": "text", "text": "PhaseB Fallback Q1"}]}}}),
+                                    json.dumps({"timestamp": "2026-12-08T02:00:02Z", "ordinal": 2, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "pb_t1", "last_agent_message": "PhaseB Fallback A1"}}),
+                                ]
+                            )
+                            + "\n",
+                            encoding="utf-8",
+                        )
+                        s5_pb = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                        try:
+                            s5_pb.execute(
+                                "INSERT INTO threads VALUES (?, ?, 1733620000, 1733620010, 'vscode', 'user', 'openai', ?, 'PhaseB Title', 'PhaseB Title', "
+                                "'PhaseB Fallback Q1', 'PhaseB Fallback Q1', 50, 0, 1, 'Codex Desktop', 'gpt-5.4', 'high', 'main')",
+                                (p_b_tid, str(p_b_rp), ws_str),
+                            )
+                            s5_pb.commit()
+                        finally:
+                            s5_pb.close()
+                        srv._invalidate_codex_state_cache(p_b_tid)
+
+                        orig_uuid4 = srv.uuid.uuid4
+                        fixed_cand = "dddd0416-8888-4222-8333-444444440416"
+                        with ls_lock:
+                            fail_load_trajectory_cids.add(fixed_cand)
+                            rpc_log.clear()
+                        try:
+                            srv.uuid.uuid4 = lambda: fixed_cand
+                            srv.sync_session_lifecycle(con, ws_str, ls_addr, ls_tok)
+                        finally:
+                            srv.uuid.uuid4 = orig_uuid4
+                            with ls_lock:
+                                fail_load_trajectory_cids.discard(fixed_cand)
+
+                        with ls_lock:
+                            m_lc = [m for m, _ in rpc_log]
+                        self.assertNotIn("DeleteCascadeTrajectory", m_lc)
+                        self.assertNotIn(fixed_cand, ls_deleted_tombstones)
+                        self.assertFalse((srv.AGY_CONVERSATIONS_DIR / f"{fixed_cand}.db").exists())
+                        self.assertFalse((srv.AGY_BRAIN_DIR / fixed_cand).exists())
+                        mr_pb = con.execute("SELECT agy_conversation_id FROM agy_mirrors WHERE codex_thread_id = ?", (p_b_tid,)).fetchone()
+                        self.assertIsNotNone(mr_pb)
+                        self.assertTrue(str(mr_pb[0]).startswith("created0416-"))
+                    finally:
+                        con.close()
+                finally:
+                    srv.codex_revert_from_turn = orig_revert_fn
                     httpd.shutdown()
                     httpd.server_close()
                     srv_th.join(timeout=2.0)

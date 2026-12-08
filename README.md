@@ -1,4 +1,4 @@
-# Codex ↔ Antigravity Bridge (`codex-agy-bridge` v4.1.5)
+# Codex ↔ Antigravity Bridge (`codex-agy-bridge` v4.1.6)
 
 <p align="center">
   <img src="assets/logo.svg" width="112" height="112" alt="Codex Antigravity Bridge Logo" />
@@ -21,7 +21,8 @@
    - **双端分支会话完整继承 (`v4.1.0`)**：Antigravity 内联 `Side question` 弹窗严格隔离不污染主会话，点击 `"Continue in a new conversation"` 晋升为正式会话时自动通过 `thread/fork` 创建带完整前序+侧问历史的 1:1 ChatGPT 会话；在 ChatGPT Desktop 点击 `"分支到新聊天"` (`Branch in new chat`) 时自动沿跨线程 `history_base` 祖先链切片并磁盘优先物化至 Antigravity。
    - **跨工作区原子迁移与移出项目保护 (`v4.1.1`)**：在 ChatGPT Desktop 将会话在两个共享工作区之间拖拽/移动（含空闲态 `pending -> applied` 两阶段路由）时，先刷入未同步轮次并在目标共享工作区完整物化 1:1 镜像，确认落盘后**原子移除原工作区旧副本**（真正移动而非复制）；移往未共享目录或 `"Remove from project"` 时则无损解绑保留原会话。
    - **同 UUID 无损 SummaryStore 与全文检索保真自愈 (`v4.1.4`)**：在原地重载或回滚重建 Antigravity 镜像轨迹（`DeleteCascadeTrajectory` + `LoadTrajectory`）前自动快照 `conversation_summaries`、`conversations_fts`、`conversation_parents` 与 `CascadeTrajectorySummary` 原生字段，重载后执行 schema 感知的完整 UPSERT、FTS5 头/正文分块重建及 `JetboxWriteSummary` / `UpdateConversationAnnotations` 实时回写；即使在 `written_turns == 0` 的常规扫描轮次，若检测到活跃镜像缺失摘要或全文索引也会自动无损自愈。
-   - **Antigravity 2.38+ 分块转录感知与分支 `.db` 步数铁壁保护 (`v4.1.5`)**：全量转录读取器无缝聚合 `logs/chunks/transcript/*.jsonl`（及 `transcript_full/*.jsonl`）与尾部 `logs/transcript.jsonl`，杜绝 `100 KB` 分块轮转被误判为轮次撤回；对带 `parent_references`、`fork_base_c_idx`、原生步骤或分块日志的分支会话实施非破坏性仅镜像增量重建（100% 保留原生步骤与父分支继承历史，并在 `DeleteCascadeTrajectory` 前强制备份 `.db`）。
+   - **Antigravity 2.38+ 分块转录感知与分支 `.db` 步数铁壁保护 (`v4.1.5`)**：全量转录读取器无缝聚合 `logs/chunks/transcript/*.jsonl`（及 `transcript_full/*.jsonl`）与尾部 `logs/transcript.jsonl`，杜绝 `100 KB` 分块轮转被误判为轮次撤回；对带 `parent_references`、`fork_base_c_idx`、原生步骤或分块日志的分支会话实施非破坏性仅镜像增量重建（100% 保留原生步骤与父分支继承历史）。
+   - **同 UUID 零墓碑定律与分块历史撤回隔离 (`v4.1.6`)**：彻底移除同 UUID 增量/回滚同步路径中的 `DeleteCascadeTrajectory` 调用（杜绝触发 Antigravity `language_server` 内存只增不删的 `s.deletedIDs` 墓碑导致侧边栏消失），通过原地更新 `.db` 与 `JetboxWriteSummary` 无损刷新摘要与步数；同时严格隔离 `logs/chunks/` 及前序父分支中的历史 `REWIND` 标记并补齐 `.db` 尾部镜像轮次感知，防止陈旧分块撤回误触发 ChatGPT 端回滚。
    - 单端隔离与最长路径归属保护：仅在一端打开的目录绝不在另一端制造噪音；父子嵌套工作区精准路由至最深匹配目录。
 
 2. **纯撤回即时回滚同步 (Pure `"Undo to this point"` / `thread/revert` Rollback Sync)**
@@ -56,7 +57,7 @@ flowchart LR
     end
 
     subgraph DATA["External Runtime Data (~/.gemini/antigravity/codex-agy-bridge/)"]
-        DB["bridge_state.sqlite (v415)"]
+        DB["bridge_state.sqlite (v416)"]
         TR["transcripts/*.md"]
     end
 
