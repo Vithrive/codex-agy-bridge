@@ -19,7 +19,7 @@
       {
         "type": "command",
         "command": "node bin/launch.mjs --agy-hook stop",
-        "timeout": 10
+        "timeout": 20
       }
     ]
   }

@@ -1,4 +1,4 @@
-# Codex ↔ Antigravity Bridge (`codex-agy-bridge` v4.1.6)
+# Codex ↔ Antigravity Bridge (`codex-agy-bridge` v4.2.0)
 
 <p align="center">
   <img src="assets/logo.svg" width="112" height="112" alt="Codex Antigravity Bridge Logo" />
@@ -23,7 +23,9 @@
    - **同 UUID 无损 SummaryStore 与全文检索保真自愈 (`v4.1.4`)**：在原地重载或回滚重建 Antigravity 镜像轨迹（`DeleteCascadeTrajectory` + `LoadTrajectory`）前自动快照 `conversation_summaries`、`conversations_fts`、`conversation_parents` 与 `CascadeTrajectorySummary` 原生字段，重载后执行 schema 感知的完整 UPSERT、FTS5 头/正文分块重建及 `JetboxWriteSummary` / `UpdateConversationAnnotations` 实时回写；即使在 `written_turns == 0` 的常规扫描轮次，若检测到活跃镜像缺失摘要或全文索引也会自动无损自愈。
    - **Antigravity 2.38+ 分块转录感知与分支 `.db` 步数铁壁保护 (`v4.1.5`)**：全量转录读取器无缝聚合 `logs/chunks/transcript/*.jsonl`（及 `transcript_full/*.jsonl`）与尾部 `logs/transcript.jsonl`，杜绝 `100 KB` 分块轮转被误判为轮次撤回；对带 `parent_references`、`fork_base_c_idx`、原生步骤或分块日志的分支会话实施非破坏性仅镜像增量重建（100% 保留原生步骤与父分支继承历史）。
    - **同 UUID 零墓碑定律与分块历史撤回隔离 (`v4.1.6`)**：彻底移除同 UUID 增量/回滚同步路径中的 `DeleteCascadeTrajectory` 调用（杜绝触发 Antigravity `language_server` 内存只增不删的 `s.deletedIDs` 墓碑导致侧边栏消失），通过原地更新 `.db` 与 `JetboxWriteSummary` 无损刷新摘要与步数；同时严格隔离 `logs/chunks/` 及前序父分支中的历史 `REWIND` 标记并补齐 `.db` 尾部镜像轮次感知，防止陈旧分块撤回误触发 ChatGPT 端回滚。
-   - 单端隔离与最长路径归属保护：仅在一端打开的目录绝不在另一端制造噪音；父子嵌套工作区精准路由至最深匹配目录。
+   - **双端全模型 / 全推理档位与长时非破坏性心跳 (`v4.2.0`)**：原生支持 `gpt-6.3-astra` 与 `persistent` / `ultra` / `max` 推理档位（自动规范化显示名与大小写、三路临时分叉统一继承/传递 `reasoning_effort`、准确回显实际执行档位）；服务端拦截器严格遵循 `<=95s` 单调时钟心跳预算并在超时后返回 `in_progress: true` 续等指令（彻底消除 180s MCP 超时与 `__ABORT__` 误杀长任务）。
+   - **真双向边沿归档同步、百 MB 极速增量与并发安全 (`v4.2.0`)**：`sync_session_lifecycle` 实现真正的双向边沿触发 Archive/Unarchive 同步（`Antigravity ⇄ Codex` 均 100% 非破坏性），并在 `ChatGPT 开关` 面板隐藏已归档会话；新增 `1ms` 级 live `daemon/hub_*.json` LS 发现优先、百 MB 多分块尾部 `ordinal` 校验快路径、增量 FTS 分块缓存、`# Response annotations:` 包装清洗、完整分页防御误删与 `Schema v420` 跨进程迁移锁。
+   - **单端隔离与最长路径归属保护**：仅在一端打开的目录绝不在另一端制造噪音；父子嵌套工作区精准路由至最深匹配目录。
 
 2. **纯撤回即时回滚同步 (Pure `"Undo to this point"` / `thread/revert` Rollback Sync)**
    - 在 Antigravity 点击 `"Undo to this point"` 或在 ChatGPT 撤回历史轮次时（即使尚未输入新问题），另一端的 1:1 绑定会话、账本与本地历史库自动原地截断对齐，零会话 UUID 漂移。
@@ -38,7 +40,7 @@
 
 4. **同轮双边分叉协作与零持久化隔离 (Zero-Persistence Ephemeral Subagent Collaboration)**
    - 在同一轮对话中说出“你自己介绍同时调用 ChatGPT 也出一版对比”或“让 ChatGPT 负责实现模块 X，你负责评审 Y”时，`PreInvocation` 自动引导启动 `ChatGPT Fork Collaborator` 子代理并调用 `codex_fork_run`。
-   - 已绑定会话采用 `ephemeral_fork` 完整继承上下文；新建会话首轮采用 `ephemeral_fresh` 零持久化独立启动；同时具备服务端硬拦截保护 (`routed_via_ephemeral_fork`)，**零侧边栏残留、零写锁冲突、合并为单一完整问答同步回主会话**。
+   - 已绑定会话优先采用 `ephemeral_fork` 完整继承 rollout 上下文（若上游 fork 暂不可用则自动降级为 `ephemeral_seeded` 零持久化摘要注入，并在超出上限时如实标记 `history_truncated: true`）；新建会话首轮采用 `ephemeral_fresh` 零持久化独立启动；同时具备服务端硬拦截保护 (`routed_via_ephemeral_fork`) 与 `<=95s` 单调时钟无损心跳续等（`in_progress: true` + `fork_id` 供 `__AWAIT__` 续接，绝不误杀长任务），**零侧边栏残留、零写锁冲突、合并为单一完整问答同步回主会话**。
    - **双向模型一句话提醒 (`v4.1.2`)**：调用 ChatGPT 临时子会话时，自动用一句话告知 ChatGPT 当前 Antigravity 主会话所用的模型与推理强度（`agy_peer_notice`，来自 Hook 记录的 `modelName`）；返回结果附带 `model_effort_notice`，子代理报告与主会话最终回答各用一句话提醒双方（Antigravity 主会话 / ChatGPT 临时子会话）各自的模型与推理强度。
 
 5. **跨客户端持久记忆与下一步建议同步 (Shared Persistent Memory & Ambient Suggestions)**
@@ -57,7 +59,7 @@ flowchart LR
     end
 
     subgraph DATA["External Runtime Data (~/.gemini/antigravity/codex-agy-bridge/)"]
-        DB["bridge_state.sqlite (v416)"]
+        DB["bridge_state.sqlite (v420)"]
         TR["transcripts/*.md"]
     end
 

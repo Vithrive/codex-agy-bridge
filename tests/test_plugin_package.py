@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Comprehensive zero-dependency QA & security audit suite for codex-agy-bridge v4.1.6 plugin package.
+"""Comprehensive zero-dependency QA & security audit suite for codex-agy-bridge v4.2.0 plugin package.
 
 Validates:
 1. Privacy & zero-hardcoded-path scan across the entire repository (including this test file),
    plus absence of runtime SQLite/lock/bytecode/transcript artifacts.
 2. Manifest (`plugin.json`), MCP config (`mcp_config.json`), lifecycle hooks (`hooks.json`),
    launcher line-endings/modes (`bin/run-bridge`, `bin/launch.mjs`, `bin/run-bridge.cmd`), and SVG logo.
-3. 100% read-only `PLUGIN_ROOT` enforcement and external `CODEX_AGY_DATA_DIR` SQLite (`user_version == 416`) isolation.
+3. 100% read-only `PLUGIN_ROOT` enforcement and external `CODEX_AGY_DATA_DIR` SQLite (`user_version == 420`) isolation.
 4. Sandboxed first-launch `~/.codex` auto-bootstrap (cold empty + rich pre-existing config/hooks),
    end-to-end paired ChatGPT hook & MCP execution, `<5ms` stamp cache fast path, `--uninstall-codex`,
    and full `install.py` (`install` -> `--doctor` -> `--uninstall`) lifecycle.
@@ -27,7 +27,12 @@ Validates:
     `codex-ipc` (`version: 4` & `version: 3`), LS `runState` polling, and orphan window watchdogs.
 11. v4.1.6 Zero-Tombstone Law (zero same-UUID `DeleteCascadeTrajectory` calls across sync, append,
     in-place rebuild, `needs_db_steps_reorder`, and Phase B disk-first fallback; AST-verified), plus
-    chunk/pre-fork historical `REWIND` isolation, `.db` tail mirror turn awareness, and Schema 416 migration.
+    chunk/pre-fork historical `REWIND` isolation and `.db` tail mirror turn awareness.
+12. v4.2.0 GPT-6.3 Astra & Persistent/Ultra/Max normalization + fork effort inheritance, non-destructive
+    <=95s heartbeat & __AWAIT__ resume, daemon-first LS discovery, incremental CRLF segment offsets,
+    incomplete_segments guard, >1MB ordinal fast-path, bidirectional archive sync, Codex 26.1212
+    response-annotation stripping, pagination guard, subagent-aware Stop hook, MCP TOML fallback
+    isolation, and Schema 420 migration/downgrade refusal.
 """
 
 from __future__ import annotations
@@ -247,6 +252,16 @@ class Test01PrivacyAndRepoHygiene(unittest.TestCase):
         saw_self = False
         violations: list[str] = []
 
+        host_brain_dir = Path.home() / ".gemini" / "antigravity" / "brain"
+        dynamic_host_prefixes: list[str] = []
+        if host_brain_dir.is_dir():
+            for child in host_brain_dir.iterdir():
+                if child.is_dir() and re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", child.name.lower()):
+                    pref = child.name[:8].lower()
+                    # Ignore uniform/synthetic fixture prefixes (e.g. 00000000 / 11111111 / test tags ending in 0415/0416/0420)
+                    if len(set(pref[:4])) > 1 and not pref.endswith(("0415", "0416", "0420")):
+                        dynamic_host_prefixes.append(pref)
+
         for f in sorted(REPO_ROOT.rglob("*")):
             if ".git" in f.parts or not f.is_file():
                 continue
@@ -260,6 +275,10 @@ class Test01PrivacyAndRepoHygiene(unittest.TestCase):
             for tok in FORBIDDEN_SUBSTRINGS_CASE_INSENSITIVE:
                 if tok.lower() in low:
                     violations.append(f"{rel}: matched forbidden token {tok!r}")
+
+            for hpref in dynamic_host_prefixes:
+                if re.search(rf"\b{re.escape(hpref)}-[0-9a-f]{{4}}-|\b{re.escape(hpref)}\b", low):
+                    violations.append(f"{rel}: matched host brain prefix {hpref!r}")
 
             if SHORT_UPPER_PROJECT_TOKEN in text or SHORT_TOKEN_STANDALONE_RE.search(text):
                 violations.append(f"{rel}: matched forbidden project token {SHORT_UPPER_PROJECT_TOKEN!r}")
@@ -310,7 +329,7 @@ class Test02ManifestLauncherAndHookContracts(unittest.TestCase):
         self.assertEqual(unexpected, set(), f"Unsupported top-level keys in plugin.json: {unexpected}")
 
         self.assertEqual(data.get("name"), "codex-agy-bridge")
-        self.assertEqual(data.get("version"), "4.1.6")
+        self.assertEqual(data.get("version"), "4.2.0")
         self.assertTrue(str(data.get("displayName") or "").strip())
         self.assertTrue(str(data.get("description") or "").strip())
 
@@ -396,7 +415,7 @@ class Test02ManifestLauncherAndHookContracts(unittest.TestCase):
             by_id = {r["id"]: r for r in responses}
             init_res = by_id[1]["result"]
             self.assertEqual(init_res["serverInfo"]["name"], "codex-agy-bridge")
-            self.assertEqual(init_res["serverInfo"]["version"], "4.1.6")
+            self.assertEqual(init_res["serverInfo"]["version"], "4.2.0")
 
             tools = by_id[2]["result"]["tools"]
             tool_names = {t["name"] for t in tools}
@@ -416,7 +435,7 @@ class Test02ManifestLauncherAndHookContracts(unittest.TestCase):
 
             html_contents = by_id[4]["result"]["contents"]
             self.assertEqual(len(html_contents), 1)
-            self.assertIn("4.1.6", html_contents[0]["text"])
+            self.assertIn("4.2.0", html_contents[0]["text"])
             self.assertIn("<html", html_contents[0]["text"].lower())
 
     def test_hooks_json_contract_and_shell_execution(self) -> None:
@@ -556,13 +575,13 @@ class Test03ReadOnlyPluginRootAndDataDirIsolation(unittest.TestCase):
                 )
                 self.assertEqual(cp.returncode, 0)
 
-            # Verify external SQLite DB lives strictly in CODEX_AGY_DATA_DIR with user_version == 416
+            # Verify external SQLite DB lives strictly in CODEX_AGY_DATA_DIR with user_version == 420
             db_path = paths["data_dir"] / "bridge_state.sqlite"
             self.assertTrue(db_path.is_file(), "bridge_state.sqlite must be created in CODEX_AGY_DATA_DIR")
             con = sqlite3.connect(str(db_path))
             try:
                 user_ver = con.execute("PRAGMA user_version").fetchone()[0]
-                self.assertEqual(user_ver, 416)
+                self.assertEqual(user_ver, 420)
                 mem_count = con.execute(
                     "SELECT COUNT(*) FROM shared_memories WHERE dedup_key = 'audit-ro-check-1'"
                 ).fetchone()[0]
@@ -656,7 +675,7 @@ class Test04CodexBootstrapStampAndInstallerLifecycle(unittest.TestCase):
                 env=codex_mcp_env,
             )
             by_id = {r["id"]: r for r in codex_mcp_res}
-            self.assertEqual(by_id[10]["result"]["serverInfo"]["version"], "4.1.6")
+            self.assertEqual(by_id[10]["result"]["serverInfo"]["version"], "4.2.0")
             self.assertGreater(len(by_id[11]["result"]["tools"]), 5)
 
     def test_rich_preexisting_codex_home_surgical_upgrade_stamp_fastpath_and_uninstall(self) -> None:
@@ -867,7 +886,7 @@ class Test04CodexBootstrapStampAndInstallerLifecycle(unittest.TestCase):
             self.assertEqual(cp_doc.returncode, 0, cp_doc.stderr)
             doc_json = json.loads(cp_doc.stdout)
             self.assertTrue(doc_json["ok"])
-            self.assertEqual(doc_json["version"], "4.1.6")
+            self.assertEqual(doc_json["version"], "4.2.0")
             self.assertTrue(doc_json["checks"]["python"]["ok"])
             self.assertTrue(doc_json["checks"]["bundle"]["ok"])
             self.assertTrue(doc_json["checks"]["codex_home"]["has_config_toml"])
@@ -1437,9 +1456,9 @@ class Test07V412ForkModelEffortNotices(unittest.TestCase):
                 assert spec and spec.loader
                 srv = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(srv)
-                self.assertEqual(srv.SERVER_VERSION, "4.1.6")
-                self.assertEqual(srv.BRIDGE_DB_SCHEMA_VERSION, 416)
-                self.assertEqual(srv.BRIDGE_SCHEMA_VERSION, 416)
+                self.assertEqual(srv.SERVER_VERSION, "4.2.0")
+                self.assertEqual(srv.BRIDGE_DB_SCHEMA_VERSION, 420)
+                self.assertEqual(srv.BRIDGE_SCHEMA_VERSION, 420)
 
                 # (a) modelName parser
                 resolve = srv._resolve_agy_session_model_and_effort
@@ -1458,7 +1477,7 @@ class Test07V412ForkModelEffortNotices(unittest.TestCase):
                 ws_dir.mkdir(parents=True, exist_ok=True)
                 con = srv.init_bridge_db()
                 try:
-                    self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 416)
+                    self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 420)
                     cid = "c0ffee00-0000-4000-8000-000000000412"
                     # (b) pre-invocation hook records `agy_conv_model` and the bilateral instruction carries both 1-sentence rules
                     res_h = srv.run_agy_hook(
@@ -1750,14 +1769,14 @@ rl.on("line", (line) => {
                     }
                 )
                 _wait_ids([0], timeout_s=10.0)
-                self.assertEqual(responses[0][1]["result"]["serverInfo"]["version"], "4.1.6")
+                self.assertEqual(responses[0][1]["result"]["serverInfo"]["version"], "4.2.0")
 
                 db_path = paths["data_dir"] / "bridge_state.sqlite"
                 wal_path = Path(str(db_path) + "-wal")
                 self.assertTrue(db_path.is_file())
                 ext_con = sqlite3.connect(str(db_path), timeout=2.0)
                 try:
-                    self.assertEqual(ext_con.execute("PRAGMA user_version").fetchone()[0], 416)
+                    self.assertEqual(ext_con.execute("PRAGMA user_version").fetchone()[0], 420)
                     ext_con.execute(
                         "INSERT INTO shared_events (workspace_norm, workspace_raw, source_client, event_type, "
                         "codex_thread_id, agy_conversation_id, summary, details, created_at) "
@@ -1887,7 +1906,7 @@ rl.on("line", (line) => {
 
                 toggle_sc = responses[3][1]["result"].get("structuredContent") or {}
                 self.assertIn("ChatGPT (Codex)", str(toggle_sc.get("status_banner") or ""))
-                self.assertIn("4.1.6", responses[4][1]["result"]["contents"][0]["text"])
+                self.assertIn("4.2.0", responses[4][1]["result"]["contents"][0]["text"])
                 self.assertEqual(responses[5][1]["result"], {})
 
                 # Wait for both concurrent slow requests to finish cleanly as well
@@ -2085,7 +2104,7 @@ rl.on("line", (line) => {
                 chk_con = sqlite3.connect(str(db_path), timeout=5.0)
                 try:
                     self.assertEqual(chk_con.execute("PRAGMA integrity_check").fetchone()[0], "ok")
-                    self.assertEqual(chk_con.execute("PRAGMA user_version").fetchone()[0], 416)
+                    self.assertEqual(chk_con.execute("PRAGMA user_version").fetchone()[0], 420)
                 finally:
                     chk_con.close()
             finally:
@@ -2116,8 +2135,8 @@ class Test09SummaryStorePreservationAndSelfHeal(unittest.TestCase):
                 spec.loader.exec_module(srv)
                 srv._sync_runtime_paths_from_env()
 
-                self.assertEqual(srv.SERVER_VERSION, "4.1.6")
-                self.assertEqual(srv.BRIDGE_SCHEMA_VERSION, 416)
+                self.assertEqual(srv.SERVER_VERSION, "4.2.0")
+                self.assertEqual(srv.BRIDGE_SCHEMA_VERSION, 420)
                 self.assertTrue(srv.AGY_SUMMARIES_DB.is_relative_to(td_path))
                 self.assertTrue(srv.BRIDGE_DB.is_relative_to(td_path))
 
@@ -2918,8 +2937,8 @@ for _ in range(150):
                 srv = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(srv)
                 srv._sync_runtime_paths_from_env()
-                self.assertEqual(srv.SERVER_VERSION, "4.1.6")
-                self.assertEqual(srv.BRIDGE_SCHEMA_VERSION, 416)
+                self.assertEqual(srv.SERVER_VERSION, "4.2.0")
+                self.assertEqual(srv.BRIDGE_SCHEMA_VERSION, 420)
 
                 try:
                     _send_b(
@@ -2955,7 +2974,7 @@ for _ in range(150):
                         }
                     )
                     _wait_b([0, 10, 11], timeout_s=10.0)
-                    self.assertEqual(responses_b[0][1]["result"]["serverInfo"]["version"], "4.1.6")
+                    self.assertEqual(responses_b[0][1]["result"]["serverInfo"]["version"], "4.2.0")
 
                     _send_b(
                         {
@@ -3146,7 +3165,7 @@ for _ in range(150):
                 try:
                     con = srv.init_bridge_db()
                     try:
-                        self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 416)
+                        self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 420)
 
                         # =========================================================================
                         # Test A: Crime-Scene Reproduction — Chunked Fork (264 steps, fork_base_c_idx=7,
@@ -3937,8 +3956,8 @@ class Test11ZeroTombstoneAndChunkRewindIsolation(unittest.TestCase):
                 spec.loader.exec_module(srv)
                 srv._sync_runtime_paths_from_env()
 
-                self.assertEqual(srv.SERVER_VERSION, "4.1.6")
-                self.assertEqual(srv.BRIDGE_SCHEMA_VERSION, 416)
+                self.assertEqual(srv.SERVER_VERSION, "4.2.0")
+                self.assertEqual(srv.BRIDGE_SCHEMA_VERSION, 420)
                 self.assertTrue(srv.AGY_SUMMARIES_DB.is_relative_to(td_path))
                 self.assertTrue(srv.BRIDGE_DB.is_relative_to(td_path))
 
@@ -4420,7 +4439,7 @@ class Test11ZeroTombstoneAndChunkRewindIsolation(unittest.TestCase):
 
                     con = srv.init_bridge_db()
                     try:
-                        self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 416)
+                        self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 420)
                         stale_rows = con.execute(
                             "SELECT source_client FROM source_versions WHERE session_id = ? AND source_client IN ('agy_timeline_state', 'agy_reconciled_rewind', 'antigravity')",
                             (fork_agy_cid,),
@@ -4675,6 +4694,2954 @@ class Test11ZeroTombstoneAndChunkRewindIsolation(unittest.TestCase):
                         os.environ.pop(k, None)
                     else:
                         os.environ[k] = v
+
+
+class Test12V420AstraPersistentAndFullAuditFixes(unittest.TestCase):
+    """12. v4.2.0: GPT-6.3 Astra + Persistent/Ultra/Max normalization, fork effort inheritance,
+    <=95s non-destructive heartbeat & __AWAIT__, daemon-first LS discovery, CRLF segment byte
+    offsets, incomplete_segments guard, >1MB ordinal fast-path, bidirectional archive sync,
+    response-annotation stripping, pagination guard, subagent-aware Stop hook, MCP TOML
+    fallback isolation, and Schema 420 / future-version refusal."""
+
+    def _load_sandbox_srv(self, mod_name: str, td_path: Path):
+        env, paths = _make_sandbox_env(td_path)
+        prev_env = {k: os.environ.get(k) for k in env}
+        os.environ.update(env)
+        spec = importlib.util.spec_from_file_location(mod_name, str(SERVER_PY))
+        assert spec and spec.loader
+        srv = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(srv)
+        srv._sync_runtime_paths_from_env()
+        return srv, paths, prev_env
+
+    @staticmethod
+    def _restore_env(prev_env: dict[str, str | None]) -> None:
+        for k, v in prev_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+    def test_astra_persistent_normalization_and_fork_turn_effort(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            srv, paths, prev_env = self._load_sandbox_srv("bridge_srv_v420_astra", Path(td))
+            try:
+                self.assertEqual(srv.SERVER_VERSION, "4.2.0")
+                self.assertEqual(srv.BRIDGE_DB_SCHEMA_VERSION, 420)
+                self.assertEqual(srv._normalize_codex_model_and_effort("GPT-6.3 Astra", "Persistent"), ("gpt-6.3-astra", "persistent"))
+                self.assertEqual(srv._normalize_codex_model_and_effort("GPT-6.3 Astra", "Ultra"), ("gpt-6.3-astra", "ultra"))
+                self.assertEqual(srv._normalize_codex_model_and_effort("GPT-6.3 Astra", "Max"), ("gpt-6.3-astra", "max"))
+                self.assertEqual(srv._normalize_codex_model_and_effort("custom/private-model-v2", "Extra High"), ("custom/private-model-v2", "xhigh"))
+
+                self.assertEqual(srv._parse_agy_model_effort("gemini-4-carbon-persistent"), ("Gemini 4 Carbon", "persistent"))
+                self.assertEqual(srv._parse_agy_model_effort("claude-opus-5-5-ultra"), ("Claude Opus 5.5", "ultra"))
+                self.assertEqual(srv._parse_agy_model_effort("gpt-6.3-astra-max"), ("GPT 6.3 Astra", "max"))
+
+                ws_dir = paths["workspace"] / "astra_ws"
+                ws_dir.mkdir(parents=True, exist_ok=True)
+                ws_str = str(ws_dir)
+                main_tid = "019e0420-aaaa-7111-8222-333333330420"
+                agy_cid = "bbbb0420-1111-4222-8333-444444440420"
+
+                con = srv.init_bridge_db()
+                try:
+                    srv.upsert_binding(con, ws_str, main_tid, agy_cid, title="Astra Thread")
+                    rpc_calls: list[tuple[str, dict[str, Any]]] = []
+                    mock_fork_cid = "019e0420-ffff-7111-8222-999999990420"
+                    return_same_as_main = False
+
+                    orig_start = srv._CodexForkSession.start
+                    orig_rpc = srv._CodexForkSession.rpc
+                    orig_wait = srv._CodexForkSession.wait_turn
+                    orig_close = srv._CodexForkSession.close
+
+                    def _fake_start(sess_self: Any) -> None:
+                        sess_self.proc = None
+
+                    def _fake_rpc(sess_self: Any, method: str, params: dict[str, Any] | None = None, timeout: float = 45.0) -> dict[str, Any]:
+                        p_copy = json.loads(json.dumps(params or {}))
+                        rpc_calls.append((method, p_copy))
+                        if method == "thread/fork":
+                            if return_same_as_main:
+                                return {"thread": {"id": main_tid, "ephemeral": False, "path": "/tmp/fake_main.jsonl"}}
+                            return {"thread": {"id": mock_fork_cid, "ephemeral": True, "model": "gpt-6.3-astra"}, "model": "gpt-6.3-astra"}
+                        if method == "turn/start":
+                            return {"turn": {"id": "turn-astra-1", "effort": p_copy.get("effort")}, "model": "gpt-6.3-astra", "reasoningEffort": p_copy.get("effort")}
+                        return {}
+
+                    def _fake_wait(sess_self: Any, timeout_s: float, cancel_check_fn: Any = None) -> str:
+                        sess_self.agent_messages.append("ASTRA_PERSISTENT_ACK")
+                        sess_self.status = "completed"
+                        return "completed"
+
+                    def _fake_close(sess_self: Any, fast: bool = False) -> None:
+                        return
+
+                    srv._CodexForkSession.start = _fake_start
+                    srv._CodexForkSession.rpc = _fake_rpc
+                    srv._CodexForkSession.wait_turn = _fake_wait
+                    srv._CodexForkSession.close = _fake_close
+                    try:
+                        res = srv.codex_fork_run(
+                            con,
+                            cwd=ws_str,
+                            prompt="Inspect optical script",
+                            agy_conversation_id=agy_cid,
+                            model="GPT-6.3 Astra",
+                            reasoning_effort="Persistent",
+                            sandbox="read-only",
+                            timeout_seconds=60,
+                        )
+                        self.assertTrue(res["ok"])
+                        self.assertEqual(res["resolved_model"], "gpt-6.3-astra")
+                        self.assertEqual(res["resolved_effort"], "persistent")
+                        self.assertEqual(res["requested_model"], "gpt-6.3-astra")
+                        self.assertEqual(res["requested_effort"], "persistent")
+                        self.assertEqual(res["context_mode"], "ephemeral_fork")
+                        fork_p = [p for m, p in rpc_calls if m == "thread/fork"][0]
+                        turn_p = [p for m, p in rpc_calls if m == "turn/start"][0]
+                        self.assertEqual(fork_p.get("model"), "gpt-6.3-astra")
+                        self.assertEqual(turn_p.get("effort"), "persistent")
+
+                        # Verify hard fail-closed refusal when thread/fork erroneously returns main_tid
+                        return_same_as_main = True
+                        rpc_calls.clear()
+                        with self.assertRaises(RuntimeError):
+                            srv.codex_fork_run(
+                                con,
+                                cwd=ws_str,
+                                prompt="Protect main tid",
+                                agy_conversation_id=agy_cid,
+                                model="GPT-6.3 Astra",
+                                reasoning_effort="Persistent",
+                            )
+                        self.assertFalse(
+                            any(m == "turn/start" for m, _p in rpc_calls),
+                            "Must NEVER call turn/start on main_tid when thread/fork returns child_id == main_tid!",
+                        )
+                        self.assertEqual(
+                            con.execute("SELECT COUNT(*) FROM source_versions WHERE source_client = 'codex_fork_child'").fetchone()[0],
+                            0,
+                            "Must NEVER arm codex_fork_child cleanup when returned child_id == main_tid!",
+                        )
+                    finally:
+                        srv._CodexForkSession.start = orig_start
+                        srv._CodexForkSession.rpc = orig_rpc
+                        srv._CodexForkSession.wait_turn = orig_wait
+                        srv._CodexForkSession.close = orig_close
+                finally:
+                    con.close()
+            finally:
+                self._restore_env(prev_env)
+
+    def test_mutation_interception_non_destructive_heartbeat_and_await(self) -> None:
+        import inspect
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            srv, paths, prev_env = self._load_sandbox_srv("bridge_srv_v420_heartbeat", Path(td))
+            try:
+                sig = inspect.signature(srv._maybe_intercept_codex_mutation_via_fork)
+                self.assertEqual(sig.parameters["max_single_call_s"].default, 95)
+
+                ws_dir = paths["workspace"] / "hb_ws"
+                ws_dir.mkdir(parents=True, exist_ok=True)
+                ws_str = str(ws_dir)
+                agy_cid = "cccc0420-1111-4222-8333-444444440420"
+                main_tid = "019e0420-cccc-7111-8222-333333330420"
+
+                con = srv.init_bridge_db()
+                try:
+                    srv.upsert_binding(con, ws_str, main_tid, agy_cid, title="Heartbeat Test")
+                    srv.set_conversation_route_mode(con, agy_cid, "gemini", workspace=ws_str)
+
+                    recorded_calls: list[tuple[str, str, int]] = []
+                    orig_fork_run = srv.codex_fork_run
+
+                    def _mock_fork_run(bridge_con: Any, **kw: Any) -> dict[str, Any]:
+                        pr = str(kw.get("prompt") or "")
+                        fk = str(kw.get("fork_id") or "")
+                        to_s = int(kw.get("timeout_seconds") or 0)
+                        recorded_calls.append((pr, fk, to_s))
+                        if pr == "__ABORT__":
+                            raise AssertionError("Heartbeat timeout MUST NOT send __ABORT__!")
+                        if fk == "fork-hb-0420" and pr == "__AWAIT__" and len(recorded_calls) >= 2:
+                            return {
+                                "ok": True,
+                                "in_progress": False,
+                                "status": "completed",
+                                "fork_id": "fork-hb-0420",
+                                "final_reply": "DONE_AFTER_AWAIT",
+                            }
+                        return {
+                            "ok": True,
+                            "in_progress": True,
+                            "status": "running",
+                            "fork_id": "fork-hb-0420",
+                            "main_thread_id": main_tid,
+                        }
+
+                    srv.codex_fork_run = _mock_fork_run
+                    try:
+                        hb_out = srv._maybe_intercept_codex_mutation_via_fork(
+                            "codex_run",
+                            {
+                                "cwd": ws_str,
+                                "prompt": "long task simulation",
+                                "agy_conversation_id": agy_cid,
+                                "timeout_seconds": 300,
+                            },
+                            con,
+                            max_single_call_s=1,
+                        )
+                        self.assertIsNotNone(hb_out)
+                        assert hb_out is not None
+                        self.assertTrue(hb_out["ok"])
+                        self.assertTrue(hb_out["in_progress"])
+                        self.assertEqual(hb_out["status"], "running")
+                        self.assertEqual(hb_out["fork_id"], "fork-hb-0420")
+                        self.assertEqual(hb_out["next_tool"], "codex_fork_run")
+                        self.assertEqual(hb_out["next_prompt"], "__AWAIT__")
+                        self.assertFalse(any(p == "__ABORT__" for p, _, _ in recorded_calls))
+                        self.assertLessEqual(recorded_calls[0][2], 95)
+
+                        res_await = srv._maybe_intercept_codex_mutation_via_fork(
+                            "codex_run",
+                            {
+                                "cwd": ws_str,
+                                "prompt": "__AWAIT__",
+                                "fork_id": "fork-hb-0420",
+                                "agy_conversation_id": agy_cid,
+                                "timeout_seconds": 30,
+                            },
+                            con,
+                            max_single_call_s=95,
+                        )
+                        self.assertIsNotNone(res_await)
+                        assert res_await is not None
+                        self.assertFalse(res_await["in_progress"])
+                        self.assertEqual(res_await["status"], "completed")
+                        self.assertEqual(res_await["final_reply"], "DONE_AFTER_AWAIT")
+                    finally:
+                        srv.codex_fork_run = orig_fork_run
+                finally:
+                    con.close()
+            finally:
+                self._restore_env(prev_env)
+
+    def test_daemon_first_ls_discovery_and_negative_cache(self) -> None:
+        import http.server
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            srv, paths, prev_env = self._load_sandbox_srv("bridge_srv_v420_daemon_ls", Path(td))
+            try:
+                os.environ.pop("ANTIGRAVITY_LS_ADDRESS", None)
+                os.environ.pop("ANTIGRAVITY_CSRF_TOKEN", None)
+
+                class _ProbeHandler(http.server.BaseHTTPRequestHandler):
+                    def log_message(self, fmt: str, *args: Any) -> None:
+                        return
+
+                    def do_POST(self) -> None:
+                        n_b = int(self.headers.get("Content-Length") or "0")
+                        if n_b > 0:
+                            self.rfile.read(n_b)
+                        raw_out = json.dumps({"conversations": []}).encode("utf-8")
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(raw_out)))
+                        self.end_headers()
+                        self.wfile.write(raw_out)
+
+                httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _ProbeHandler)
+                live_port = int(httpd.server_address[1])
+                srv_th = threading.Thread(target=httpd.serve_forever, daemon=True)
+                srv_th.start()
+                try:
+                    daemon_dir = paths["agy_home"] / "daemon"
+                    daemon_dir.mkdir(parents=True, exist_ok=True)
+                    (daemon_dir / f"hub_{os.getpid()}.json").write_text(
+                        json.dumps({"pid": os.getpid(), "httpPort": live_port, "csrfToken": "live-daemon-tok"}),
+                        encoding="utf-8",
+                    )
+
+                    con = srv.init_bridge_db()
+                    try:
+                        # Seed a dead stale LS address in SQLite; daemon/hub_*.json MUST take precedence immediately
+                        srv._persist_agy_ls_conn(con, "127.0.0.1:1", "dead-tok")
+                        srv._LIVE_LS_MEM_CACHE = None
+                        resolved_addr, resolved_tok = srv._resolve_agy_ls_conn(con)
+                        self.assertEqual(resolved_addr, f"localhost:{live_port}")
+                        self.assertEqual(resolved_tok, "live-daemon-tok")
+                    finally:
+                        con.close()
+                finally:
+                    httpd.shutdown()
+                    httpd.server_close()
+                    srv_th.join(timeout=2.0)
+            finally:
+                self._restore_env(prev_env)
+
+    def test_incremental_segment_byte_offsets_incomplete_guard_and_large_ordinal_fastpath(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            srv, paths, prev_env = self._load_sandbox_srv("bridge_srv_v420_rollout", Path(td))
+            try:
+                line1 = b'{"timestamp":"2026-12-08T00:00:01Z","ordinal":1,"type":"event_msg","payload":{"type":"user_message","message":"U1"}}\r\n'
+                line2 = b'{"timestamp":"2026-12-08T00:00:02Z","ordinal":2,"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"A1"}}\r\n'
+                evs = srv._parse_rollout_segment_lines([line1, line2], "seg-live.jsonl", initial_byte_off=1024)
+                self.assertEqual(len(evs), 2)
+                self.assertEqual(evs[0]["byte_off"], 1024)
+                self.assertEqual(evs[1]["byte_off"], 1024 + len(line1))
+
+                # >1 MiB monotonic rollout fast-path check (<200ms, zero rewrite)
+                tid = "019e0420-dddd-7111-8222-333333330420"
+                sess_dir = paths["codex_home"] / "sessions" / "2026" / "12" / "08"
+                sess_dir.mkdir(parents=True, exist_ok=True)
+                big_rp = sess_dir / f"rollout-2026-12-08T00-00-00-{tid}.jsonl"
+                pad = "X" * 1800
+                rows = [
+                    json.dumps({"timestamp": "2026-12-08T00:00:00Z", "ordinal": 0, "type": "session_meta", "payload": {"id": tid, "cwd": str(paths["workspace"])}})
+                ]
+                for idx in range(1, 700):
+                    rows.append(
+                        json.dumps({"timestamp": "2026-12-08T00:00:01Z", "ordinal": idx, "type": "event_msg", "payload": {"type": "agent_message", "message": f"{idx}:{pad}"}})
+                    )
+                big_rp.write_text("\n".join(rows) + "\n", encoding="utf-8")
+                self.assertGreater(big_rp.stat().st_size, 1_048_576)
+                before_sha = hashlib.sha256(big_rp.read_bytes()).hexdigest()
+
+                t0 = time.perf_counter()
+                ord_res = srv._reconcile_codex_rollout_ordinals(tid, rollout_file=big_rp)
+                elapsed_s = time.perf_counter() - t0
+                self.assertTrue(ord_res.get("ok"))
+                self.assertFalse(ord_res.get("reconciled"))
+                self.assertLess(elapsed_s, 0.25, f"Large rollout ordinal fast-path took {elapsed_s:.3f}s")
+                self.assertEqual(hashlib.sha256(big_rp.read_bytes()).hexdigest(), before_sha)
+
+                # Incomplete rollout segment must NEVER prune ledger or trigger codex_revert_state
+                con = srv.init_bridge_db()
+                try:
+                    con.execute(
+                        "INSERT INTO conversation_turn_ledger (workspace_norm, source_client, session_id, turn_index, turn_key, user_text, assistant_text, content_hash, created_at) "
+                        "VALUES ('', 'codex', ?, 1, 't1', 'Keep Q1', 'Keep A1', 'h1', 100), "
+                        "('', 'codex', ?, 2, 't2', 'Keep Q2', 'Keep A2', 'h2', 101)",
+                        (tid, tid),
+                    )
+                    con.commit()
+                    orig_parse = srv._parse_rollout_jsonl
+                    srv._parse_rollout_jsonl = lambda *_a, **_kw: {
+                        "turns": [{"index": 1, "turn_id": "t1", "user": "Keep Q1", "assistant": "Keep A1", "ts": 100}],
+                        "total_turns": 1,
+                        "commands": [],
+                        "incomplete_segments": True,
+                    }
+                    try:
+                        srv.ingest_codex_thread_turns(con, tid, str(paths["workspace"]), force=True)
+                    finally:
+                        srv._parse_rollout_jsonl = orig_parse
+                    kept_rows = con.execute(
+                        "SELECT turn_key, user_text FROM conversation_turn_ledger WHERE source_client = 'codex' AND session_id = ?",
+                        (tid,),
+                    ).fetchall()
+                    self.assertGreaterEqual(len(kept_rows), 2)
+                    self.assertTrue(
+                        any(str(r[0]) == "t2" and str(r[1]) == "Keep Q2" for r in kept_rows),
+                        f"Incomplete rollout MUST NOT prune pre-existing ledger rows: {kept_rows}",
+                    )
+                    rev_row = con.execute(
+                        "SELECT 1 FROM source_versions WHERE source_client = 'codex_revert_state' AND session_id = ?",
+                        (tid,),
+                    ).fetchone()
+                    self.assertIsNone(rev_row)
+                finally:
+                    con.close()
+            finally:
+                self._restore_env(prev_env)
+
+    def test_bidirectional_archive_sync_and_router_panel_filtering_and_annotations(self) -> None:
+        import http.server
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            srv, paths, prev_env = self._load_sandbox_srv("bridge_srv_v420_archive", Path(td))
+            try:
+                # Response annotation cleanup check (Codex 26.1212+)
+                raw_req = (
+                    "# Response annotations:\n"
+                    "<response-annotations>\n"
+                    '<annotation id="1">line 12 ref</annotation>\n'
+                    "</response-annotations>\n\n"
+                    "## My request:\n"
+                    "Explain PSF optimization\n"
+                )
+                self.assertEqual(srv._extract_codex_user_request_text(raw_req, for_title_or_preview=True), "Explain PSF optimization")
+                self.assertEqual(
+                    srv._extract_codex_user_request_text(raw_req, for_title_or_preview=False),
+                    "[引用批注]\n> line 12 ref\n\nExplain PSF optimization",
+                )
+
+                ws_dir = paths["workspace"] / "arch_ws"
+                ws_dir.mkdir(parents=True, exist_ok=True)
+                ws_str = str(ws_dir)
+                proj_id = "22220420-1111-4222-8333-444444440420"
+                cid = "33330420-1111-4222-8333-444444440420"
+                tid = "019e0420-3333-7111-8222-444444440420"
+                for d_p in (srv.AGY_CONVERSATIONS_DIR, srv.AGY_BRAIN_DIR, srv.AGY_ANNOTATIONS_DIR, srv.AGY_PROJECTS_DIR):
+                    d_p.mkdir(parents=True, exist_ok=True)
+                (srv.AGY_PROJECTS_DIR / f"{proj_id}.json").write_text(
+                    json.dumps({"id": proj_id, "projectResources": {"resources": [{"folderUri": ws_dir.as_uri()}]}}),
+                    encoding="utf-8",
+                )
+
+                sum_c = sqlite3.connect(str(srv.AGY_SUMMARIES_DB), timeout=5.0)
+                try:
+                    srv._ensure_agy_summaries_db_schema(sum_c)
+                    sum_c.execute(
+                        "INSERT INTO conversation_summaries "
+                        "(conversation_id, title, workspace_uris, last_modified_time, step_count, status, not_fully_idle, parent_conversation_id, last_user_input_time) "
+                        "VALUES (?, 'Arch Demo', ?, '2026-12-08T00:00:00Z', 2, 'CASCADE_RUN_STATUS_IDLE', 0, '', '2026-12-08T00:00:00Z')",
+                        (cid, json.dumps([ws_dir.as_uri()])),
+                    )
+                    sum_c.commit()
+                finally:
+                    sum_c.close()
+
+                sess_dir = paths["codex_home"] / "sessions" / "2026" / "12" / "08"
+                sess_dir.mkdir(parents=True, exist_ok=True)
+                rp = sess_dir / f"rollout-2026-12-08T00-00-00-{tid}.jsonl"
+                rp.write_text(json.dumps({"timestamp": "2026-12-08T00:00:00Z", "ordinal": 0, "type": "session_meta", "payload": {"id": tid, "cwd": ws_str}}) + "\n", encoding="utf-8")
+
+                s5 = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                try:
+                    s5.execute(
+                        "CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT, created_at INTEGER, updated_at INTEGER, "
+                        "source TEXT, thread_source TEXT, model_provider TEXT, cwd TEXT, title TEXT, name TEXT, "
+                        "first_user_message TEXT, preview TEXT, tokens_used INTEGER, archived INTEGER, has_user_event INTEGER, "
+                        "originator TEXT, model TEXT, reasoning_effort TEXT, git_branch TEXT)"
+                    )
+                    s5.execute(
+                        "INSERT INTO threads VALUES (?, ?, 1733600000, 1733600010, 'vscode', 'user', 'openai', ?, 'Arch Demo', 'Arch Demo', 'Q1', 'Q1', 10, 0, 1, 'Codex Desktop', 'gpt-6.3-astra', 'persistent', 'main')",
+                        (tid, str(rp), ws_str),
+                    )
+                    s5.commit()
+                finally:
+                    s5.close()
+
+                ls_archived_flag = {"val": False}
+                update_calls: list[dict[str, Any]] = []
+
+                class _ArchLsHandler(http.server.BaseHTTPRequestHandler):
+                    def log_message(self, fmt: str, *args: Any) -> None:
+                        return
+
+                    def do_POST(self) -> None:
+                        n_b = int(self.headers.get("Content-Length") or "0")
+                        pay = json.loads(self.rfile.read(n_b).decode("utf-8")) if n_b > 0 else {}
+                        m_name = self.path.rsplit("/", 1)[-1]
+                        out: dict[str, Any] = {}
+                        if m_name == "ListConversations":
+                            out = {"conversations": [{"id": cid, "projectId": proj_id, "title": "Arch Demo", "annotations": {"title": "Arch Demo", "archived": ls_archived_flag["val"], "tags": ["codex-sync", f"codex:{tid}"]}}]}
+                        elif m_name == "UpdateConversation":
+                            update_calls.append(pay)
+                            ann = pay.get("annotations") or {}
+                            if "archived" in ann:
+                                ls_archived_flag["val"] = bool(ann["archived"])
+                        elif m_name == "GetConversation":
+                            out = {"conversation": {"id": cid, "projectId": proj_id, "annotations": {"archived": ls_archived_flag["val"]}}, "state": {"runState": "RUN_STATE_IDLE"}}
+                        raw = json.dumps(out).encode("utf-8")
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(raw)))
+                        self.end_headers()
+                        self.wfile.write(raw)
+
+                httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _ArchLsHandler)
+                ls_addr = f"127.0.0.1:{httpd.server_address[1]}"
+                ls_tok = "arch-ls-tok"
+                srv_th = threading.Thread(target=httpd.serve_forever, daemon=True)
+                srv_th.start()
+                os.environ["ANTIGRAVITY_LS_ADDRESS"] = ls_addr
+                os.environ["ANTIGRAVITY_CSRF_TOKEN"] = ls_tok
+                try:
+                    con = srv.init_bridge_db()
+                    try:
+                        with self.assertRaises(ValueError):
+                            srv.handle_tool_call_result("app_set_route_mode", {"action": "set", "mode": "invalid_mode", "agy_conversation_id": cid}, con)
+
+                        ws_norm = srv.normalize_path(ws_str)
+                        con.execute(
+                            "INSERT INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, title, seed_mode, lifecycle_state, synced_source_updated_at, created_at, updated_at) "
+                            "VALUES (?, ?, ?, ?, 'Arch Demo', 'silent', 'active', 1, 1, 1)",
+                            (tid, ws_norm, proj_id, cid),
+                        )
+                        srv.upsert_binding(con, ws_str, tid, cid, title="Arch Demo")
+                        con.commit()
+
+                        # Baseline observation (both active)
+                        srv._sync_session_lifecycle_unlocked(con, ws_str, ls_addr, ls_tok)
+
+                        # Edge 1: Archive on Codex side -> propagates to Antigravity UpdateConversation + hides from router panel
+                        s5_u = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                        try:
+                            s5_u.execute("UPDATE threads SET archived = 1, updated_at = updated_at + 10 WHERE id = ?", (tid,))
+                            s5_u.commit()
+                        finally:
+                            s5_u.close()
+                        srv._invalidate_codex_state_cache(tid)
+                        srv._WS_SYNC_SIG_CACHE.clear()
+
+                        res_a1 = srv._sync_session_lifecycle_unlocked(con, ws_str, ls_addr, ls_tok)
+                        self.assertGreaterEqual(int(res_a1.get("archived_count") or 0), 1)
+                        self.assertTrue(ls_archived_flag["val"])
+
+                        panel_arch = srv.build_router_panel_snapshot(con, cwd=ws_str)
+                        self.assertEqual([s for s in panel_arch["sessions"] if s["agy_conversation_id"] == cid], [])
+
+                        # Edge 2: Unarchive on Antigravity side -> calls codex_unarchive_thread
+                        ls_archived_flag["val"] = False
+                        unarch_calls: list[str] = []
+                        orig_unarch = srv.codex_unarchive_thread
+
+                        def _fake_unarch(utid: str) -> dict[str, Any]:
+                            unarch_calls.append(utid)
+                            srv._sqlite_update_thread_archived(utid, False)
+                            return {"ok": True}
+
+                        srv.codex_unarchive_thread = _fake_unarch
+                        try:
+                            srv._WS_SYNC_SIG_CACHE.clear()
+                            res_a2 = srv._sync_session_lifecycle_unlocked(con, ws_str, ls_addr, ls_tok)
+                            self.assertGreaterEqual(int(res_a2.get("unarchived_count") or 0), 1)
+                            self.assertEqual(unarch_calls, [tid])
+                        finally:
+                            srv.codex_unarchive_thread = orig_unarch
+                    finally:
+                        con.close()
+                finally:
+                    httpd.shutdown()
+                    httpd.server_close()
+                    srv_th.join(timeout=2.0)
+            finally:
+                self._restore_env(prev_env)
+
+    def test_pagination_completeness_guard_subagent_stop_hook_and_exec_isolation(self) -> None:
+        import http.server
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            srv, paths, prev_env = self._load_sandbox_srv("bridge_srv_v420_guards", Path(td))
+            try:
+                # 1. MCP isolation TOML fallback when tomllib is None (Python 3.10 compatibility)
+                paths["codex_home"].mkdir(parents=True, exist_ok=True)
+                (paths["codex_home"] / "config.toml").write_text(
+                    'model = "gpt-6.3-astra"\n[mcp_servers.alpha_srv]\ncommand = "x"\n[plugins.demo_plug]\nenabled = true\n',
+                    encoding="utf-8",
+                )
+                orig_toml = srv.tomllib
+                srv.tomllib = None
+                try:
+                    cmd_info = srv.build_codex_exec_command(["codex"], paths["workspace"], "", "read-only", Path(td) / "out.txt")
+                    cmd_list = cmd_info["cmd"]
+                    self.assertIn("mcp_servers.alpha_srv.enabled=false", cmd_list)
+                    self.assertIn("plugins.demo_plug.enabled=false", cmd_list)
+                finally:
+                    srv.tomllib = orig_toml
+
+                # 2. Subagent-aware Stop hook must NOT cancel active fork on normal parent yield
+                ws_dir = paths["workspace"] / "guard_ws"
+                ws_dir.mkdir(parents=True, exist_ok=True)
+                ws_str = str(ws_dir)
+                parent_cid = "44440420-1111-4222-8333-444444440420"
+                sub_cid = "55550420-1111-4222-8333-444444440420"
+                main_tid = "019e0420-4444-7111-8222-555555550420"
+                sum_c = sqlite3.connect(str(srv.AGY_SUMMARIES_DB), timeout=5.0)
+                try:
+                    srv._ensure_agy_summaries_db_schema(sum_c)
+                    sum_c.execute(
+                        "INSERT INTO conversation_summaries "
+                        "(conversation_id, title, workspace_uris, last_modified_time, step_count, status, not_fully_idle, parent_conversation_id, last_user_input_time) "
+                        "VALUES (?, 'Parent', ?, '2026-12-08T00:00:00Z', 4, 'CASCADE_RUN_STATUS_IDLE', 0, '', '2026-12-08T00:00:00Z')",
+                        (parent_cid, json.dumps([ws_dir.as_uri()])),
+                    )
+                    sum_c.execute(
+                        "INSERT INTO conversation_summaries "
+                        "(conversation_id, title, workspace_uris, last_modified_time, step_count, status, not_fully_idle, parent_conversation_id, last_user_input_time) "
+                        "VALUES (?, 'Subagent Running', ?, '2026-12-08T00:00:01Z', 2, 'CASCADE_RUN_STATUS_RUNNING', 1, ?, '2026-12-08T00:00:01Z')",
+                        (sub_cid, json.dumps([ws_dir.as_uri()]), parent_cid),
+                    )
+                    sum_c.execute("INSERT INTO conversation_parents VALUES (?, ?)", (sub_cid, parent_cid))
+                    sum_c.commit()
+                finally:
+                    sum_c.close()
+
+                con = srv.init_bridge_db()
+                try:
+                    srv.upsert_binding(con, ws_str, main_tid, parent_cid, title="Parent")
+                    srv._save_active_codex_fork(con, "019e0420-fork-7111-8222-555555550420", agy_id=parent_cid, main_tid=main_tid)
+                    interrupt_calls: list[str] = []
+                    orig_int = srv._interrupt_codex_execution_for_session
+                    srv._interrupt_codex_execution_for_session = lambda *a, **kw: interrupt_calls.append("called")
+                    try:
+                        srv.run_agy_hook(con, "stop", {"conversationId": parent_cid, "workspacePaths": [ws_str]})
+                        self.assertEqual(interrupt_calls, [])
+                        sig_row = con.execute("SELECT 1 FROM source_versions WHERE source_client = 'agy_cancel_signal'").fetchone()
+                        self.assertIsNone(sig_row)
+                    finally:
+                        srv._interrupt_codex_execution_for_session = orig_int
+
+                    # 3. Pagination truncation (`nextPageToken` loop -> ls_listing_complete=False) blocks false codex_delete_thread
+                    proj_id = "66660420-1111-4222-8333-444444440420"
+                    srv.AGY_PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
+                    (srv.AGY_PROJECTS_DIR / f"{proj_id}.json").write_text(
+                        json.dumps({"id": proj_id, "projectResources": {"resources": [{"folderUri": ws_dir.as_uri()}]}}),
+                        encoding="utf-8",
+                    )
+                    srv._invalidate_agy_state_cache(bump_ls=True)
+                    sess_dir = paths["codex_home"] / "sessions" / "2026" / "12" / "08"
+                    sess_dir.mkdir(parents=True, exist_ok=True)
+                    rp = sess_dir / f"rollout-2026-12-08T00-00-00-{main_tid}.jsonl"
+                    rp.write_text(json.dumps({"timestamp": "2026-12-08T00:00:00Z", "ordinal": 0, "type": "session_meta", "payload": {"id": main_tid, "cwd": ws_str}}) + "\n", encoding="utf-8")
+                    s5 = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                    try:
+                        s5.execute(
+                            "CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT, created_at INTEGER, updated_at INTEGER, "
+                            "source TEXT, thread_source TEXT, model_provider TEXT, cwd TEXT, title TEXT, name TEXT, "
+                            "first_user_message TEXT, preview TEXT, tokens_used INTEGER, archived INTEGER, has_user_event INTEGER, "
+                            "originator TEXT, model TEXT, reasoning_effort TEXT, git_branch TEXT)"
+                        )
+                        s5.execute(
+                            "INSERT INTO threads VALUES (?, ?, 1733600000, 1733600010, 'vscode', 'user', 'openai', ?, 'Parent', 'Parent', 'Q1', 'Q1', 10, 0, 1, 'Codex Desktop', 'gpt-6.3-astra', 'persistent', 'main')",
+                            (main_tid, str(rp), ws_str),
+                        )
+                        s5.commit()
+                    finally:
+                        s5.close()
+
+                    class _TruncPageHandler(http.server.BaseHTTPRequestHandler):
+                        def log_message(self, fmt: str, *args: Any) -> None:
+                            return
+
+                        def do_POST(self) -> None:
+                            n_b = int(self.headers.get("Content-Length") or "0")
+                            if n_b > 0:
+                                self.rfile.read(n_b)
+                            # Repeat same nextPageToken -> truncated incomplete listing!
+                            raw = json.dumps({"conversations": [], "nextPageToken": "loop-page-token"}).encode("utf-8")
+                            self.send_response(200)
+                            self.send_header("Content-Type", "application/json")
+                            self.send_header("Content-Length", str(len(raw)))
+                            self.end_headers()
+                            self.wfile.write(raw)
+
+                    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _TruncPageHandler)
+                    ls_addr = f"127.0.0.1:{httpd.server_address[1]}"
+                    srv_th = threading.Thread(target=httpd.serve_forever, daemon=True)
+                    srv_th.start()
+                    os.environ["ANTIGRAVITY_LS_ADDRESS"] = ls_addr
+                    os.environ["ANTIGRAVITY_CSRF_TOKEN"] = "trunc-tok"
+                    del_calls: list[str] = []
+                    orig_del = srv.codex_delete_thread
+                    srv.codex_delete_thread = lambda dtid: (del_calls.append(dtid), {"ok": True})[1]
+                    try:
+                        con.execute(
+                            "INSERT INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, title, seed_mode, lifecycle_state, synced_source_updated_at, created_at, updated_at) "
+                            "VALUES (?, ?, ?, ?, 'Parent', 'silent', 'active', 1, 1, 1)",
+                            (main_tid, srv.normalize_path(ws_str), proj_id, parent_cid),
+                        )
+                        con.commit()
+                        res_pg = srv._sync_session_lifecycle_unlocked(con, ws_str, ls_addr, "trunc-tok")
+                        self.assertTrue(res_pg.get("pending_ls_sync"))
+                        self.assertEqual(del_calls, [], "Truncated pagination MUST NEVER call codex_delete_thread!")
+                    finally:
+                        srv.codex_delete_thread = orig_del
+                        httpd.shutdown()
+                        httpd.server_close()
+                        srv_th.join(timeout=2.0)
+
+                    # 4. rollout_segment_cache cap <= 48 rows via prune_bridge_storage
+                    con.execute("DELETE FROM rollout_segment_cache")
+                    for idx_c in range(60):
+                        con.execute(
+                            "INSERT INTO rollout_segment_cache (thread_id, segment_name, segment_path, mtime_ns, file_size, events_json, commands_json, has_split_commands, updated_at) "
+                            "VALUES (?, ?, '', 10, 10, '[]', '[]', 1, ?)",
+                            (main_tid, f"seg_{idx_c:03d}.jsonl", srv.now_ts() + idx_c),
+                        )
+                    con.commit()
+                    srv.prune_bridge_storage(con, vacuum=False)
+                    rem_seg = con.execute("SELECT COUNT(*) FROM rollout_segment_cache").fetchone()[0]
+                    self.assertLessEqual(rem_seg, 48)
+                finally:
+                    con.close()
+
+                # 5. Future DB schema downgrade refusal (user_version = 999 > 420)
+                con_fut = sqlite3.connect(str(srv.BRIDGE_DB), timeout=5.0)
+                try:
+                    con_fut.execute("PRAGMA user_version = 999")
+                    con_fut.commit()
+                finally:
+                    con_fut.close()
+                with self.assertRaises(RuntimeError):
+                    srv.init_bridge_db()
+            finally:
+                self._restore_env(prev_env)
+
+    def test_round2_annotations_zstd_segment_hash_and_205_threads(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            root = Path(td)
+            srv, paths, prev_env = self._load_sandbox_srv("bridge_srv_v420_r2_1", root)
+            ws_dir = paths["workspace"]
+            ws_str = str(ws_dir)
+            try:
+                # 1. Fence-aware annotation parser preserves code blocks & still strips real wrappers
+                md_msg = (
+                    "Please inspect this snippet:\n"
+                    "```markdown\n"
+                    "# Response annotations:\n"
+                    "<response-annotations>\n"
+                    "\"foo\" => keep me\n"
+                    "</response-annotations>\n"
+                    "```\n"
+                    "Done."
+                )
+                self.assertEqual(srv._extract_codex_user_request_text(md_msg), md_msg.strip())
+
+                wrapped = (
+                    "# Response annotations:\n"
+                    "<response-annotations>\n"
+                    "\"alpha\" => fix X\n"
+                    "</response-annotations>\n\n"
+                    "## My request:\n"
+                    "```xml\n</response-annotations>\n```\nActual body"
+                )
+                self.assertEqual(
+                    srv._extract_codex_user_request_text(wrapped),
+                    "```xml\n</response-annotations>\n```\nActual body",
+                )
+
+                # 2. prefix_hash invalidation + strict zstd fail-closed ingest guard
+                con = srv.init_bridge_db()
+                try:
+                    proj_id = "77770420-0000-4111-8222-333333330420"
+                    for d_p in (srv.AGY_CONVERSATIONS_DIR, srv.AGY_BRAIN_DIR, srv.AGY_ANNOTATIONS_DIR, srv.AGY_PROJECTS_DIR):
+                        d_p.mkdir(parents=True, exist_ok=True)
+                    (srv.AGY_PROJECTS_DIR / f"{proj_id}.json").write_text(
+                        json.dumps({"id": proj_id, "projectResources": {"resources": [{"folderUri": ws_dir.as_uri()}]}}),
+                        encoding="utf-8",
+                    )
+                    tid = "019e0420-dddd-7111-8222-333333330420"
+                    sess_dir = paths["codex_home"] / "sessions" / "2026" / "12" / "10"
+                    sess_dir.mkdir(parents=True, exist_ok=True)
+                    seg1 = sess_dir / f"rollout-2026-12-10T00-00-00-{tid}.jsonl"
+                    line1 = json.dumps(
+                        {
+                            "timestamp": "2026-12-10T00:00:01Z",
+                            "ordinal": 0,
+                            "type": "event_msg",
+                            "payload": {"type": "user_message", "message": "OLD_PREFIX_TURN"},
+                        }
+                    ) + "\n"
+                    seg1.write_text(line1, encoding="utf-8")
+                    evs1 = srv._get_segment_events_cached(seg1, tid, con, strict=True)
+                    self.assertEqual([e["text"] for e in evs1 if e.get("pt") == "user_message"], ["OLD_PREFIX_TURN"])
+
+                    # Replace file with a longer one having a DIFFERENT prefix
+                    line2 = (
+                        json.dumps(
+                            {
+                                "timestamp": "2026-12-10T00:00:02Z",
+                                "ordinal": 0,
+                                "type": "event_msg",
+                                "payload": {"type": "user_message", "message": "REPLACED_PREFIX_TURN_LONGER_PAYLOAD_HERE"},
+                            }
+                        )
+                        + "\n"
+                        + json.dumps(
+                            {
+                                "timestamp": "2026-12-10T00:00:03Z",
+                                "ordinal": 1,
+                                "type": "event_msg",
+                                "payload": {"type": "agent_message", "message": "NEW_REPLY"},
+                            }
+                        )
+                        + "\n"
+                    )
+                    seg1.write_text(line2, encoding="utf-8")
+                    srv._SEGMENT_EVENTS_MEM_CACHE.clear()
+                    evs2 = srv._get_segment_events_cached(seg1, tid, con, strict=True)
+                    self.assertEqual(
+                        [e["text"] for e in evs2 if e.get("pt") == "user_message"],
+                        ["REPLACED_PREFIX_TURN_LONGER_PAYLOAD_HERE"],
+                    )
+
+                    # Fail-closed .zst unreadable segment blocks ingest_codex_thread_turns source_versions advance
+                    zseg = sess_dir / f"rollout-2026-12-10T00-01-00-{tid}.jsonl.zst"
+                    zseg.write_bytes(b"not-valid-zstd-frames")
+                    orig_zstd = srv._has_zstd_support
+                    srv._has_zstd_support = lambda: False
+                    try:
+                        ing_bad = srv.ingest_codex_thread_turns(con, tid, ws_str, force=True, export_transcript=False)
+                        self.assertTrue(ing_bad.get("incomplete_rollout"))
+                        sv_bad = con.execute(
+                            "SELECT 1 FROM source_versions WHERE source_client = 'codex' AND session_id = ?",
+                            (tid,),
+                        ).fetchone()
+                        self.assertIsNone(sv_bad)
+                    finally:
+                        srv._has_zstd_support = orig_zstd
+                        zseg.unlink(missing_ok=True)
+                    srv._ROLLOUT_SEGMENTS_MEM_CACHE.clear()
+
+                    # 3. list_codex_threads_data(limit=0) returns >200 threads & sync_workspace_to_agy keeps >50 mirrors
+                    s5 = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                    try:
+                        s5.execute(
+                            "CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, rollout_path TEXT, created_at INTEGER, updated_at INTEGER, "
+                            "source TEXT, thread_source TEXT, model_provider TEXT, cwd TEXT, title TEXT, name TEXT, "
+                            "first_user_message TEXT, preview TEXT, tokens_used INTEGER, archived INTEGER, has_user_event INTEGER, "
+                            "originator TEXT, model TEXT, reasoning_effort TEXT, git_branch TEXT)"
+                        )
+                        rows_ins = []
+                        rp_205: list[str] = []
+                        for i in range(205):
+                            t_i = f"019e0420-{i:04x}-7111-8222-333333330420"
+                            rp_i = sess_dir / f"rollout-2026-12-10T00-05-{i:02d}-{t_i}.jsonl"
+                            if i < 55:
+                                rp_i.write_text(
+                                    json.dumps({"timestamp": "2026-12-10T00:05:00Z", "ordinal": 0, "type": "session_meta", "payload": {"id": t_i, "cwd": ws_str}})
+                                    + "\n"
+                                    + json.dumps({"timestamp": "2026-12-10T00:05:01Z", "ordinal": 1, "type": "event_msg", "payload": {"type": "user_message", "message": f"Q{i}"}})
+                                    + "\n"
+                                    + json.dumps({"timestamp": "2026-12-10T00:05:02Z", "ordinal": 2, "type": "event_msg", "payload": {"type": "agent_message", "message": f"A{i}"}})
+                                    + "\n",
+                                    encoding="utf-8",
+                                )
+                            else:
+                                rp_i.write_text(
+                                    json.dumps({"timestamp": "2026-12-10T00:05:00Z", "ordinal": 0, "type": "event_msg", "payload": {"type": "user_message", "message": f"Q{i}"}})
+                                    + "\n",
+                                    encoding="utf-8",
+                                )
+                            rp_205.append(t_i)
+                            rows_ins.append(
+                                (t_i, str(rp_i), 1733700000 + i, 1733700000 + i, "vscode", "user", "openai", ws_str, f"T{i}", f"T{i}", f"Q{i}", f"Q{i}", 10, 0, 1, "Codex Desktop", "gpt-6.3-astra", "medium", "main")
+                            )
+                        s5.executemany(
+                            "INSERT OR REPLACE INTO threads VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            rows_ins,
+                        )
+                        s5.commit()
+                    finally:
+                        s5.close()
+
+                    listed_all = srv.list_codex_threads_data(cwd=ws_str, limit=0)
+                    self.assertEqual(listed_all["count"], 205)
+
+                    import http.server
+                    proj_id = srv.resolve_agy_project_id(ws_str)
+                    self.assertEqual(proj_id, "77770420-0000-4111-8222-333333330420")
+                    created_ls_cids: list[str] = []
+
+                    class _FiftyLsHandler(http.server.BaseHTTPRequestHandler):
+                        def log_message(self, fmt: str, *args: Any) -> None:
+                            return
+
+                        def do_POST(self) -> None:
+                            n_b = int(self.headers.get("Content-Length") or "0")
+                            pay = json.loads(self.rfile.read(n_b).decode("utf-8")) if n_b > 0 else {}
+                            m = self.path.rsplit("/", 1)[-1]
+                            out: dict[str, Any] = {}
+                            if m == "ListConversations":
+                                out = {"conversations": [{"id": c, "projectId": proj_id, "annotations": {"tags": ["codex-sync"]}} for c in created_ls_cids]}
+                            elif m == "CreateConversation":
+                                new_c = f"77770420-{len(created_ls_cids):04x}-4111-8222-333333330420"
+                                created_ls_cids.append(new_c)
+                                out = {"conversation": {"id": new_c, "projectId": proj_id}}
+                            raw = json.dumps(out).encode("utf-8")
+                            self.send_response(200)
+                            self.send_header("Content-Type", "application/json")
+                            self.send_header("Content-Length", str(len(raw)))
+                            self.end_headers()
+                            self.wfile.write(raw)
+
+                    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _FiftyLsHandler)
+                    ls_addr = f"127.0.0.1:{httpd.server_address[1]}"
+                    srv_th = threading.Thread(target=httpd.serve_forever, daemon=True)
+                    srv_th.start()
+                    os.environ["ANTIGRAVITY_LS_ADDRESS"] = ls_addr
+                    os.environ["ANTIGRAVITY_CSRF_TOKEN"] = "tok-205"
+                    try:
+                        # Materialize with prune_stale=True when >=55 threads are active -> none pruned!
+                        mat_res = srv.sync_workspace_to_agy(con, ws_str, ls_addr, "tok-205", prune_stale=True, wait_idle=False)
+                        self.assertGreaterEqual(mat_res["created_count"], 55)
+                        self.assertEqual(mat_res["archived_stale_mirrors_count"], 0)
+                        mir_cnt = con.execute("SELECT COUNT(*) FROM agy_mirrors").fetchone()[0]
+                        self.assertGreaterEqual(mir_cnt, 55)
+                    finally:
+                        httpd.shutdown()
+                        httpd.server_close()
+                        srv_th.join(timeout=2.0)
+                finally:
+                    con.close()
+            finally:
+                self._restore_env(prev_env)
+
+    def test_round2_lifecycle_404_distinction_archive_retry_and_concurrent_merge(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            root = Path(td)
+            srv, paths, prev_env = self._load_sandbox_srv("bridge_srv_v420_r2_2", root)
+            ws_dir = paths["workspace"]
+            ws_str = str(ws_dir)
+            try:
+                con = srv.init_bridge_db()
+                try:
+                    proj_id = "88880420-0000-4111-8222-333333330420"
+                    for d_p in (srv.AGY_CONVERSATIONS_DIR, srv.AGY_BRAIN_DIR, srv.AGY_ANNOTATIONS_DIR, srv.AGY_PROJECTS_DIR):
+                        d_p.mkdir(parents=True, exist_ok=True)
+                    (srv.AGY_PROJECTS_DIR / f"{proj_id}.json").write_text(
+                        json.dumps({"id": proj_id, "projectResources": {"resources": [{"folderUri": ws_dir.as_uri()}]}}),
+                        encoding="utf-8",
+                    )
+                    self.assertEqual(srv.resolve_agy_project_id(ws_str), proj_id)
+                    tid = "019e0420-eeee-7111-8222-333333330420"
+                    cid = "88880420-1111-4222-8333-444444440420"
+                    sess_dir = paths["codex_home"] / "sessions" / "2026" / "12" / "11"
+                    sess_dir.mkdir(parents=True, exist_ok=True)
+                    rp = sess_dir / f"rollout-2026-12-11T00-00-00-{tid}.jsonl"
+                    rp.write_text(json.dumps({"timestamp": "2026-12-11T00:00:00Z", "ordinal": 0, "type": "session_meta", "payload": {"id": tid, "cwd": ws_str}}) + "\n", encoding="utf-8")
+                    s5 = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                    try:
+                        s5.execute(
+                            "CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT, created_at INTEGER, updated_at INTEGER, "
+                            "source TEXT, thread_source TEXT, model_provider TEXT, cwd TEXT, title TEXT, name TEXT, "
+                            "first_user_message TEXT, preview TEXT, tokens_used INTEGER, archived INTEGER, has_user_event INTEGER, "
+                            "originator TEXT, model TEXT, reasoning_effort TEXT, git_branch TEXT)"
+                        )
+                        s5.execute(
+                            "INSERT INTO threads VALUES (?, ?, 1733800000, 1733800010, 'vscode', 'user', 'openai', ?, 'Sync404', 'Sync404', 'Q', 'Q', 10, 0, 1, 'Codex Desktop', 'gpt-6.3-astra', 'medium', 'main')",
+                            (tid, str(rp), ws_str),
+                        )
+                        s5.commit()
+                    finally:
+                        s5.close()
+
+                    import http.server
+                    ls_state = {
+                        "get_mode": "empty_dict",  # empty_dict -> html_404 -> connect_not_found
+                        "in_list": False,
+                        "fail_archive": True,
+                        "a_arch": False,
+                    }
+
+                    class _EdgeLsHandler(http.server.BaseHTTPRequestHandler):
+                        def log_message(self, fmt: str, *args: Any) -> None:
+                            return
+
+                        def do_POST(self) -> None:
+                            n_b = int(self.headers.get("Content-Length") or "0")
+                            pay = json.loads(self.rfile.read(n_b).decode("utf-8")) if n_b > 0 else {}
+                            m = self.path.rsplit("/", 1)[-1]
+                            if m == "GetConversation":
+                                gm = ls_state["get_mode"]
+                                if gm == "empty_dict":
+                                    raw = b"{}"
+                                    code = 200
+                                elif gm == "html_404":
+                                    raw = b"<html><body>404 Page Not Found</body></html>"
+                                    code = 404
+                                elif gm == "connect_not_found":
+                                    raw = json.dumps({"code": "not_found", "message": "conversation missing"}).encode("utf-8")
+                                    code = 404
+                                else:
+                                    raw = json.dumps({"conversation": {"id": cid, "projectId": proj_id, "annotations": {"archived": ls_state["a_arch"]}}, "state": {"runState": "RUN_STATE_IDLE"}}).encode("utf-8")
+                                    code = 200
+                            elif m == "ListConversations":
+                                convs = (
+                                    [{"id": cid, "projectId": proj_id, "title": "Sync404", "annotations": {"title": "Sync404", "archived": ls_state["a_arch"], "tags": ["codex-sync", f"codex:{tid}"]}}]
+                                    if ls_state["in_list"]
+                                    else []
+                                )
+                                raw = json.dumps({"conversations": convs}).encode("utf-8")
+                                code = 200
+                            elif m == "UpdateConversation":
+                                if ls_state["fail_archive"]:
+                                    raw = json.dumps({"error": "transient failure"}).encode("utf-8")
+                                    code = 500
+                                else:
+                                    ann = pay.get("annotations") or {}
+                                    if "archived" in ann:
+                                        ls_state["a_arch"] = bool(ann["archived"])
+                                    raw = b"{}"
+                                    code = 200
+                            else:
+                                raw = b"{}"
+                                code = 200
+                            self.send_response(code)
+                            self.send_header("Content-Type", "application/json")
+                            self.send_header("Content-Length", str(len(raw)))
+                            self.end_headers()
+                            self.wfile.write(raw)
+
+                    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _EdgeLsHandler)
+                    ls_addr = f"127.0.0.1:{httpd.server_address[1]}"
+                    srv_th = threading.Thread(target=httpd.serve_forever, daemon=True)
+                    srv_th.start()
+                    os.environ["ANTIGRAVITY_LS_ADDRESS"] = ls_addr
+                    os.environ["ANTIGRAVITY_CSRF_TOKEN"] = "tok-404"
+                    del_calls: list[str] = []
+                    orig_del = srv.codex_delete_thread
+                    srv.codex_delete_thread = lambda dtid: (del_calls.append(dtid), {"ok": True})[1]
+                    try:
+                        con.execute(
+                            "INSERT INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, title, seed_mode, lifecycle_state, synced_source_updated_at, created_at, updated_at) "
+                            "VALUES (?, ?, ?, ?, 'Sync404', 'silent', 'active', 1, 1, 1)",
+                            (tid, srv.normalize_path(ws_str), proj_id, cid),
+                        )
+                        con.commit()
+
+                        # 1. `{}` and HTML 404 MUST NOT delete Codex thread
+                        r_empty = srv._sync_session_lifecycle_unlocked(con, ws_str, ls_addr, "tok-404")
+                        self.assertTrue(r_empty.get("pending_ls_sync"))
+                        self.assertEqual(del_calls, [])
+
+                        ls_state["get_mode"] = "html_404"
+                        r_html = srv._sync_session_lifecycle_unlocked(con, ws_str, ls_addr, "tok-404")
+                        self.assertTrue(r_html.get("pending_ls_sync"))
+                        self.assertEqual(del_calls, [])
+
+                        # 2. Failed UpdateConversation(archived=True) defers marker & retries cleanly on recovery
+                        ls_state["in_list"] = True
+                        ls_state["get_mode"] = "ok"
+                        s5_w = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                        s5_w.execute("UPDATE threads SET archived = 1 WHERE id = ?", (tid,))
+                        s5_w.commit()
+                        s5_w.close()
+
+                        r_arch_fail = srv._sync_session_lifecycle_unlocked(con, ws_str, ls_addr, "tok-404")
+                        self.assertTrue(r_arch_fail.get("pending_ls_sync"))
+                        self.assertEqual(
+                            con.execute("SELECT COUNT(*) FROM source_versions WHERE source_client = 'mirror_archive_state'").fetchone()[0],
+                            0,
+                        )
+
+                        ls_state["fail_archive"] = False
+                        r_arch_ok = srv._sync_session_lifecycle_unlocked(con, ws_str, ls_addr, "tok-404")
+                        self.assertEqual(r_arch_ok["archived_count"], 1)
+                        self.assertTrue(ls_state["a_arch"])
+
+                        # 3. Connect JSON `{"code": "not_found"}` DOES trigger agy_deleted_to_codex
+                        ls_state["in_list"] = False
+                        ls_state["get_mode"] = "connect_not_found"
+                        r_cnf = srv._sync_session_lifecycle_unlocked(con, ws_str, ls_addr, "tok-404")
+                        self.assertEqual(r_cnf["deleted_count"], 1)
+                        self.assertEqual(del_calls, [tid])
+                    finally:
+                        srv.codex_delete_thread = orig_del
+                        httpd.shutdown()
+                        httpd.server_close()
+                        srv_th.join(timeout=2.0)
+                finally:
+                    con.close()
+            finally:
+                self._restore_env(prev_env)
+
+    def test_round2_fork_downgrade_deadline_isolation_queue_turn_and_installer_guards(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            root = Path(td)
+            srv, paths, prev_env = self._load_sandbox_srv("bridge_srv_v420_r2_3", root)
+            env = dict(os.environ)
+            ws_dir = paths["workspace"]
+            ws_str = str(ws_dir)
+            codex_home = paths["codex_home"]
+            codex_home.mkdir(parents=True, exist_ok=True)
+            try:
+                # 1. Python 3.10 TOML regex fallback handles inline `# comment` on [mcp_servers.alpha]
+                (codex_home / "config.toml").write_text(
+                    '[mcp_servers.alpha] # keep server disabled in fork\ncommand = "node"\n[plugins.beta] # inline comment\n',
+                    encoding="utf-8",
+                )
+                orig_tomllib = srv.tomllib
+                srv.tomllib = None
+                try:
+                    iso = srv._codex_app_server_isolation_flags()
+                    self.assertIn("mcp_servers.alpha.enabled=false", iso)
+                    self.assertIn("plugins.beta.enabled=false", iso)
+                finally:
+                    srv.tomllib = orig_tomllib
+
+                con = srv.init_bridge_db()
+                try:
+                    # 2. Bare __AWAIT__ with NO live fork MUST NOT be intercepted into not_found
+                    self.assertIsNone(
+                        srv._maybe_intercept_codex_mutation_via_fork(
+                            "codex_run", {"cwd": ws_str, "prompt": "__AWAIT__", "agy_conversation_id": "99990420-1111-4222-8333-444444440420"}, con
+                        )
+                    )
+
+                    # 3. codex_fork_run honors backend turn/start downgrade effort & single-call deadline
+                    orig_start, orig_rpc, orig_wait, orig_close = (
+                        srv._CodexForkSession.start,
+                        srv._CodexForkSession.rpc,
+                        srv._CodexForkSession.wait_turn,
+                        srv._CodexForkSession.close,
+                    )
+                    srv._CodexForkSession.start = lambda self_s: None
+
+                    def _fake_rpc_down(self_s: Any, method: str, params: dict[str, Any] | None = None, timeout: float = 45.0) -> dict[str, Any]:
+                        if method in ("thread/fork", "thread/start"):
+                            return {"thread": {"id": "ephemeral-down-1", "ephemeral": True, "path": None}, "model": "gpt-6.3-astra"}
+                        if method == "turn/start":
+                            return {"turn": {"id": "t-down-1", "effort": "high"}, "model": "gpt-6.3-astra", "reasoningEffort": "high"}
+                        return {}
+
+                    srv._CodexForkSession.rpc = _fake_rpc_down
+                    srv._CodexForkSession.wait_turn = lambda self_s, ts, cancel_check_fn=None: (
+                        self_s.agent_messages.append("DOWNGRADED_OK"),
+                        setattr(self_s, "status", "completed"),
+                        "completed",
+                    )[2]
+                    srv._CodexForkSession.close = lambda self_s, fast=False: None
+                    try:
+                        res_d = srv.codex_fork_run(
+                            con,
+                            cwd=ws_str,
+                            prompt="downgrade test",
+                            agy_conversation_id="aaaa0420-1111-4222-8333-444444440420",
+                            model="GPT-6.3 Astra",
+                            reasoning_effort="Persistent",
+                            timeout_seconds=12,
+                        )
+                        self.assertEqual(res_d["resolved_effort"], "high")
+                    finally:
+                        srv._CodexForkSession.start = orig_start
+                        srv._CodexForkSession.rpc = orig_rpc
+                        srv._CodexForkSession.wait_turn = orig_wait
+                        srv._CodexForkSession.close = orig_close
+
+                    # 4. Busy queue turn attribution: turn_A completion ignored, captures turn_B reply
+                    tid_q = "019e0420-ffff-7111-8222-333333330420"
+                    q_dir = paths["codex_home"] / "sessions" / "2026" / "12" / "12"
+                    q_dir.mkdir(parents=True, exist_ok=True)
+                    q_rollout = q_dir / f"rollout-2026-12-12T00-00-00-{tid_q}.jsonl"
+                    q_rollout.write_text(
+                        json.dumps({"timestamp": "2026-12-12T00:00:00Z", "ordinal": 0, "type": "session_meta", "payload": {"id": tid_q, "cwd": ws_str}})
+                        + "\n"
+                        + json.dumps({"timestamp": "2026-12-12T00:00:01Z", "ordinal": 1, "type": "event_msg", "payload": {"type": "task_started", "turn_id": "turn-A"}})
+                        + "\n",
+                        encoding="utf-8",
+                    )
+
+                    fake_codex_q = root / "fake_codex_q.py"
+                    fake_codex_q.write_text(
+                        "import sys\n"
+                        "sys.exit(0)\n",
+                        encoding="utf-8",
+                    )
+
+                    def _append_turns_bg() -> None:
+                        time.sleep(0.15)
+                        with q_rollout.open("a", encoding="utf-8") as fh:
+                            fh.write(json.dumps({"timestamp": "2026-12-12T00:00:02Z", "ordinal": 2, "type": "event_msg", "payload": {"type": "agent_message", "message": "OLD_TURN_A_REPLY"}}) + "\n")
+                            fh.write(json.dumps({"timestamp": "2026-12-12T00:00:03Z", "ordinal": 3, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "turn-A", "last_agent_message": "OLD_TURN_A_REPLY"}}) + "\n")
+                        time.sleep(0.20)
+                        with q_rollout.open("a", encoding="utf-8") as fh:
+                            fh.write(json.dumps({"timestamp": "2026-12-12T00:00:04Z", "ordinal": 4, "type": "event_msg", "payload": {"type": "task_started", "turn_id": "turn-B"}}) + "\n")
+                            fh.write(json.dumps({"timestamp": "2026-12-12T00:00:05Z", "ordinal": 5, "type": "event_msg", "payload": {"type": "agent_message", "message": "NEW_TURN_B_REPLY"}}) + "\n")
+                            fh.write(json.dumps({"timestamp": "2026-12-12T00:00:06Z", "ordinal": 6, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "turn-B", "last_agent_message": "NEW_TURN_B_REPLY"}}) + "\n")
+
+                    bg_th = threading.Thread(target=_append_turns_bg, daemon=True)
+                    bg_th.start()
+                    q_res = srv._run_via_codex_queue_and_tail_rollout(
+                        [sys.executable, "-B", str(fake_codex_q)],
+                        ws_dir,
+                        tid_q,
+                        "prompt B",
+                        timeout_s=10,
+                        emit_fn=lambda *_a: None,
+                        elapsed_fn=lambda: "0.0s",
+                        bridge_con=con,
+                    )
+                    bg_th.join(timeout=2.0)
+                    self.assertTrue(q_res["ok"])
+                    self.assertEqual(q_res["final_reply"], "NEW_TURN_B_REPLY")
+                finally:
+                    con.close()
+
+                # 5. install.py pre-validation order & broken binary doctor check
+                (codex_home / "config.toml").write_text(
+                    '[mcp_servers.codex-agy-bridge]\ncommand = "node"\nargs = ["x"]\n',
+                    encoding="utf-8",
+                )
+                unowned_dir = root / "not_a_plugin"
+                unowned_dir.mkdir(parents=True, exist_ok=True)
+                (unowned_dir / "keep.txt").write_text("do not touch", encoding="utf-8")
+                cp_unowned = subprocess.run(
+                    [sys.executable, "-B", str(INSTALL_PY), "--uninstall", "--target-dir", str(unowned_dir)],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    env=env,
+                    timeout=15,
+                )
+                self.assertNotEqual(cp_unowned.returncode, 0)
+                self.assertIn("codex-agy-bridge", (codex_home / "config.toml").read_text(encoding="utf-8"))
+
+                # --purge-data refuses unowned data dir
+                unowned_data = root / "arbitrary_data_dir"
+                unowned_data.mkdir(parents=True, exist_ok=True)
+                (unowned_data / "important.txt").write_text("keep", encoding="utf-8")
+                env_purge = dict(env)
+                env_purge["CODEX_AGY_DATA_DIR"] = str(unowned_data)
+                cp_purge = subprocess.run(
+                    [sys.executable, "-B", str(INSTALL_PY), "--uninstall", "--purge-data", "--target-dir", str(root / "missing_plugin_dir")],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    env=env_purge,
+                    timeout=15,
+                )
+                self.assertNotEqual(cp_purge.returncode, 0)
+                self.assertTrue((unowned_data / "important.txt").exists())
+
+                # --doctor reports codex_cli.ok=False when CODEX_CLI_PATH returns exit code 1
+                bad_codex_cmd = root / ("bad_codex.cmd" if os.name == "nt" else "bad_codex.sh")
+                bad_codex_cmd.write_text("@echo off\r\nexit /b 1\r\n" if os.name == "nt" else "#!/bin/sh\nexit 1\n", encoding="utf-8")
+                if os.name != "nt":
+                    bad_codex_cmd.chmod(0o755)
+                env_doc = dict(env)
+                env_doc["CODEX_CLI_PATH"] = str(bad_codex_cmd)
+                cp_doc_bad = subprocess.run(
+                    [sys.executable, "-B", str(INSTALL_PY), "--doctor"],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    env=env_doc,
+                    timeout=15,
+                )
+                doc_bad_json = json.loads(cp_doc_bad.stdout)
+                self.assertFalse(doc_bad_json["checks"]["codex_cli"]["ok"])
+                self.assertFalse(doc_bad_json["ok"])
+            finally:
+                self._restore_env(prev_env)
+
+    def test_round3_all_p0_p1_release_gate_regressions(self) -> None:
+        import http.server
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            root = Path(td)
+            srv, paths, prev_env = self._load_sandbox_srv("bridge_srv_v420_r3_gate", root)
+            env = dict(os.environ)
+            ws_dir = paths["workspace"]
+            ws_str = str(ws_dir)
+            try:
+                # --- 4. Mixed-purpose data dir MUST NOT get stamped or purged ---
+                mixed_dir = root / "mixed_user_data"
+                mixed_dir.mkdir(parents=True, exist_ok=True)
+                keep_note = mixed_dir / "keep_user_note.txt"
+                keep_note.write_text("USER_PERSONAL_NOTES", encoding="utf-8")
+                os.environ["CODEX_AGY_DATA_DIR"] = str(mixed_dir)
+                srv._sync_runtime_paths_from_env()
+                con_mix = srv.init_bridge_db()
+                con_mix.close()
+                self.assertFalse((mixed_dir / ".bridge_data_owner.json").exists())
+                # Even if an old/forged owner marker existed, --purge-data MUST refuse mixed-purpose dir
+                (mixed_dir / ".bridge_data_owner.json").write_text('{"plugin":"codex-agy-bridge"}\n', encoding="utf-8")
+                env_mix = {**env, "CODEX_AGY_DATA_DIR": str(mixed_dir)}
+                cp_mix_purge = subprocess.run(
+                    [sys.executable, "-B", str(INSTALL_PY), "--uninstall", "--purge-data", "--target-dir", str(root / "no_plugin_dir")],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    env=env_mix,
+                    timeout=15,
+                )
+                self.assertNotEqual(cp_mix_purge.returncode, 0)
+                self.assertTrue(keep_note.exists())
+                self.assertEqual(keep_note.read_text(encoding="utf-8"), "USER_PERSONAL_NOTES")
+
+                # Restore sandbox data_dir for remaining assertions
+                os.environ["CODEX_AGY_DATA_DIR"] = str(paths["data_dir"])
+                srv._sync_runtime_paths_from_env()
+                con = srv.init_bridge_db()
+                try:
+                    proj_id = "99990420-0000-4111-8222-333333330420"
+                    for d_p in (srv.AGY_CONVERSATIONS_DIR, srv.AGY_BRAIN_DIR, srv.AGY_ANNOTATIONS_DIR, srv.AGY_PROJECTS_DIR):
+                        d_p.mkdir(parents=True, exist_ok=True)
+                    (srv.AGY_PROJECTS_DIR / f"{proj_id}.json").write_text(
+                        json.dumps({"id": proj_id, "projectResources": {"resources": [{"folderUri": ws_dir.as_uri()}]}}),
+                        encoding="utf-8",
+                    )
+
+                    # --- 3. _confirm_agy_conv_not_found requires BOTH HTTP 404 AND {"code":"not_found"} ---
+                    http_case = {"code": 403, "body": {"code": "not_found"}}
+
+                    class _ErrCodeHandler(http.server.BaseHTTPRequestHandler):
+                        def log_message(self, fmt: str, *args: Any) -> None:
+                            return
+
+                        def do_POST(self) -> None:
+                            n_b = int(self.headers.get("Content-Length") or "0")
+                            if n_b > 0:
+                                self.rfile.read(n_b)
+                            raw = json.dumps(http_case["body"]).encode("utf-8")
+                            self.send_response(int(http_case["code"]))
+                            self.send_header("Content-Type", "application/json")
+                            self.send_header("Content-Length", str(len(raw)))
+                            self.end_headers()
+                            self.wfile.write(raw)
+
+                    httpd_e = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _ErrCodeHandler)
+                    ls_e = f"127.0.0.1:{httpd_e.server_address[1]}"
+                    th_e = threading.Thread(target=httpd_e.serve_forever, daemon=True)
+                    th_e.start()
+                    try:
+                        for scode in (403, 500, 503):
+                            http_case["code"] = scode
+                            self.assertEqual(srv._confirm_agy_conv_not_found("c-err", ls_e, "t"), (False, None))
+                        http_case["code"] = 404
+                        self.assertEqual(srv._confirm_agy_conv_not_found("c-err", ls_e, "t"), (True, None))
+                    finally:
+                        httpd_e.shutdown()
+                        httpd_e.server_close()
+                        th_e.join(timeout=2.0)
+
+                    # --- 1 & 2. sync_workspace_to_agy zero DeleteConversation + archived binding + incomplete page guard ---
+                    sess_dir = paths["codex_home"] / "sessions" / "2026" / "12" / "14"
+                    sess_dir.mkdir(parents=True, exist_ok=True)
+                    t_act = "019e0420-a111-7111-8222-333333330420"
+                    t_arch = "019e0420-a222-7111-8222-333333330420"
+                    t_gone = "019e0420-a333-7111-8222-333333330420"
+                    c_act = "aaa10420-1111-4222-8333-444444440420"
+                    c_arch = "aaa20420-1111-4222-8333-444444440420"
+                    c_gone = "aaa30420-1111-4222-8333-444444440420"
+                    for tid_x, ttl_x in ((t_act, "ActiveKeep"), (t_arch, "ArchKeep")):
+                        rp_x = sess_dir / f"rollout-2026-12-14T00-00-00-{tid_x}.jsonl"
+                        rp_x.write_text(
+                            json.dumps({"timestamp": "2026-12-14T00:00:00Z", "ordinal": 0, "type": "session_meta", "payload": {"id": tid_x, "cwd": ws_str}})
+                            + "\n"
+                            + json.dumps({"timestamp": "2026-12-14T00:00:01Z", "ordinal": 1, "type": "event_msg", "payload": {"type": "user_message", "message": f"Q {ttl_x}"}})
+                            + "\n"
+                            + json.dumps({"timestamp": "2026-12-14T00:00:02Z", "ordinal": 2, "type": "event_msg", "payload": {"type": "agent_message", "message": f"A {ttl_x}"}})
+                            + "\n",
+                            encoding="utf-8",
+                        )
+                    s5 = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                    try:
+                        s5.execute(
+                            "CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, rollout_path TEXT, created_at INTEGER, updated_at INTEGER, "
+                            "source TEXT, thread_source TEXT, model_provider TEXT, cwd TEXT, title TEXT, name TEXT, "
+                            "first_user_message TEXT, preview TEXT, tokens_used INTEGER, archived INTEGER, has_user_event INTEGER, "
+                            "originator TEXT, model TEXT, reasoning_effort TEXT, git_branch TEXT)"
+                        )
+                        s5.execute(
+                            "INSERT INTO threads VALUES (?, ?, 1734000000, 1734000010, 'vscode', 'user', 'openai', ?, 'ActiveKeep', 'ActiveKeep', 'Q', 'Q', 10, 0, 1, 'Codex Desktop', 'gpt-6.3-astra', 'medium', 'main')",
+                            (t_act, str(sess_dir / f"rollout-2026-12-14T00-00-00-{t_act}.jsonl"), ws_str),
+                        )
+                        s5.execute(
+                            "INSERT INTO threads VALUES (?, ?, 1734000000, 1734000010, 'vscode', 'user', 'openai', ?, 'ArchKeep', 'ArchKeep', 'Q', 'Q', 10, 1, 1, 'Codex Desktop', 'gpt-6.3-astra', 'medium', 'main')",
+                            (t_arch, str(sess_dir / f"rollout-2026-12-14T00-00-00-{t_arch}.jsonl"), ws_str),
+                        )
+                        s5.commit()
+                    finally:
+                        s5.close()
+
+                    ls_calls_r3: list[tuple[str, dict[str, Any]]] = []
+                    r3_mode = {"trunc_list": True}
+
+                    class _R3LsHandler(http.server.BaseHTTPRequestHandler):
+                        def log_message(self, fmt: str, *args: Any) -> None:
+                            return
+
+                        def do_POST(self) -> None:
+                            n_b = int(self.headers.get("Content-Length") or "0")
+                            pay = json.loads(self.rfile.read(n_b).decode("utf-8")) if n_b > 0 else {}
+                            m = self.path.rsplit("/", 1)[-1]
+                            ls_calls_r3.append((m, pay))
+                            if m == "ListConversations":
+                                if r3_mode["trunc_list"]:
+                                    out = {"conversations": [], "nextPageToken": "loop-tok"}
+                                else:
+                                    out = {
+                                        "conversations": [
+                                            {"id": c_act, "projectId": proj_id, "annotations": {"title": "ActiveKeep", "archived": False, "tags": ["codex-sync", f"codex:{t_act}"]}},
+                                            {"id": c_arch, "projectId": proj_id, "annotations": {"title": "ArchKeep", "archived": True, "tags": ["codex-sync", f"codex:{t_arch}"]}},
+                                            {"id": c_gone, "projectId": proj_id, "annotations": {"title": "GoneKeep", "archived": False, "tags": ["codex-sync", f"codex:{t_gone}"]}},
+                                        ]
+                                    }
+                            elif m == "GetConversation":
+                                gid = str(pay.get("conversationId") or "")
+                                if gid == c_act:
+                                    out = {"conversation": {"id": c_act, "projectId": proj_id, "annotations": {"archived": False, "tags": ["codex-sync", f"codex:{t_act}"]}}}
+                                else:
+                                    out = {"conversation": {"id": gid, "projectId": proj_id}}
+                            else:
+                                out = {}
+                            raw = json.dumps(out).encode("utf-8")
+                            self.send_response(200)
+                            self.send_header("Content-Type", "application/json")
+                            self.send_header("Content-Length", str(len(raw)))
+                            self.end_headers()
+                            self.wfile.write(raw)
+
+                    httpd_ls = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _R3LsHandler)
+                    ls_addr = f"127.0.0.1:{httpd_ls.server_address[1]}"
+                    th_ls = threading.Thread(target=httpd_ls.serve_forever, daemon=True)
+                    th_ls.start()
+                    os.environ["ANTIGRAVITY_LS_ADDRESS"] = ls_addr
+                    os.environ["ANTIGRAVITY_CSRF_TOKEN"] = "tok-r3"
+                    try:
+                        for tid_m, cid_m, st_m in ((t_act, c_act, "active"), (t_arch, c_arch, "archived"), (t_gone, c_gone, "active")):
+                            con.execute(
+                                "INSERT INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, title, seed_mode, lifecycle_state, synced_source_updated_at, created_at, updated_at) "
+                                "VALUES (?, ?, ?, ?, 'T', 'silent', ?, 1, 1, 1)",
+                                (tid_m, srv.normalize_path(ws_str), proj_id, cid_m, st_m),
+                            )
+                        con.commit()
+
+                        # Incomplete pagination in BOTH sync_workspace_to_agy and lifecycle
+                        syn_trunc = srv.sync_workspace_to_agy(con, ws_str, ls_addr, "tok-r3", prune_stale=True, wait_idle=False)
+                        self.assertEqual(syn_trunc["created_count"], 0)
+                        self.assertEqual(
+                            con.execute("SELECT agy_conversation_id FROM agy_mirrors WHERE codex_thread_id = ?", (t_act,)).fetchone()[0],
+                            c_act,
+                        )
+                        lc_trunc = srv._sync_session_lifecycle_unlocked(con, ws_str, ls_addr, "tok-r3")
+                        self.assertTrue(lc_trunc.get("pending_ls_sync"))
+                        self.assertIsNotNone(
+                            con.execute("SELECT 1 FROM agy_mirrors WHERE codex_thread_id = ?", (t_gone,)).fetchone(),
+                            "Incomplete listing MUST NOT detach crow-is-None mirror!",
+                        )
+
+                        # Complete pagination: sync_workspace_to_agy NEVER calls DeleteConversation and keeps archived mirror
+                        r3_mode["trunc_list"] = False
+                        ls_calls_r3.clear()
+                        srv.sync_workspace_to_agy(con, ws_str, ls_addr, "tok-r3", prune_stale=True, wait_idle=False)
+                        self.assertFalse(any(m == "DeleteConversation" for m, _ in ls_calls_r3))
+                        self.assertEqual(
+                            con.execute("SELECT lifecycle_state FROM agy_mirrors WHERE codex_thread_id = ?", (t_arch,)).fetchone()[0],
+                            "archived",
+                        )
+                        self.assertIsNone(
+                            con.execute("SELECT 1 FROM agy_mirrors WHERE codex_thread_id = ?", (t_gone,)).fetchone(),
+                        )
+                    finally:
+                        httpd_ls.shutdown()
+                        httpd_ls.server_close()
+                        th_ls.join(timeout=2.0)
+
+                    # --- 5. Phase B creates >200 mirrors cleanly (205 active threads) ---
+                    con.execute("DELETE FROM agy_mirrors")
+                    con.commit()
+                    ws205 = root / "ws_205_r3"
+                    ws205.mkdir(parents=True, exist_ok=True)
+                    ws205_str = str(ws205)
+                    proj205 = "99990420-0205-4111-8222-333333330420"
+                    (srv.AGY_PROJECTS_DIR / f"{proj205}.json").write_text(
+                        json.dumps({"id": proj205, "projectResources": {"resources": [{"folderUri": ws205.as_uri()}]}}),
+                        encoding="utf-8",
+                    )
+                    s5_2 = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                    try:
+                        rows_205 = []
+                        for i in range(205):
+                            ti = f"019e0420-{i:04x}-7205-8222-333333330420"
+                            ri = sess_dir / f"rollout-2026-12-14T01-00-00-{ti}.jsonl"
+                            ri.write_text(
+                                json.dumps({"timestamp": "2026-12-14T01:00:00Z", "ordinal": 0, "type": "session_meta", "payload": {"id": ti, "cwd": ws205_str}})
+                                + "\n"
+                                + json.dumps({"timestamp": "2026-12-14T01:00:01Z", "ordinal": 1, "type": "event_msg", "payload": {"type": "user_message", "message": f"U{i}"}})
+                                + "\n",
+                                encoding="utf-8",
+                            )
+                            rows_205.append((ti, str(ri), 1734100000 + i, 1734100000 + i, "vscode", "user", "openai", ws205_str, f"S{i}", f"S{i}", f"U{i}", f"U{i}", 10, 0, 1, "Codex Desktop", "gpt-6.3-astra", "medium", "main"))
+                        s5_2.executemany("INSERT OR REPLACE INTO threads VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows_205)
+                        s5_2.commit()
+                    finally:
+                        s5_2.close()
+
+                    ls_205_created: list[dict[str, Any]] = []
+
+                    class _Ls205Handler(http.server.BaseHTTPRequestHandler):
+                        def log_message(self, fmt: str, *args: Any) -> None:
+                            return
+
+                        def do_POST(self) -> None:
+                            n_b = int(self.headers.get("Content-Length") or "0")
+                            pay = json.loads(self.rfile.read(n_b).decode("utf-8")) if n_b > 0 else {}
+                            m = self.path.rsplit("/", 1)[-1]
+                            if m == "ListConversations":
+                                out = {"conversations": list(ls_205_created)}
+                            elif m == "CreateConversation":
+                                cid_n = f"bbb20420-{len(ls_205_created):04x}-4111-8222-333333330420"
+                                ls_205_created.append({"id": cid_n, "projectId": proj205, "annotations": {"tags": pay.get("tags") or []}})
+                                out = {"conversation": {"id": cid_n, "projectId": proj205}}
+                            else:
+                                out = {}
+                            raw = json.dumps(out).encode("utf-8")
+                            self.send_response(200)
+                            self.send_header("Content-Type", "application/json")
+                            self.send_header("Content-Length", str(len(raw)))
+                            self.end_headers()
+                            self.wfile.write(raw)
+
+                    httpd_205 = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Ls205Handler)
+                    ls205 = f"127.0.0.1:{httpd_205.server_address[1]}"
+                    th_205 = threading.Thread(target=httpd_205.serve_forever, daemon=True)
+                    th_205.start()
+                    os.environ["ANTIGRAVITY_LS_ADDRESS"] = ls205
+                    try:
+                        lc_205 = srv._sync_session_lifecycle_unlocked(con, ws205_str, ls205, "tok-r3")
+                        self.assertEqual(lc_205["created_count"], 205)
+                    finally:
+                        httpd_205.shutdown()
+                        httpd_205.server_close()
+                        th_205.join(timeout=2.0)
+
+                    # --- 6. Queue multi-window __AWAIT__ ignores turn-A across timeout & captures turn-B ---
+                    tid_qm = "019e0420-b111-7111-8222-333333330420"
+                    q_rp = sess_dir / f"rollout-2026-12-14T02-00-00-{tid_qm}.jsonl"
+                    q_rp.write_text(
+                        json.dumps({"timestamp": "2026-12-14T02:00:00Z", "ordinal": 0, "type": "session_meta", "payload": {"id": tid_qm, "cwd": ws_str}})
+                        + "\n"
+                        + json.dumps({"timestamp": "2026-12-14T02:00:01Z", "ordinal": 1, "type": "event_msg", "payload": {"type": "task_started", "turn_id": "turn-A"}})
+                        + "\n",
+                        encoding="utf-8",
+                    )
+                    lock_p = paths["codex_home"] / "thread-writer-locks" / f"{tid_qm}.lock"
+                    lock_p.parent.mkdir(parents=True, exist_ok=True)
+                    lock_p.write_text("1", encoding="utf-8")
+                    fake_q_bin = root / "fake_q_multi.py"
+                    fake_q_bin.write_text("import sys\nsys.exit(0)\n", encoding="utf-8")
+                    q_win1 = srv._run_via_codex_queue_and_tail_rollout(
+                        [sys.executable, "-B", str(fake_q_bin)], ws_dir, tid_qm, "new prompt B", timeout_s=0, emit_fn=lambda *_: None, elapsed_fn=lambda: "0.0s", bridge_con=con
+                    )
+                    self.assertTrue(q_win1["in_progress"])
+                    saved_q = srv._load_active_codex_turn(con, tid_qm)
+                    self.assertEqual((saved_q or {}).get("ignore_turn_id"), "turn-A")
+                    self.assertTrue((saved_q or {}).get("awaiting_fresh_turn_start"))
+                    with q_rp.open("a", encoding="utf-8") as fh_q:
+                        fh_q.write(json.dumps({"timestamp": "2026-12-14T02:00:02Z", "ordinal": 2, "type": "event_msg", "payload": {"type": "agent_message", "message": "STALE_A"}}) + "\n")
+                        fh_q.write(json.dumps({"timestamp": "2026-12-14T02:00:03Z", "ordinal": 3, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "turn-A", "last_agent_message": "STALE_A"}}) + "\n")
+                        fh_q.write(json.dumps({"timestamp": "2026-12-14T02:00:04Z", "ordinal": 4, "type": "event_msg", "payload": {"type": "task_started", "turn_id": "turn-B"}}) + "\n")
+                        fh_q.write(json.dumps({"timestamp": "2026-12-14T02:00:05Z", "ordinal": 5, "type": "event_msg", "payload": {"type": "agent_message", "message": "VALID_B"}}) + "\n")
+                        fh_q.write(json.dumps({"timestamp": "2026-12-14T02:00:06Z", "ordinal": 6, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "turn-B", "last_agent_message": "VALID_B"}}) + "\n")
+                    q_win2 = srv._run_via_codex_queue_and_tail_rollout(
+                        [sys.executable, "-B", str(fake_q_bin)], ws_dir, tid_qm, "__AWAIT__", timeout_s=3, emit_fn=lambda *_: None, elapsed_fn=lambda: "0.0s", bridge_con=con
+                    )
+                    self.assertTrue(q_win2["ok"])
+                    self.assertEqual(q_win2["final_reply"], "VALID_B")
+
+                    # --- 7. Full-prefix SHA-1 middle-edit invalidation + same-mtime mem cache + incomplete_rollout gate ---
+                    tid_seg = "019e0420-c111-7111-8222-333333330420"
+                    seg_mid = sess_dir / f"rollout-2026-12-14T03-00-00-{tid_seg}.jsonl"
+                    pad_mid = "M" * 4500
+                    p_head = json.dumps({"timestamp": "2026-12-14T03:00:00Z", "ordinal": 0, "type": "event_msg", "payload": {"type": "user_message", "message": f"HEAD_{pad_mid}"}}) + "\n"
+                    p_mid_old = json.dumps({"timestamp": "2026-12-14T03:00:01Z", "ordinal": 1, "type": "event_msg", "payload": {"type": "agent_message", "message": "MID_BEFORE_EDIT"}}) + "\n"
+                    p_tail = json.dumps({"timestamp": "2026-12-14T03:00:02Z", "ordinal": 2, "type": "event_msg", "payload": {"type": "agent_message", "message": f"TAIL_{pad_mid}"}}) + "\n"
+                    seg_mid.write_text(p_head + p_mid_old + p_tail, encoding="utf-8")
+                    st_orig = seg_mid.stat()
+                    evs_m1 = srv._get_segment_events_cached(seg_mid, tid_seg, con, strict=True)
+                    self.assertIn("MID_BEFORE_EDIT", [e.get("text") for e in evs_m1])
+
+                    # Rewrite middle byte WITH SAME length and SAME mtime_ns -> mem cache MUST invalidate!
+                    p_mid_same = json.dumps({"timestamp": "2026-12-14T03:00:01Z", "ordinal": 1, "type": "event_msg", "payload": {"type": "agent_message", "message": "MID_SAMELEN_XDT"}}) + "\n"
+                    seg_mid.write_text(p_head + p_mid_same + p_tail, encoding="utf-8")
+                    os.utime(seg_mid, ns=(st_orig.st_atime_ns, st_orig.st_mtime_ns))
+                    evs_m2 = srv._get_segment_events_cached(seg_mid, tid_seg, con, strict=True)
+                    self.assertIn("MID_SAMELEN_XDT", [e.get("text") for e in evs_m2])
+
+                    # Also append after middle edit (>6 KiB past head 4096) -> SQLite prefix_hash invalidates!
+                    p_mid_new = json.dumps({"timestamp": "2026-12-14T03:00:01Z", "ordinal": 1, "type": "event_msg", "payload": {"type": "agent_message", "message": "MID_AFTER_APPEND"}}) + "\n"
+                    p_extra = json.dumps({"timestamp": "2026-12-14T03:00:03Z", "ordinal": 3, "type": "event_msg", "payload": {"type": "agent_message", "message": "APPENDED_ROW"}}) + "\n"
+                    seg_mid.write_text(p_head + p_mid_new + p_tail + p_extra, encoding="utf-8")
+                    srv._SEGMENT_EVENTS_MEM_CACHE.clear()
+                    evs_m3 = srv._get_segment_events_cached(seg_mid, tid_seg, con, strict=True)
+                    self.assertIn("MID_AFTER_APPEND", [e.get("text") for e in evs_m3])
+                    self.assertIn("APPENDED_ROW", [e.get("text") for e in evs_m3])
+
+                    # incomplete_rollout MUST write 0 new ledger rows and MUST NOT overwrite existing transcript
+                    tr_path = srv.TRANSCRIPTS_DIR / f"{tid_seg}.md"
+                    tr_path.parent.mkdir(parents=True, exist_ok=True)
+                    tr_path.write_text("KEEP_OLD_TRANSCRIPT", encoding="utf-8")
+                    orig_pr = srv._parse_rollout_jsonl
+                    srv._parse_rollout_jsonl = lambda *_a, **_kw: {
+                        "turns": [{"index": 1, "turn_id": "t_inc", "entries": ["USER: NEW_INC", "CODEX: A_INC"]}],
+                        "total_turns_count": 1,
+                        "commands": [],
+                        "incomplete_segments": True,
+                    }
+                    try:
+                        srv.ingest_codex_thread_turns(con, tid_seg, ws_str, force=True, export_transcript=True)
+                    finally:
+                        srv._parse_rollout_jsonl = orig_pr
+                    self.assertEqual(
+                        con.execute("SELECT COUNT(*) FROM conversation_turn_ledger WHERE source_client='codex' AND session_id=?", (tid_seg,)).fetchone()[0],
+                        0,
+                    )
+                    self.assertEqual(tr_path.read_text(encoding="utf-8"), "KEEP_OLD_TRANSCRIPT")
+
+                    # --- 8. Cold-start FTS rebuilds modified chunk 0 ---
+                    cid_fts = "ccc30420-1111-4222-8333-444444440420"
+                    cdb = srv.AGY_CONVERSATIONS_DIR / f"{cid_fts}.db"
+                    dc = sqlite3.connect(str(cdb), timeout=5.0)
+                    try:
+                        dc.execute("CREATE TABLE trajectory_meta (trajectory_id TEXT)")
+                        dc.execute("INSERT INTO trajectory_meta VALUES ('traj-fts-r3')")
+                        dc.execute("CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_format INTEGER, metadata BLOB, step_payload BLOB)")
+
+                        def _u_pb(txt: str) -> bytes:
+                            return srv._pb_field(19, 2, srv._pb_field(2, 2, txt.encode("utf-8")))
+
+                        step_rows = [(i, 14, 0, b"", _u_pb("BEFORE" if i == 0 else "STEP")) for i in range(105)]
+                        dc.executemany("INSERT INTO steps VALUES (?, ?, ?, ?, ?)", step_rows)
+                        dc.commit()
+                    finally:
+                        dc.close()
+
+                    sum_c = sqlite3.connect(str(srv.AGY_SUMMARIES_DB), timeout=5.0)
+                    try:
+                        srv._ensure_agy_summaries_db_schema(sum_c)
+                        sum_c.commit()
+                    finally:
+                        sum_c.close()
+
+                    srv._AGY_DB_META_CACHE.clear()
+                    srv._upsert_agy_summary_and_fts(con, cid_fts, "", ws_str, proj_id, 105, cdb, preferred_title="FTS Test")
+
+                    # Simulate cold start (clear cache), modify chunk 0 BEFORE -> AFTER, and append step 105
+                    srv._AGY_DB_META_CACHE.clear()
+                    dc2 = sqlite3.connect(str(cdb), timeout=5.0)
+                    try:
+                        dc2.execute("UPDATE steps SET step_payload = ? WHERE idx = 0", (_u_pb("AFTER"),))
+                        dc2.execute("INSERT INTO steps VALUES (105, 14, 0, X'', ?)", (_u_pb("TAIL"),))
+                        dc2.commit()
+                    finally:
+                        dc2.close()
+                    snap_2 = srv._extract_agy_db_fts_and_meta(cdb, cid_fts, fallback_sec=1734100010)
+                    self.assertFalse(snap_2["prefix_unchanged"])
+                    srv._upsert_agy_summary_and_fts(con, cid_fts, "", ws_str, proj_id, 106, cdb, preferred_title="FTS Test")
+
+                    sum_ro = sqlite3.connect(f"file:{srv.AGY_SUMMARIES_DB}?mode=ro", uri=True, timeout=5.0)
+                    try:
+                        u0 = sum_ro.execute(
+                            "SELECT user_body FROM conversations_fts WHERE conversation_id = ? AND chunk_index = 0",
+                            (cid_fts,),
+                        ).fetchone()[0]
+                        self.assertIn("AFTER", u0)
+                        self.assertNotIn("BEFORE", u0)
+                    finally:
+                        sum_ro.close()
+
+                    # --- 9. <=95s heartbeat budget & __AWAIT__ preparation subtraction ---
+                    fork_tool_def = next(t for t in srv.get_tool_definitions() if t["name"] == "codex_fork_run")
+                    self.assertEqual(fork_tool_def["inputSchema"]["properties"]["timeout_seconds"]["default"], 90)
+                    sess_cap = srv._CodexForkSession("", cid_fts, ws_str)
+                    sess_cap.child_id = "cap-child-1"
+                    sess_cap.status = "running"
+                    sess_cap.proc = type("_AliveProc", (), {"poll": lambda self: None, "terminate": lambda self: None, "kill": lambda self: None, "wait": lambda self, timeout=None: 0, "stdin": None, "stdout": None, "stderr": None})()
+                    seen_wait_ts: list[float] = []
+                    sess_cap.wait_turn = lambda ts_w, cancel_check_fn=None: (seen_wait_ts.append(ts_w), "running")[1]
+                    with srv._FORK_LOCK:
+                        srv._FORK_SESSIONS[sess_cap.child_id] = sess_cap
+                    orig_mon_poll = srv._AgyTurnCancelMonitor.poll
+                    srv._AgyTurnCancelMonitor.poll = lambda self_m, force_ls=False: (time.sleep(0.35), "")[1]
+                    try:
+                        srv.codex_fork_run(con, cwd=ws_str, prompt="__AWAIT__", agy_conversation_id=cid_fts, fork_id="cap-child-1", timeout_seconds=500)
+                    finally:
+                        srv._AgyTurnCancelMonitor.poll = orig_mon_poll
+                        with srv._FORK_LOCK:
+                            srv._FORK_SESSIONS.pop("cap-child-1", None)
+                    self.assertTrue(seen_wait_ts and seen_wait_ts[0] <= 94.8, f"Expected <=95s minus prep time, got {seen_wait_ts}")
+
+                    # --- 10. codex_unarchive_thread failure propagates instead of returning ok=True ---
+                    orig_sql_un = srv._sqlite_update_thread_archived
+                    orig_cli_un = srv._run_codex_cli_lifecycle
+                    orig_app_cls = srv._CodexAppServerClient
+
+                    class _FailRpcClient:
+                        def __enter__(self):
+                            return self
+                        def __exit__(self, *a):
+                            return False
+                        def call(self, *a, **kw):
+                            raise RuntimeError("rpc unarchive failed")
+
+                    srv._sqlite_update_thread_archived = lambda *_a, **_kw: False
+                    srv._CodexAppServerClient = _FailRpcClient
+                    srv._run_codex_cli_lifecycle = lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("unarchive denied"))
+                    try:
+                        with self.assertRaises(RuntimeError):
+                            srv.codex_unarchive_thread(t_arch)
+                    finally:
+                        srv._sqlite_update_thread_archived = orig_sql_un
+                        srv._CodexAppServerClient = orig_app_cls
+                        srv._run_codex_cli_lifecycle = orig_cli_un
+                finally:
+                    con.close()
+            finally:
+                self._restore_env(prev_env)
+
+    def test_round4_final_7_edge_case_closures(self) -> None:
+        import http.server
+        from compression import zstd as _py_zstd
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            root = Path(td)
+            srv, paths, prev_env = self._load_sandbox_srv("bridge_srv_v420_r4_close", root)
+            env = dict(os.environ)
+            ws_dir = paths["workspace"]
+            ws_str = str(ws_dir)
+            try:
+                # --- R4-04. transcripts/personal-notes.md prevents owner stamp, blocks --purge-data, survives prune ---
+                data_tr = root / "tr_mixed_data"
+                tr_sub = data_tr / "transcripts"
+                tr_sub.mkdir(parents=True, exist_ok=True)
+                p_note = tr_sub / "personal-notes.md"
+                p_note.write_text("KEEP_PERSONAL_MD", encoding="utf-8")
+                os.environ["CODEX_AGY_DATA_DIR"] = str(data_tr)
+                srv._sync_runtime_paths_from_env()
+                con_tr = srv.init_bridge_db()
+                try:
+                    self.assertFalse((data_tr / ".bridge_data_owner.json").exists())
+                    srv.prune_bridge_storage(con_tr, vacuum=False)
+                    self.assertTrue(p_note.exists())
+                finally:
+                    con_tr.close()
+                (data_tr / ".bridge_data_owner.json").write_text('{"plugin":"codex-agy-bridge"}\n', encoding="utf-8")
+                cp_tr_purge = subprocess.run(
+                    [sys.executable, "-B", str(INSTALL_PY), "--uninstall", "--purge-data", "--target-dir", str(root / "no_pdir")],
+                    capture_output=True, text=True, encoding="utf-8", env={**env, "CODEX_AGY_DATA_DIR": str(data_tr)}, timeout=15,
+                )
+                self.assertNotEqual(cp_tr_purge.returncode, 0)
+                self.assertTrue(p_note.exists())
+
+                os.environ["CODEX_AGY_DATA_DIR"] = str(paths["data_dir"])
+                srv._sync_runtime_paths_from_env()
+                con = srv.init_bridge_db()
+                try:
+                    proj_id = "dddd0420-0000-4111-8222-333333330420"
+                    for d_p in (srv.AGY_CONVERSATIONS_DIR, srv.AGY_BRAIN_DIR, srv.AGY_ANNOTATIONS_DIR, srv.AGY_PROJECTS_DIR):
+                        d_p.mkdir(parents=True, exist_ok=True)
+                    (srv.AGY_PROJECTS_DIR / f"{proj_id}.json").write_text(
+                        json.dumps({"id": proj_id, "projectResources": {"resources": [{"folderUri": ws_dir.as_uri()}]}}),
+                        encoding="utf-8",
+                    )
+
+                    # --- R4-03. HTTP 503 with 'upstream HTTP 404' text in body MUST NOT pass _confirm_agy_conv_not_found ---
+                    class _Spoof503Handler(http.server.BaseHTTPRequestHandler):
+                        def log_message(self, fmt: str, *args: Any) -> None:
+                            return
+
+                        def do_POST(self) -> None:
+                            nb = int(self.headers.get("Content-Length") or "0")
+                            if nb > 0:
+                                self.rfile.read(nb)
+                            raw = json.dumps({"code": "not_found", "message": "upstream HTTP 404: not found"}).encode("utf-8")
+                            self.send_response(503)
+                            self.send_header("Content-Type", "application/json")
+                            self.send_header("Content-Length", str(len(raw)))
+                            self.end_headers()
+                            self.wfile.write(raw)
+
+                    httpd_503 = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Spoof503Handler)
+                    ls_503 = f"127.0.0.1:{httpd_503.server_address[1]}"
+                    th_503 = threading.Thread(target=httpd_503.serve_forever, daemon=True)
+                    th_503.start()
+                    try:
+                        self.assertEqual(srv._confirm_agy_conv_not_found("c-503", ls_503, "t"), (False, None))
+                    finally:
+                        httpd_503.shutdown()
+                        httpd_503.server_close()
+                        th_503.join(timeout=2.0)
+
+                    # --- R4-01 & R4-02. Detach preserves codex-detached alongside user tags; force_recreate + truncated page never rebinds/archives ---
+                    sess_dir = paths["codex_home"] / "sessions" / "2026" / "12" / "15"
+                    sess_dir.mkdir(parents=True, exist_ok=True)
+                    tid_live = "019e0420-d111-7111-8222-333333330420"
+                    tid_absent = "019e0420-d222-7111-8222-333333330420"
+                    cid_old_arch = "ddd10420-1111-4222-8333-444444440420"
+                    cid_new_live = "ddd20420-1111-4222-8333-444444440420"
+                    cid_abs = "ddd30420-1111-4222-8333-444444440420"
+                    rp_live = sess_dir / f"rollout-2026-12-15T00-00-00-{tid_live}.jsonl"
+                    rp_live.write_text(
+                        json.dumps({"timestamp": "2026-12-15T00:00:00Z", "ordinal": 0, "type": "session_meta", "payload": {"id": tid_live, "cwd": ws_str}})
+                        + "\n"
+                        + json.dumps({"timestamp": "2026-12-15T00:00:01Z", "ordinal": 1, "type": "event_msg", "payload": {"type": "user_message", "message": "QL"}})
+                        + "\n"
+                        + json.dumps({"timestamp": "2026-12-15T00:00:02Z", "ordinal": 2, "type": "event_msg", "payload": {"type": "agent_message", "message": "AL"}})
+                        + "\n",
+                        encoding="utf-8",
+                    )
+                    s5 = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                    try:
+                        s5.execute(
+                            "CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, rollout_path TEXT, created_at INTEGER, updated_at INTEGER, "
+                            "source TEXT, thread_source TEXT, model_provider TEXT, cwd TEXT, title TEXT, name TEXT, "
+                            "first_user_message TEXT, preview TEXT, tokens_used INTEGER, archived INTEGER, has_user_event INTEGER, "
+                            "originator TEXT, model TEXT, reasoning_effort TEXT, git_branch TEXT)"
+                        )
+                        s5.execute(
+                            "INSERT INTO threads VALUES (?, ?, 1734200000, 1734200010, 'vscode', 'user', 'openai', ?, 'LiveT', 'LiveT', 'QL', 'QL', 10, 0, 1, 'Codex Desktop', 'gpt-6.3-astra', 'medium', 'main')",
+                            (tid_live, str(rp_live), ws_str),
+                        )
+                        s5.commit()
+                    finally:
+                        s5.close()
+
+                    ls_store_r4 = {
+                        cid_abs: {"id": cid_abs, "projectId": proj_id, "metadata": {"tags": ["personal", "codex-sync", f"codex:{tid_absent}"]}, "annotations": {"tags": ["personal", "codex-sync", f"codex:{tid_absent}"], "archived": False}},
+                        cid_old_arch: {"id": cid_old_arch, "projectId": proj_id, "metadata": {"tags": ["codex-sync", f"codex:{tid_live}"]}, "annotations": {"tags": ["codex-sync", f"codex:{tid_live}"], "archived": False}},
+                    }
+                    r4_state = {"mode": "full_sync"}
+
+                    class _R4LsHandler(http.server.BaseHTTPRequestHandler):
+                        def log_message(self, fmt: str, *args: Any) -> None:
+                            return
+
+                        def do_POST(self) -> None:
+                            nb = int(self.headers.get("Content-Length") or "0")
+                            pay = json.loads(self.rfile.read(nb).decode("utf-8")) if nb > 0 else {}
+                            m = self.path.rsplit("/", 1)[-1]
+                            if m == "ListConversations":
+                                if r4_state["mode"] == "trunc_old_only":
+                                    # Only old archived mirror on truncated page!
+                                    out = {"conversations": [ls_store_r4[cid_old_arch]], "nextPageToken": "loop-r4"}
+                                else:
+                                    out = {"conversations": list(ls_store_r4.values())}
+                            elif m == "CreateConversation":
+                                ls_store_r4[cid_new_live] = {"id": cid_new_live, "projectId": proj_id, "annotations": {"tags": pay.get("tags") or [], "archived": False}}
+                                out = {"conversation": {"id": cid_new_live, "projectId": proj_id}}
+                            elif m == "UpdateConversation":
+                                cid_u = str(pay.get("conversationId") or "")
+                                if cid_u in ls_store_r4:
+                                    ls_store_r4[cid_u].setdefault("annotations", {}).update(pay.get("annotations") or {})
+                                out = {}
+                            elif m == "GetConversation":
+                                gid = str(pay.get("conversationId") or "")
+                                if gid in ls_store_r4:
+                                    out = {"conversation": ls_store_r4[gid]}
+                                else:
+                                    raw = json.dumps({"code": "not_found"}).encode("utf-8")
+                                    self.send_response(404)
+                                    self.send_header("Content-Type", "application/json")
+                                    self.send_header("Content-Length", str(len(raw)))
+                                    self.end_headers()
+                                    self.wfile.write(raw)
+                                    return
+                            else:
+                                out = {}
+                            raw = json.dumps(out).encode("utf-8")
+                            self.send_response(200)
+                            self.send_header("Content-Type", "application/json")
+                            self.send_header("Content-Length", str(len(raw)))
+                            self.end_headers()
+                            self.wfile.write(raw)
+
+                    httpd_r4 = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _R4LsHandler)
+                    ls_r4 = f"127.0.0.1:{httpd_r4.server_address[1]}"
+                    th_r4 = threading.Thread(target=httpd_r4.serve_forever, daemon=True)
+                    th_r4.start()
+                    os.environ["ANTIGRAVITY_LS_ADDRESS"] = ls_r4
+                    os.environ["ANTIGRAVITY_CSRF_TOKEN"] = "tok-r4"
+                    arch_calls_r4: list[str] = []
+                    orig_ca_r4 = srv.codex_archive_thread
+                    srv.codex_archive_thread = lambda t_a: (arch_calls_r4.append(t_a), {"ok": True})[1]
+                    try:
+                        con.execute(
+                            "INSERT INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, title, seed_mode, lifecycle_state, synced_source_updated_at, created_at, updated_at) "
+                            "VALUES (?, ?, ?, ?, 'Abs', 'silent', 'active', 1, 1, 1), (?, ?, ?, ?, 'LiveT', 'silent', 'active', 1, 1, 1)",
+                            (tid_absent, srv.normalize_path(ws_str), proj_id, cid_abs, tid_live, srv.normalize_path(ws_str), proj_id, cid_old_arch),
+                        )
+                        con.commit()
+
+                        # force_recreate creates cid_new_live, detaches cid_old_arch + cid_abs keeping 'personal' & 'codex-detached'
+                        srv.sync_workspace_to_agy(con, ws_str, ls_r4, "tok-r4", prune_stale=True, force_recreate=True, wait_idle=False)
+                        self.assertIn("codex-detached", ls_store_r4[cid_abs]["annotations"]["tags"])
+                        reparsed_abs = srv._extract_agy_conv_info(ls_store_r4[cid_abs])
+                        self.assertEqual(reparsed_abs["tags"], ["personal"])
+                        self.assertIn("codex-detached", ls_store_r4[cid_old_arch]["annotations"]["tags"])
+                        self.assertEqual(
+                            con.execute("SELECT agy_conversation_id FROM agy_mirrors WHERE codex_thread_id = ?", (tid_live,)).fetchone()[0],
+                            cid_new_live,
+                        )
+
+                        # Truncated pagination returning only old archived mirror MUST NOT rebind or archive live thread
+                        r4_state["mode"] = "trunc_old_only"
+                        lc_r4 = srv._sync_session_lifecycle_unlocked(con, ws_str, ls_r4, "tok-r4")
+                        self.assertTrue(lc_r4.get("pending_ls_sync"))
+                        self.assertEqual(arch_calls_r4, [])
+                        self.assertEqual(
+                            con.execute("SELECT agy_conversation_id FROM agy_mirrors WHERE codex_thread_id = ?", (tid_live,)).fetchone()[0],
+                            cid_new_live,
+                        )
+                    finally:
+                        srv.codex_archive_thread = orig_ca_r4
+                        httpd_r4.shutdown()
+                        httpd_r4.server_close()
+                        th_r4.join(timeout=2.0)
+
+                    # --- R4-05. incomplete transcript write gate + same-size/mtime .jsonl.zst cache & ledger update ---
+                    tid_z = "019e0420-d333-7111-8222-333333330420"
+                    z_file = sess_dir / f"rollout-2026-12-15T01-00-00-{tid_z}.jsonl.zst"
+
+                    def _make_zst_lines(tag_val: str) -> bytes:
+                        txt = (
+                            json.dumps({"timestamp": "2026-12-15T01:00:00Z", "ordinal": 0, "type": "session_meta", "payload": {"id": tid_z, "cwd": ws_str}})
+                            + "\n"
+                            + json.dumps({"timestamp": "2026-12-15T01:00:01Z", "ordinal": 1, "type": "event_msg", "payload": {"type": "user_message", "message": f"Q_{tag_val}"}})
+                            + "\n"
+                            + json.dumps({"timestamp": "2026-12-15T01:00:02Z", "ordinal": 2, "type": "event_msg", "payload": {"type": "agent_message", "message": f"A_{tag_val}"}})
+                            + "\n"
+                        )
+                        return _py_zstd.compress(txt.encode("utf-8"))
+
+                    b_a = _make_zst_lines("AAAA")
+                    b_b = _make_zst_lines("BBBB")
+                    # Ensure identical compressed byte length (if compressed sizes differ by 1B, adjust tag slightly? Actually same fixed entropy AAAA vs BBBB compresses identically!)
+                    z_file.write_bytes(b_a)
+                    st_z = z_file.stat()
+                    s5_z = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                    try:
+                        s5_z.execute(
+                            "INSERT INTO threads VALUES (?, ?, 1734200100, 1734200110, 'vscode', 'user', 'openai', ?, 'ZstT', 'ZstT', 'Q_AAAA', 'Q_AAAA', 10, 0, 1, 'Codex Desktop', 'gpt-6.3-astra', 'medium', 'main')",
+                            (tid_z, str(z_file), ws_str),
+                        )
+                        s5_z.commit()
+                    finally:
+                        s5_z.close()
+
+                    srv.ingest_codex_thread_turns(con, tid_z, ws_str, force=False, export_transcript=False)
+                    # Replace .zst with BBBB preserving identical mtime_ns (and same size for AAAA/BBBB)
+                    z_file.write_bytes(b_b)
+                    os.utime(z_file, ns=(st_z.st_atime_ns, st_z.st_mtime_ns))
+                    srv._SEGMENT_EVENTS_MEM_CACHE.clear()
+                    ing_b = srv.ingest_codex_thread_turns(con, tid_z, ws_str, force=False, export_transcript=False)
+                    self.assertFalse(ing_b.get("cached"))
+                    led_u = con.execute(
+                        "SELECT user_text FROM conversation_turn_ledger WHERE source_client='codex' AND session_id=?",
+                        (tid_z,),
+                    ).fetchone()[0]
+                    self.assertEqual(led_u, "Q_BBBB")
+
+                    # sync_codex_workspace with incomplete_segments=True MUST NOT write a 0-turn transcript archive!
+                    tr_z = srv.TRANSCRIPTS_DIR / f"{tid_z}.md"
+                    tr_z.unlink(missing_ok=True)
+                    orig_rds = srv.read_codex_thread_data
+                    srv.read_codex_thread_data = lambda **kw: {
+                        "meta": {"id": kw.get("thread_id", tid_z), "title": "Z", "cwd": ws_str},
+                        "turns": [],
+                        "total_turns_count": 0,
+                        "rollout_segments_count": 1,
+                        "incomplete_segments": True,
+                        "user_prompts": [],
+                        "final_messages": [],
+                        "file_changes": [],
+                        "source_used": "incomplete",
+                    }
+                    try:
+                        srv.sync_codex_workspace(con, cwd=ws_str, skip_empty=True, prune_stale=False)
+                    finally:
+                        srv.read_codex_thread_data = orig_rds
+                    self.assertFalse(tr_z.exists())
+
+                    # --- R4-06. FTS mid-read WAL race skips cache poisoning ---
+                    cid_w = "ddd40420-1111-4222-8333-444444440420"
+                    cdb_w = srv.AGY_CONVERSATIONS_DIR / f"{cid_w}.db"
+                    dc_w = sqlite3.connect(str(cdb_w), timeout=5.0)
+                    try:
+                        dc_w.execute("CREATE TABLE trajectory_meta (trajectory_id TEXT)")
+                        dc_w.execute("INSERT INTO trajectory_meta VALUES ('traj-wal-race')")
+                        dc_w.execute("CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_format INTEGER, metadata BLOB, step_payload BLOB)")
+                        dc_w.execute("INSERT INTO steps VALUES (0, 14, 0, X'', ?)", (srv._pb_field(19, 2, srv._pb_field(2, 2, b"WAL_OLD")),))
+                        dc_w.commit()
+                    finally:
+                        dc_w.close()
+
+                    srv._AGY_DB_META_CACHE.clear()
+                    orig_sig = srv._sqlite_db_sig
+                    sig_calls = {"n": 0}
+
+                    def _racy_sig(p: Path) -> str:
+                        sig_calls["n"] += 1
+                        if p == cdb_w and sig_calls["n"] == 3:
+                            # Mutate DB after pre-read & inside-read checks, before cache store!
+                            dc_m = sqlite3.connect(str(cdb_w), timeout=5.0)
+                            dc_m.execute("UPDATE steps SET step_payload = ? WHERE idx = 0", (srv._pb_field(19, 2, srv._pb_field(2, 2, b"WAL_NEW")),))
+                            dc_m.commit()
+                            dc_m.close()
+                        return orig_sig(p)
+
+                    srv._sqlite_db_sig = _racy_sig
+                    try:
+                        r_old = srv._extract_agy_db_fts_and_meta(cdb_w, cid_w, fallback_sec=1734200000)
+                        self.assertEqual(r_old["first_user_text"], "WAL_OLD")
+                        self.assertNotIn(str(cdb_w), srv._AGY_DB_META_CACHE)
+                    finally:
+                        srv._sqlite_db_sig = orig_sig
+                    r_new = srv._extract_agy_db_fts_and_meta(cdb_w, cid_w, fallback_sec=1734200005)
+                    self.assertEqual(r_new["first_user_text"], "WAL_NEW")
+
+                    # --- R4-07. Virtual clock bounds _reap_fork_sessions & cancel checks strictly inside <=95.0s ---
+                    vclock = {"t": 1000.0}
+                    orig_mono = srv.time.monotonic
+                    orig_cls_rpc = srv.call_agy_conversation_service
+                    srv.time.monotonic = lambda: vclock["t"]
+
+                    class _LiveStaleFork:
+                        child_id = "stale-fork-1"
+                        last_activity_ts = 100.0
+                        created_at = 100.0
+                        proc = type("_P", (), {"poll": lambda self: None})()
+
+                        def interrupt(self, max_wait_s: float = 25.0) -> None:
+                            vclock["t"] += 25.0
+
+                        def close(self, fast: bool = False) -> None:
+                            return
+
+                    sess_run = srv._CodexForkSession("", cid_w, ws_str)
+                    sess_run.child_id = "active-fork-r4"
+                    sess_run.status = "running"
+                    sess_run.proc = type("_P2", (), {"poll": lambda self: None, "terminate": lambda self: None, "kill": lambda self: None, "wait": lambda self, timeout=None: 0, "stdin": None, "stdout": None, "stderr": None})()
+                    with srv._FORK_LOCK:
+                        srv._FORK_SESSIONS["stale-fork-1"] = _LiveStaleFork()  # type: ignore[assignment]
+                        srv._FORK_SESSIONS["active-fork-r4"] = sess_run
+
+                    def _slow_wait(ts_w: float, cancel_check_fn: Any = None) -> str:
+                        vclock["t"] += ts_w
+                        return "running"
+
+                    sess_run.wait_turn = _slow_wait  # type: ignore[method-assign]
+                    srv.call_agy_conversation_service = lambda *a, **kw: (vclock.__setitem__("t", vclock["t"] + 0.4), {"state": {"runState": "RUN_STATE_RUNNING"}})[1]
+                    try:
+                        os.environ["ANTIGRAVITY_LS_ADDRESS"] = "127.0.0.1:49999"
+                        os.environ["ANTIGRAVITY_CSRF_TOKEN"] = "vc-tok"
+                        t_start_vc = vclock["t"]
+                        snap_vc = srv.codex_fork_run(
+                            con, cwd=ws_str, prompt="__AWAIT__", agy_conversation_id=cid_w, fork_id="active-fork-r4", timeout_seconds=95
+                        )
+                        elapsed_vc = vclock["t"] - t_start_vc
+                        self.assertTrue(snap_vc["in_progress"])
+                        self.assertLessEqual(elapsed_vc, 95.0, f"Exceeded 95.0s budget: {elapsed_vc}")
+                    finally:
+                        srv.time.monotonic = orig_mono
+                        srv.call_agy_conversation_service = orig_cls_rpc
+                        with srv._FORK_LOCK:
+                            srv._FORK_SESSIONS.pop("stale-fork-1", None)
+                            srv._FORK_SESSIONS.pop("active-fork-r4", None)
+                finally:
+                    con.close()
+            finally:
+                self._restore_env(prev_env)
+
+    def test_round5_final_6_edge_case_closures(self) -> None:
+        import http.server
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            root = Path(td)
+            srv, paths, prev_env = self._load_sandbox_srv("bridge_srv_v420_r5_close", root)
+            ws_dir = paths["workspace"]
+            ws_str = str(ws_dir)
+            try:
+                # --- R5-1. live annotations.tags ['personal', 'codex-detached'] overrides stale pb_ann codex:* & metadata.tags ---
+                ex_conv = {
+                    "id": "conv-old-det",
+                    "annotations": {"tags": ["personal", "codex-detached"]},
+                    "metadata": {"tags": ["codex-sync", "codex:T_OLD"]},
+                }
+                for pb_case in ({}, {"tags": ["codex-sync", "codex:T_OLD"]}):
+                    parsed_det = srv._extract_agy_conv_info(ex_conv, pb_ann=pb_case)
+                    self.assertEqual(parsed_det["tags"], ["personal"])
+                    self.assertFalse(parsed_det["has_mutable_codex_tag"])
+
+                # --- R5-3. prune_bridge_storage only removes strict _BRIDGE_TRANSCRIPT_FILENAME_RE bridge transcripts ---
+                srv.TRANSCRIPTS_DIR.mkdir(parents=True, exist_ok=True)
+                keep_user_files = (
+                    "personal-notes.md",
+                    "agy_personal.md",
+                    "agy_photo.png",
+                    "__notes.txt",
+                    "pending_for_codex_private.md",
+                    "live_stream_notes.md",
+                )
+                prune_bridge_files = (
+                    "live_stream_new.md",
+                    "019e0420-d333-7111-8222-333333330420.md",
+                )
+                for fn_k in (*keep_user_files, *prune_bridge_files):
+                    (srv.TRANSCRIPTS_DIR / fn_k).write_text("x", encoding="utf-8")
+
+                con = srv.init_bridge_db()
+                try:
+                    srv.prune_bridge_storage(con, vacuum=False)
+                    for fn_k in keep_user_files:
+                        self.assertTrue((srv.TRANSCRIPTS_DIR / fn_k).exists(), f"User file deleted by prune: {fn_k}")
+                    for fn_p in prune_bridge_files:
+                        self.assertFalse((srv.TRANSCRIPTS_DIR / fn_p).exists(), f"Orphan bridge file not pruned: {fn_p}")
+
+                    # --- R5-2. sync_workspace_to_agy probes & preserves mirror owner even when wt_complete=True or untagged ---
+                    proj_id = "eeee0420-0000-4111-8222-333333330420"
+                    for d_p in (srv.AGY_CONVERSATIONS_DIR, srv.AGY_BRAIN_DIR, srv.AGY_ANNOTATIONS_DIR, srv.AGY_PROJECTS_DIR):
+                        d_p.mkdir(parents=True, exist_ok=True)
+                    (srv.AGY_PROJECTS_DIR / f"{proj_id}.json").write_text(
+                        json.dumps({"id": proj_id, "projectResources": {"resources": [{"folderUri": ws_dir.as_uri()}]}}),
+                        encoding="utf-8",
+                    )
+                    tid_r5 = "019e0420-e555-7111-8222-333333330420"
+                    cid_old = "eee10420-1111-4222-8333-444444440420"
+                    cid_live = "eee20420-1111-4222-8333-444444440420"
+                    r5_sync_mode = {"mode": "complete"}
+                    ls_reqs_r5: list[str] = []
+
+                    class _R5LsHandler(http.server.BaseHTTPRequestHandler):
+                        def log_message(self, fmt: str, *args: Any) -> None:
+                            return
+
+                        def do_POST(self) -> None:
+                            n_len = int(self.headers.get("Content-Length") or "0")
+                            pay = json.loads(self.rfile.read(n_len).decode("utf-8") or "{}") if n_len > 0 else {}
+                            m = self.path.rsplit("/", 1)[-1]
+                            ls_reqs_r5.append(m)
+                            m_mode = r5_sync_mode["mode"]
+                            old_obj = {"id": cid_old, "annotations": {"tags": ["codex-sync", f"codex:{tid_r5}"], "archived": True}}
+                            live_obj = {"id": cid_live, "annotations": {"tags": ["codex-sync", f"codex:{tid_r5}"], "archived": False}}
+                            if m == "ListConversations":
+                                convs = [old_obj]
+                                if m_mode == "complete_no_tags":
+                                    convs.append({"id": cid_live, "annotations": {"archived": False}})
+                                out = {"conversations": convs}
+                                if m_mode.startswith("trunc"):
+                                    out["nextPageToken"] = "loop-r5"
+                            elif m == "GetConversation":
+                                gid = str(pay.get("conversationId") or "")
+                                if gid == cid_live and not m_mode.endswith("_unknown"):
+                                    out = {"conversation": live_obj}
+                                else:
+                                    out = {}
+                            else:
+                                out = {}
+                            raw = json.dumps(out).encode("utf-8")
+                            self.send_response(200)
+                            self.send_header("Content-Type", "application/json")
+                            self.send_header("Content-Length", str(len(raw)))
+                            self.end_headers()
+                            self.wfile.write(raw)
+
+                    httpd_r5 = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _R5LsHandler)
+                    ls_r5 = f"127.0.0.1:{httpd_r5.server_address[1]}"
+                    th_r5 = threading.Thread(target=httpd_r5.serve_forever, daemon=True)
+                    th_r5.start()
+                    orig_sync_ws = srv.sync_codex_workspace
+                    orig_bundle_chk = srv._load_codex_threads_bundle_checked
+                    srv.sync_codex_workspace = lambda **kw: {
+                        "total_threads": 1, "pruned_count": 0, "bound_thread": tid_r5,
+                        "threads": [{"id": tid_r5, "title": "LiveR5", "transcript_path": ""}],
+                    }
+                    srv._load_codex_threads_bundle_checked = lambda: ([], {tid_r5: {"archived": False}}, [], True)
+                    try:
+                        for mode_case in ("trunc", "complete", "complete_no_tags", "trunc_unknown", "complete_unknown"):
+                            r5_sync_mode["mode"] = mode_case
+                            ls_reqs_r5.clear()
+                            con.execute("DELETE FROM agy_mirrors WHERE codex_thread_id = ?", (tid_r5,))
+                            con.execute(
+                                "INSERT INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, title, seed_mode, lifecycle_state, synced_source_updated_at, created_at, updated_at) "
+                                "VALUES (?, ?, ?, ?, 'LiveR5', 'silent', 'active', 1, 1, 1)",
+                                (tid_r5, srv.normalize_path(ws_str), proj_id, cid_live),
+                            )
+                            con.commit()
+                            srv.sync_workspace_to_agy(con, ws_str, ls_r5, "tok-r5", prune_stale=False, force_recreate=False, wait_idle=False)
+                            row_m = con.execute("SELECT agy_conversation_id, lifecycle_state FROM agy_mirrors WHERE codex_thread_id = ?", (tid_r5,)).fetchone()
+                            self.assertEqual((row_m["agy_conversation_id"], row_m["lifecycle_state"]), (cid_live, "active"), f"Failed mode={mode_case}: reqs={ls_reqs_r5}")
+                    finally:
+                        srv.sync_codex_workspace = orig_sync_ws
+                        srv._load_codex_threads_bundle_checked = orig_bundle_chk
+                        httpd_r5.shutdown()
+                        httpd_r5.server_close()
+                        th_r5.join(timeout=2.0)
+
+                    # --- R5-4. incomplete_segments with >0 partial turns preserves shared_memories & recovers later ---
+                    tid_p = "019e0420-f666-7111-8222-333333330420"
+                    srv.save_shared_memory_record(
+                        con,
+                        title="[Codex] LivePartial",
+                        content="# Codex Session: LivePartial\n- turns_count: 10\n",
+                        workspace=ws_str,
+                        category="codex_session",
+                        tags=["codex-sync", "interactive", "active"],
+                        source_client="codex-sync",
+                        related_codex_thread_id=tid_p,
+                        related_agy_conversation_id="",
+                        dedup_key=f"codex_thread:{tid_p}",
+                        source_updated_at=41,
+                    )
+                    orig_list_td = srv.list_codex_threads_data
+                    orig_exp_tr = srv.export_codex_full_transcript
+                    t_stub = {
+                        "id": tid_p, "title": "LivePartial", "cwd": ws_str, "source_kind": "interactive",
+                        "source": "user", "archived": False, "model": "gpt-6.3-astra", "updated_at": "X",
+                        "updated_at_epoch": 42, "subagent_count": 0, "preview": "q", "rollout_path": "",
+                    }
+                    srv.list_codex_threads_data = lambda **kw: {
+                        "threads": [t_stub], "active_count": 1, "archived_count": 0,
+                        "excluded_subagents_count": 0, "excluded_invalid_count": 0, "total_matching": 1,
+                    }
+                    stage_reads = {"n": 0}
+
+                    def _fake_export(thread_id: str, bridge_con: Any = None) -> dict[str, Any]:
+                        stage_reads["n"] += 1
+                        if stage_reads["n"] == 1:
+                            return {
+                                "transcript_path": str(srv.TRANSCRIPTS_DIR / f"{tid_p}.md"),
+                                "char_count": 50,
+                                "detail": {
+                                    "meta": {}, "total_turns_count": 1, "incomplete_segments": True,
+                                    "rollout_segments_count": 2, "user_prompts": ["q1"], "final_messages": ["partial"],
+                                    "file_changes": [], "source_used": "partial",
+                                },
+                            }
+                        return {
+                            "transcript_path": str(srv.TRANSCRIPTS_DIR / f"{tid_p}.md"),
+                            "char_count": 500,
+                            "detail": {
+                                "meta": {}, "total_turns_count": 11, "incomplete_segments": False,
+                                "rollout_segments_count": 2, "user_prompts": ["q1"], "final_messages": ["full"],
+                                "file_changes": [], "source_used": "complete",
+                            },
+                        }
+
+                    srv.export_codex_full_transcript = _fake_export
+                    try:
+                        out_s1 = srv.sync_codex_workspace(con, cwd=ws_str, prune_stale=False, bind_latest=False)
+                        row_s1 = con.execute("SELECT content, source_updated_at FROM shared_memories WHERE dedup_key = ?", (f"codex_thread:{tid_p}",)).fetchone()
+                        self.assertEqual(srv._parse_cached_thread_summary(row_s1["content"])["turns_count"], 10)
+                        self.assertEqual(int(row_s1["source_updated_at"]), 41)
+                        self.assertEqual(out_s1["threads"][0]["sync_status"], "deferred_incomplete")
+
+                        out_s2 = srv.sync_codex_workspace(con, cwd=ws_str, prune_stale=False, bind_latest=False)
+                        row_s2 = con.execute("SELECT content, source_updated_at FROM shared_memories WHERE dedup_key = ?", (f"codex_thread:{tid_p}",)).fetchone()
+                        self.assertEqual(srv._parse_cached_thread_summary(row_s2["content"])["turns_count"], 11)
+                        self.assertEqual(int(row_s2["source_updated_at"]), 42)
+                        self.assertEqual(out_s2["threads"][0]["sync_status"], "updated")
+                    finally:
+                        srv.list_codex_threads_data = orig_list_td
+                        srv.export_codex_full_transcript = orig_exp_tr
+
+                    # --- R5-5. _extract_agy_db_fts_and_meta rejects A->B->A mid-read mutation and SQLITE_DENY partial errors ---
+                    cid_m5 = "fff10420-1111-4222-8333-444444440420"
+                    cdb_m5 = srv.AGY_CONVERSATIONS_DIR / f"{cid_m5}.db"
+                    dc_m5 = sqlite3.connect(str(cdb_m5), timeout=5.0)
+                    try:
+                        dc_m5.execute("CREATE TABLE trajectory_meta (trajectory_id TEXT)")
+                        dc_m5.execute("INSERT INTO trajectory_meta VALUES ('traj-r5')")
+                        dc_m5.execute("CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_format INTEGER, metadata BLOB, step_payload BLOB)")
+                        dc_m5.execute("INSERT INTO steps VALUES (0, 15, 0, X'', X''), (1, 15, 0, X'', X'')")
+                        dc_m5.commit()
+                    finally:
+                        dc_m5.close()
+
+                    orig_sig5 = srv._sqlite_db_sig
+                    orig_open5 = srv.open_ro_sqlite
+                    for sigs, expect_cached in ((("A", "A", "B"), False), (("A", "B", "A"), False), (("A", "A", "A"), True)):
+                        srv._AGY_DB_META_CACHE.clear()
+                        seq_it = iter(sigs)
+                        srv._sqlite_db_sig = lambda p: next(seq_it)
+                        try:
+                            srv._extract_agy_db_fts_and_meta(cdb_m5, cid_m5, fallback_sec=10)
+                            self.assertEqual(bool(srv._AGY_DB_META_CACHE), expect_cached, f"Unexpected cache state for {sigs}")
+                        finally:
+                            srv._sqlite_db_sig = orig_sig5
+
+                    srv._AGY_DB_META_CACHE.clear()
+                    deny_flag = {"deny": True}
+
+                    def _auth_open(p: Path) -> sqlite3.Connection | None:
+                        c_ro = orig_open5(p)
+                        if c_ro is not None and deny_flag["deny"]:
+                            def _auth(op: int, table: str | None, col: str | None, *args: Any) -> int:
+                                if table == "steps" and col == "step_payload" and op == sqlite3.SQLITE_READ:
+                                    return sqlite3.SQLITE_DENY
+                                return sqlite3.SQLITE_OK
+                            c_ro.set_authorizer(_auth)
+                        return c_ro
+
+                    srv.open_ro_sqlite = _auth_open
+                    try:
+                        res_deny = srv._extract_agy_db_fts_and_meta(cdb_m5, cid_m5, fallback_sec=10, force_full=False)
+                        self.assertEqual(res_deny["fts_chunks"], [])
+                        self.assertNotIn(str(cdb_m5), srv._AGY_DB_META_CACHE)
+                        deny_flag["deny"] = False
+                        res_ok = srv._extract_agy_db_fts_and_meta(cdb_m5, cid_m5, fallback_sec=10, force_full=False)
+                        self.assertEqual(len(res_ok["fts_chunks"]), 1)
+                        self.assertIn(str(cdb_m5), srv._AGY_DB_META_CACHE)
+                    finally:
+                        srv.open_ro_sqlite = orig_open5
+
+                    # Round 6 extension: SQLITE_DENY on trajectory_metadata_blob.data must NOT poison cache
+                    cid_tm = "fff20420-1111-4222-8333-444444440420"
+                    cdb_tm = srv.AGY_CONVERSATIONS_DIR / f"{cid_tm}.db"
+                    dc_tm = sqlite3.connect(str(cdb_tm), timeout=5.0)
+                    try:
+                        srv._ensure_agy_conv_db_schema(dc_tm)
+                        dc_tm.execute("INSERT INTO trajectory_meta (trajectory_id) VALUES ('traj-tm-r6')")
+                        dc_tm.execute("INSERT INTO trajectory_metadata_blob (id, data) VALUES ('main', X'1202087B')")
+                        dc_tm.execute("INSERT INTO steps (idx, step_type, step_format, metadata, step_payload) VALUES (0, 15, 0, X'', X''), (1, 15, 0, X'', X'')")
+                        dc_tm.commit()
+                    finally:
+                        dc_tm.close()
+
+                    srv._AGY_DB_META_CACHE.clear()
+                    tm_deny = {"deny": True}
+
+                    def _auth_tm_open(p: Path) -> sqlite3.Connection | None:
+                        c_ro = orig_open5(p)
+                        if c_ro is not None and tm_deny["deny"]:
+                            def _auth_tm(op: int, table: str | None, col: str | None, *args: Any) -> int:
+                                if table == "trajectory_metadata_blob" and col == "data" and op == sqlite3.SQLITE_READ:
+                                    return sqlite3.SQLITE_DENY
+                                return sqlite3.SQLITE_OK
+                            c_ro.set_authorizer(_auth_tm)
+                        return c_ro
+
+                    srv.open_ro_sqlite = _auth_tm_open
+                    try:
+                        r_tm_deny = srv._extract_agy_db_fts_and_meta(cdb_tm, cid_tm, fallback_sec=10, force_full=False)
+                        self.assertEqual(r_tm_deny["created_sec"], 10)
+                        self.assertNotIn(str(cdb_tm), srv._AGY_DB_META_CACHE)
+                        tm_deny["deny"] = False
+                        r_tm_retry = srv._extract_agy_db_fts_and_meta(cdb_tm, cid_tm, fallback_sec=10, force_full=False)
+                        self.assertEqual(r_tm_retry["created_sec"], 123)
+                        self.assertEqual(r_tm_retry["tmeta_raw"].hex(), "1202087b")
+                        self.assertIn(str(cdb_tm), srv._AGY_DB_META_CACHE)
+                    finally:
+                        srv.open_ro_sqlite = orig_open5
+
+                    # Round 7 extension: Zstd transient failure & truncated Zstd frame in trajectory_metadata_blob MUST NOT cache
+                    from compression import zstd as _py_zstd
+
+                    raw_tm_z = bytes.fromhex("1202087b1a64") + b"Z" * 100
+                    valid_tm_z = _py_zstd.compress(raw_tm_z)
+                    dc_tmz = sqlite3.connect(str(cdb_tm), timeout=5.0)
+                    try:
+                        dc_tmz.execute("UPDATE trajectory_metadata_blob SET data = ? WHERE id = 'main'", (valid_tm_z,))
+                        dc_tmz.commit()
+                    finally:
+                        dc_tmz.close()
+                    srv._AGY_DB_META_CACHE.clear()
+                    orig_zstd_mod = srv.zstd
+
+                    class _FailingZstdMod:
+                        def decompress(self_z, b: bytes) -> bytes:
+                            raise RuntimeError("transient zstd failure")
+
+                    srv.zstd = _FailingZstdMod()
+                    try:
+                        r_zf = srv._extract_agy_db_fts_and_meta(cdb_tm, cid_tm, fallback_sec=10, force_full=False)
+                        self.assertEqual(r_zf["created_sec"], 10)
+                        self.assertNotIn(str(cdb_tm), srv._AGY_DB_META_CACHE)
+                    finally:
+                        srv.zstd = orig_zstd_mod
+                    r_z_ok = srv._extract_agy_db_fts_and_meta(cdb_tm, cid_tm, fallback_sec=10, force_full=False)
+                    self.assertEqual(r_z_ok["created_sec"], 123)
+                    self.assertEqual(r_z_ok["tmeta_raw"], raw_tm_z)
+                    self.assertIn(str(cdb_tm), srv._AGY_DB_META_CACHE)
+
+                    dc_tmt = sqlite3.connect(str(cdb_tm), timeout=5.0)
+                    try:
+                        dc_tmt.execute("UPDATE trajectory_metadata_blob SET data = ? WHERE id = 'main'", (valid_tm_z[:-1],))
+                        dc_tmt.commit()
+                    finally:
+                        dc_tmt.close()
+                    srv._AGY_DB_META_CACHE.clear()
+                    r_z_trunc = srv._extract_agy_db_fts_and_meta(cdb_tm, cid_tm, fallback_sec=10, force_full=False)
+                    self.assertEqual(r_z_trunc["created_sec"], 10)
+                    self.assertNotIn(str(cdb_tm), srv._AGY_DB_META_CACHE)
+
+                    # --- R5-6. Real wait_turn + interrupt + close never overshoot 95.0s deadline ---
+                    orig_mono5 = srv.time.monotonic
+                    orig_time5 = srv.time.time
+                    orig_cancel_chk = srv._check_agy_cancel_signal_since
+                    orig_tls_ctx = srv._update_tls_inflight_ctx
+                    vclk = {"t": 1000.0}
+                    srv.time.monotonic = lambda: vclk["t"]
+                    srv.time.time = lambda: vclk["t"]
+                    srv._update_tls_inflight_ctx = lambda **kw: None
+                    try:
+                        os.environ["ANTIGRAVITY_LS_ADDRESS"] = ""
+                        os.environ["ANTIGRAVITY_CSRF_TOKEN"] = ""
+                        for scen, delay_p, expect_st in (("completion", 0.5, "completed"), ("cancellation", 0.5, "aborted"), ("running", 0.0, "running")):
+                            vclk["t"] = 1000.0
+                            sess_fk = srv._CodexForkSession("", cid_m5, ws_str)
+
+                            class _FakeProcR5:
+                                stdin = None
+                                def poll(self_p) -> None:
+                                    return None
+                                def wait(self_p, timeout: float = 0.0) -> int:
+                                    self.assertLessEqual(vclk["t"] + timeout, 1095.0001)
+                                    vclk["t"] = round(vclk["t"] + min(delay_p, timeout), 5)
+                                    return 0
+                                def kill(self_p) -> None:
+                                    return None
+
+                            class _FakeCVR5:
+                                def __enter__(self_c):
+                                    return self_c
+                                def __exit__(self_c, *a: Any) -> None:
+                                    return None
+                                def wait(self_c, timeout: float = 0.0) -> None:
+                                    vclk["t"] = round(vclk["t"] + timeout, 5)
+                                    if scen == "completion" and vclk["t"] >= 1094.8:
+                                        sess_fk.status = "completed"
+                                def notify_all(self_c) -> None:
+                                    return None
+
+                            sess_fk.proc = _FakeProcR5()  # type: ignore[assignment]
+                            sess_fk._cv = _FakeCVR5()  # type: ignore[assignment]
+                            sess_fk.child_id = "fork-r5"
+                            sess_fk.turn_id = "turn-r5"
+                            sess_fk.status = "running"
+                            sess_fk._send = lambda *a: None  # type: ignore[method-assign]
+                            srv._check_agy_cancel_signal_since = lambda *a: ("cancel" if scen == "cancellation" and vclk["t"] >= 1094.8 else "")
+                            with srv._FORK_LOCK:
+                                srv._FORK_SESSIONS["fork-r5"] = sess_fk
+                            res_fk = srv.codex_fork_run(con, cwd=ws_str, prompt="__AWAIT__", fork_id="fork-r5", timeout_seconds=95)
+                            elapsed_fk = vclk["t"] - 1000.0
+                            self.assertEqual(res_fk["status"], expect_st, f"Scenario {scen} mismatch: {res_fk}")
+                            self.assertLessEqual(elapsed_fk, 95.0, f"Scenario {scen} exceeded 95.0s: {elapsed_fk}")
+
+                        # Round 6 extension A: SQLite cleanup lag (0.01s / 0.25s) during completion & cancellation <= 95.0s
+                        cleanup_lag = {"s": 0.0}
+                        def _sql_trace_lag(sql_s: str) -> None:
+                            if sql_s.startswith("DELETE FROM source_versions WHERE source_client = 'active_codex_fork'"):
+                                vclk["t"] = round(vclk["t"] + cleanup_lag["s"], 5)
+
+                        con.set_trace_callback(_sql_trace_lag)
+                        try:
+                            for lag_s in (0.01, 0.25):
+                                for scen, delay_p, expect_st in (("completion", 0.5, "completed"), ("cancellation", 0.5, "aborted")):
+                                    cleanup_lag["s"] = lag_s
+                                    vclk["t"] = 1000.0
+                                    sess_fk = srv._CodexForkSession("", cid_m5, ws_str)
+                                    sess_fk.proc = _FakeProcR5()  # type: ignore[assignment]
+                                    sess_fk._cv = _FakeCVR5()  # type: ignore[assignment]
+                                    sess_fk.child_id = "fork-r6-lag"
+                                    sess_fk.turn_id = "turn-r6-lag"
+                                    sess_fk.status = "running"
+                                    sess_fk._send = lambda *a: None  # type: ignore[method-assign]
+                                    srv._check_agy_cancel_signal_since = lambda *a: ("cancel" if scen == "cancellation" and vclk["t"] >= 1094.8 else "")
+                                    srv._save_active_codex_fork(con, "fork-r6-lag", agy_id=cid_m5, main_tid="")
+                                    with srv._FORK_LOCK:
+                                        srv._FORK_SESSIONS["fork-r6-lag"] = sess_fk
+                                    res_lag = srv.codex_fork_run(con, cwd=ws_str, prompt="__AWAIT__", fork_id="fork-r6-lag", timeout_seconds=95)
+                                    self.assertEqual(res_lag["status"], expect_st)
+                                    self.assertLessEqual(vclk["t"] - 1000.0, 95.0, f"DB lag={lag_s}s {scen} exceeded 95.0s")
+                                    # When next call has generous budget, denied DELETE must keep ID queued until normal reap succeeds
+                                    cleanup_lag["s"] = 0.0
+                                    def _deny_del_auth(op: int, tbl: str | None, *args: Any) -> int:
+                                        if op == sqlite3.SQLITE_DELETE and tbl == "source_versions":
+                                            return sqlite3.SQLITE_DENY
+                                        return sqlite3.SQLITE_OK
+                                    con.set_authorizer(_deny_del_auth)
+                                    srv._reap_fork_sessions(bridge_con=con, deadline_mono=vclk["t"] + 10.0)
+                                    con.set_authorizer(None)
+                                    self.assertIn("fork-r6-lag", srv._CodexForkSession._pending_clear_fids)
+                                    con.set_trace_callback(_sql_trace_lag)
+                                    srv._reap_fork_sessions(bridge_con=con, deadline_mono=vclk["t"] + 10.0)
+                                    self.assertNotIn("fork-r6-lag", srv._CodexForkSession._pending_clear_fids)
+                                    rem_act = con.execute("SELECT COUNT(*) FROM source_versions WHERE source_client='active_codex_fork' AND session_id='fork-r6-lag'").fetchone()[0]
+                                    self.assertEqual(rem_act, 0)
+                        finally:
+                            con.set_trace_callback(None)
+                            with srv._FORK_LOCK:
+                                srv._FORK_SESSIONS.pop("fork-r6-lag", None)
+                                srv._CodexForkSession._pending_clear_fids.discard("fork-r6-lag")
+
+                        # Round 6 extension B: start() initialize RPC honors exact remaining budget without 1.0s floor
+                        orig_resolve_runner = srv.resolve_codex_runner
+                        orig_iso_flags = srv._codex_app_server_isolation_flags
+                        orig_resolve_me = srv._resolve_agy_session_model_and_effort
+                        orig_default_cfg = srv._read_codex_default_config_preset
+                        orig_popen = srv.subprocess.Popen
+                        orig_thread_cls = srv.threading.Thread
+                        orig_cond_cls = srv.threading.Condition
+                        orig_send_cls = srv._CodexForkSession._send
+
+                        class _FakeCondInit:
+                            def __enter__(self_c):
+                                return self_c
+                            def __exit__(self_c, *a: Any) -> None:
+                                return None
+                            def wait(self_c, timeout: float = 0.0) -> None:
+                                vclk["t"] = round(vclk["t"] + timeout, 5)
+                            def notify_all(self_c) -> None:
+                                return None
+
+                        class _NoopThread:
+                            def __init__(self_t, *a: Any, **kw: Any) -> None:
+                                return None
+                            def start(self_t) -> None:
+                                return None
+
+                        class _FakeInitProc:
+                            stdin = None
+                            stdout = None
+                            stderr = None
+                            def poll(self_p) -> None:
+                                return None
+                            def wait(self_p, timeout: float = 0.0) -> int:
+                                vclk["t"] = round(vclk["t"] + timeout, 5)
+                                return 0
+                            def kill(self_p) -> None:
+                                return None
+
+                        srv.resolve_codex_runner = lambda: (["fake"], None)
+                        srv._codex_app_server_isolation_flags = lambda: []
+                        srv._read_codex_default_config_preset = lambda: {}
+                        popen_send_lag = {"popen": 0.0, "send": 0.0}
+                        def _slow_popen(*a: Any, **kw: Any) -> _FakeInitProc:
+                            vclk["t"] = round(vclk["t"] + popen_send_lag["popen"], 5)
+                            return _FakeInitProc()
+                        def _slow_send(self_s: Any, msg: Any) -> None:
+                            vclk["t"] = round(vclk["t"] + popen_send_lag["send"], 5)
+                        srv.subprocess.Popen = _slow_popen  # type: ignore[assignment]
+                        srv.threading.Thread = _NoopThread  # type: ignore[assignment]
+                        srv.threading.Condition = _FakeCondInit  # type: ignore[assignment]
+                        srv._CodexForkSession._send = _slow_send  # type: ignore[method-assign]
+                        try:
+                            for p_lag, s_lag in ((0.0, 0.0), (0.01, 0.0), (0.0, 0.01), (0.25, 0.0)):
+                                popen_send_lag["popen"] = p_lag
+                                popen_send_lag["send"] = s_lag
+                                for bud_s, pre_lag in ((1, 0.2), (95, 94.8)):
+                                    vclk["t"] = 1000.0
+                                    def _slow_resolve(*a: Any, _lag: float = pre_lag) -> tuple[str, str, str]:
+                                        vclk["t"] = round(vclk["t"] + _lag, 5)
+                                        return ("", "", "")
+                                    srv._resolve_agy_session_model_and_effort = _slow_resolve
+                                    with self.assertRaises(TimeoutError) as ctx_to:
+                                        srv.codex_fork_run(con, cwd=ws_str, prompt="init timeout check", timeout_seconds=bud_s)
+                                    self.assertIn("initialize", str(ctx_to.exception))
+                                    elapsed_init = round(vclk["t"] - 1000.0, 5)
+                                    if round(pre_lag + p_lag + s_lag, 5) <= float(bud_s):
+                                        self.assertLessEqual(elapsed_init, float(bud_s), f"start() overshot budget={bud_s} with pre={pre_lag}, p={p_lag}, s={s_lag}")
+                                    else:
+                                        self.assertEqual(elapsed_init, round(pre_lag + p_lag, 5), f"Extra delay after slow Popen: {elapsed_init}")
+                        finally:
+                            srv.resolve_codex_runner = orig_resolve_runner
+                            srv._codex_app_server_isolation_flags = orig_iso_flags
+                            srv._resolve_agy_session_model_and_effort = orig_resolve_me
+                            srv._read_codex_default_config_preset = orig_default_cfg
+                            srv.subprocess.Popen = orig_popen
+                            srv.threading.Thread = orig_thread_cls
+                            srv.threading.Condition = orig_cond_cls
+                            srv._CodexForkSession._send = orig_send_cls
+                    finally:
+                        srv.time.monotonic = orig_mono5
+                        srv.time.time = orig_time5
+                        srv._check_agy_cancel_signal_since = orig_cancel_chk
+                        srv._update_tls_inflight_ctx = orig_tls_ctx
+                        with srv._FORK_LOCK:
+                            srv._FORK_SESSIONS.pop("fork-r5", None)
+
+                    # --- R8 & R9: Watcher (live-idle + pending-only), strict non-blocking close(fast=True), and separate-process Stop hook ---
+                    tid_lock_r8 = "019e0420-8888-7111-8222-333333330420"
+                    cid_r8 = "e8880420-1111-4222-8333-444444440420"
+                    con.execute("DELETE FROM source_versions WHERE source_client IN ('active_codex_fork', 'agy_cancel_signal')")
+                    srv.upsert_binding(con, ws_str, tid_lock_r8, cid_r8, title="R8 Locked Partner")
+                    srv.set_conversation_route_mode(con, cid_r8, "antigravity")
+
+                    # 1. Real child process: close(fast=True) MUST be strictly non-blocking (< 0.15s) and queue child_id
+                    real_p_fast = subprocess.Popen(
+                        [sys.executable, "-B", "-c", "import time; print('ready', flush=True); time.sleep(3)"],
+                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                    )
+                    try:
+                        assert real_p_fast.stdout is not None
+                        self.assertEqual(real_p_fast.stdout.readline().strip(), "ready")
+                        srv._save_active_codex_fork(con, "fork-r9-fast", agy_id=cid_r8, main_tid=tid_lock_r8, child_pid=int(real_p_fast.pid))
+                        sess_fast = srv._CodexForkSession(tid_lock_r8, cid_r8, ws_str)
+                        sess_fast.child_id = "fork-r9-fast"
+                        sess_fast.proc = real_p_fast
+                        t_f0 = time.perf_counter()
+                        sess_fast.close(fast=True)
+                        self.assertLess(time.perf_counter() - t_f0, 0.15)
+                        self.assertIn("fork-r9-fast", srv._CodexForkSession._pending_clear_fids)
+                    finally:
+                        if real_p_fast.poll() is None:
+                            real_p_fast.kill()
+                            real_p_fast.wait(timeout=2.0)
+                        for _pf in (real_p_fast.stdin, real_p_fast.stdout, real_p_fast.stderr):
+                            if _pf is not None:
+                                try:
+                                    _pf.close()
+                                except Exception:
+                                    pass
+                    self.assertEqual(srv._reap_fork_sessions(bridge_con=con), 0)
+                    self.assertNotIn("fork-r9-fast", srv._CodexForkSession._pending_clear_fids)
+                    self.assertEqual(
+                        con.execute("SELECT COUNT(*) FROM source_versions WHERE source_client='active_codex_fork' AND session_id='fork-r9-fast'").fetchone()[0],
+                        0,
+                    )
+
+                    # 2. Split watcher checks: (a) live-idle fork with poll() is None and (b) pending-only queue
+                    class _LiveIdleProcR9:
+                        stdin = stdout = stderr = None
+                        def poll(self_p) -> None:
+                            return None
+                        def wait(self_p, timeout: float = 0.0) -> int:
+                            return 0
+                        def kill(self_p) -> None:
+                            return None
+
+                    orig_sig_w = srv._compute_lifecycle_watch_sig
+                    srv._compute_lifecycle_watch_sig = lambda: ""
+
+                    # 2a. Live idle fork (> 1802s), empty _pending_clear_fids initially
+                    srv._CodexForkSession._pending_clear_fids.clear()
+                    srv._save_active_codex_fork(con, "fork-r9-watch-live", agy_id=cid_r8, main_tid=tid_lock_r8)
+                    sess_idle_w = srv._CodexForkSession(tid_lock_r8, cid_r8, ws_str)
+                    sess_idle_w.child_id = "fork-r9-watch-live"
+                    sess_idle_w.proc = _LiveIdleProcR9()  # type: ignore[assignment]
+                    sess_idle_w.created_at = 0.0
+                    sess_idle_w.last_activity_ts = 0.0
+                    with srv._FORK_LOCK:
+                        srv._FORK_SESSIONS["fork-r9-watch-live"] = sess_idle_w
+                    stop_ev_w1 = threading.Event()
+                    th_w1 = srv._start_lifecycle_watcher_daemon(stop_ev_w1, poll_interval_s=0.02)
+                    try:
+                        dl_w1 = time.monotonic() + 4.0
+                        while time.monotonic() < dl_w1:
+                            rem_w1 = con.execute("SELECT COUNT(*) FROM source_versions WHERE source_client='active_codex_fork' AND session_id='fork-r9-watch-live'").fetchone()[0]
+                            if rem_w1 == 0 and not srv._FORK_SESSIONS and not srv._CodexForkSession._pending_clear_fids:
+                                break
+                            time.sleep(0.02)
+                        self.assertEqual(
+                            con.execute("SELECT COUNT(*) FROM source_versions WHERE source_client='active_codex_fork' AND session_id='fork-r9-watch-live'").fetchone()[0],
+                            0,
+                        )
+                        self.assertEqual(srv._FORK_SESSIONS, {})
+                    finally:
+                        stop_ev_w1.set()
+                        th_w1.join(timeout=3.0)
+
+                    # 2b. Pending-only queue with _FORK_SESSIONS == {}
+                    srv._save_active_codex_fork(con, "fork-r9-watch-pend", agy_id=cid_r8, main_tid=tid_lock_r8)
+                    with srv._FORK_LOCK:
+                        srv._FORK_SESSIONS.clear()
+                        srv._CodexForkSession._pending_clear_fids.add("fork-r9-watch-pend")
+                    stop_ev_w2 = threading.Event()
+                    th_w2 = srv._start_lifecycle_watcher_daemon(stop_ev_w2, poll_interval_s=0.02)
+                    try:
+                        dl_w2 = time.monotonic() + 4.0
+                        while time.monotonic() < dl_w2:
+                            rem_w2 = con.execute("SELECT COUNT(*) FROM source_versions WHERE source_client='active_codex_fork' AND session_id='fork-r9-watch-pend'").fetchone()[0]
+                            if rem_w2 == 0 and not srv._CodexForkSession._pending_clear_fids:
+                                break
+                            time.sleep(0.02)
+                        self.assertEqual(
+                            con.execute("SELECT COUNT(*) FROM source_versions WHERE source_client='active_codex_fork' AND session_id='fork-r9-watch-pend'").fetchone()[0],
+                            0,
+                        )
+                        self.assertEqual(srv._CodexForkSession._pending_clear_fids, set())
+                    finally:
+                        stop_ev_w2.set()
+                        th_w2.join(timeout=3.0)
+                        srv._compute_lifecycle_watch_sig = orig_sig_w
+
+                    # 3. Separate OS process `--agy-hook stop` across denied DELETE, near-deadline 0.12s close, and real exited owner `atexit`
+                    def _run_separate_stop_subproc() -> dict[str, Any]:
+                        child_stop_code = (
+                            "import importlib.util, io, json, os, sqlite3, sys\n"
+                            "from pathlib import Path\n"
+                            "spec = importlib.util.spec_from_file_location('r9_child', sys.argv[1])\n"
+                            "m = importlib.util.module_from_spec(spec)\n"
+                            "spec.loader.exec_module(m)\n"
+                            "m.is_codex_thread_writer_locked = lambda tid: True\n"
+                            "ipc = []\n"
+                            "m._interrupt_codex_desktop_turn_ipc = lambda *a, **kw: (ipc.append([a[0], kw.get('expected_turn_id', '')]), {'ok': True})[1]\n"
+                            "sys.stdin = io.StringIO(json.dumps({'conversationId': sys.argv[2], 'workspace': sys.argv[3]}))\n"
+                            "sys.argv = [sys.argv[1], '--agy-hook', 'stop']\n"
+                            "rc = m.main()\n"
+                            "c = m.init_bridge_db()\n"
+                            "try:\n"
+                            "    cancels = c.execute(\"SELECT COUNT(*) FROM source_versions WHERE source_client='agy_cancel_signal'\").fetchone()[0]\n"
+                            "finally:\n"
+                            "    c.close()\n"
+                            "print(json.dumps({'rc': rc, 'ipc': ipc, 'cancels': cancels}))\n"
+                        )
+                        cp_s = subprocess.run(
+                            [sys.executable, "-B", "-c", child_stop_code, str(SERVER_PY), cid_r8, ws_str],
+                            capture_output=True, text=True, encoding="utf-8", env=dict(os.environ), timeout=20,
+                        )
+                        self.assertEqual(cp_s.returncode, 0, cp_s.stderr or cp_s.stdout)
+                        return json.loads(cp_s.stdout.splitlines()[-1])
+
+                    # 3a. Denied SQLITE_DELETE keeps row in SQLite but marks total_turns=0 -> separate Stop emits 0 signals/IPC
+                    srv._save_active_codex_fork(con, "fork-r9-deny", agy_id=cid_r8, main_tid=tid_lock_r8)
+                    sess_d9 = srv._CodexForkSession(tid_lock_r8, cid_r8, ws_str)
+                    sess_d9.child_id = "fork-r9-deny"
+                    sess_d9.proc = type("_DeadP9", (), {"stdin": None, "stdout": None, "stderr": None, "poll": lambda s: 0, "wait": lambda s, timeout=0: 0, "kill": lambda s: None})()  # type: ignore[assignment]
+                    with srv._FORK_LOCK:
+                        srv._FORK_SESSIONS["fork-r9-deny"] = sess_d9
+                    con.set_authorizer(lambda op, tbl, *a: sqlite3.SQLITE_DENY if op == sqlite3.SQLITE_DELETE and tbl == "source_versions" else sqlite3.SQLITE_OK)
+                    try:
+                        srv._reap_fork_sessions(bridge_con=con)
+                    finally:
+                        con.set_authorizer(None)
+                    self.assertEqual(
+                        con.execute("SELECT COUNT(*), MAX(total_turns) FROM source_versions WHERE source_client='active_codex_fork' AND session_id='fork-r9-deny'").fetchone()[:],
+                        (1, 0),
+                    )
+                    self.assertEqual(_run_separate_stop_subproc(), {"rc": 0, "ipc": [], "cancels": 0})
+                    srv._reap_fork_sessions(bridge_con=con)
+
+                    # 3b. Near-deadline 0.12s deferred close() -> separate Stop emits 0 signals/IPC
+                    srv._save_active_codex_fork(con, "fork-r9-near", agy_id=cid_r8, main_tid=tid_lock_r8)
+                    sess_n9 = srv._CodexForkSession(tid_lock_r8, cid_r8, ws_str)
+                    sess_n9.child_id = "fork-r9-near"
+                    sess_n9.proc = _LiveIdleProcR9()  # type: ignore[assignment]
+                    sess_n9._close_deadline_mono = time.monotonic() + 0.12
+                    sess_n9._close_bridge_con = con
+                    sess_n9.status = "completed"
+                    sess_n9.close()
+                    self.assertEqual(_run_separate_stop_subproc(), {"rc": 0, "ipc": [], "cancels": 0})
+                    srv._reap_fork_sessions(bridge_con=con)
+
+                    # 3c. Exited real owner subprocess (`atexit`) -> separate Stop emits 0 signals/IPC
+                    owner_exit_code = (
+                        "import importlib.util, sys\n"
+                        "spec = importlib.util.spec_from_file_location('r9_own', sys.argv[1])\n"
+                        "m = importlib.util.module_from_spec(spec)\n"
+                        "spec.loader.exec_module(m)\n"
+                        "con_o = m.init_bridge_db()\n"
+                        "m._save_active_codex_fork(con_o, 'fork-r9-owner-exit', agy_id=sys.argv[2], main_tid=sys.argv[3])\n"
+                        "s_o = m._CodexForkSession(sys.argv[3], sys.argv[2], sys.argv[4])\n"
+                        "s_o.child_id = 'fork-r9-owner-exit'\n"
+                        "s_o.proc = None\n"
+                        "with m._FORK_LOCK:\n"
+                        "    m._FORK_SESSIONS['fork-r9-owner-exit'] = s_o\n"
+                        "con_o.close()\n"
+                    )
+                    cp_own = subprocess.run(
+                        [sys.executable, "-B", "-c", owner_exit_code, str(SERVER_PY), cid_r8, tid_lock_r8, ws_str],
+                        capture_output=True, text=True, encoding="utf-8", env=dict(os.environ), timeout=20,
+                    )
+                    self.assertEqual(cp_own.returncode, 0, cp_own.stderr or cp_own.stdout)
+                    self.assertEqual(_run_separate_stop_subproc(), {"rc": 0, "ipc": [], "cancels": 0})
+
+                    # --- R10: Concurrent BEGIN IMMEDIATE writer contention, 5ms child_pid=0 mark, and pending-only Stop cleanup ---
+                    # 4a. 5ms close budget with child_pid=0 still marks total_turns=0 cleanly -> separate Stop emits 0 cancels/IPC
+                    srv._save_active_codex_fork(con, "fork-r10-5ms-nopid", agy_id=cid_r8, main_tid=tid_lock_r8, child_pid=0)
+                    sess_5ms = srv._CodexForkSession(tid_lock_r8, cid_r8, ws_str)
+                    sess_5ms.child_id = "fork-r10-5ms-nopid"
+                    sess_5ms.proc = _LiveIdleProcR9()  # type: ignore[assignment]
+                    sess_5ms._close_deadline_mono = time.monotonic() + 0.005
+                    sess_5ms._close_bridge_con = con
+                    sess_5ms.status = "completed"
+                    sess_5ms.close()
+                    self.assertEqual(_run_separate_stop_subproc(), {"rc": 0, "ipc": [], "cancels": 0})
+                    srv._reap_fork_sessions(bridge_con=con)
+                    self.assertNotIn("fork-r10-5ms-nopid", srv._CodexForkSession._pending_clear_fids)
+
+                    # 4b. Same-process Stop on a pending-only row with total_turns=1 cleans up immediately
+                    srv._save_active_codex_fork(con, "fork-r10-pend-stop", agy_id=cid_r8, main_tid=tid_lock_r8, child_pid=0)
+                    with srv._FORK_LOCK:
+                        srv._CodexForkSession._pending_clear_fids.add("fork-r10-pend-stop")
+                    ipc_pend: list[Any] = []
+                    orig_ipc_p = srv._interrupt_codex_desktop_turn_ipc
+                    srv._interrupt_codex_desktop_turn_ipc = lambda *a, **kw: (ipc_pend.append(a[0]), {"ok": True})[1]
+                    try:
+                        srv.run_agy_hook(con, "stop", {"conversationId": cid_r8, "workspace": ws_str})
+                    finally:
+                        srv._interrupt_codex_desktop_turn_ipc = orig_ipc_p
+                        with srv._FORK_LOCK:
+                            srv._CodexForkSession._pending_clear_fids.discard("fork-r10-pend-stop")
+                    self.assertEqual(ipc_pend, [])
+                    self.assertEqual(
+                        con.execute("SELECT COUNT(*) FROM source_versions WHERE source_client='active_codex_fork' AND session_id='fork-r10-pend-stop'").fetchone()[0],
+                        0,
+                    )
+
+                    # 4c. Real SQLite BEGIN IMMEDIATE 350ms writer contention during close(fast=True), 120ms deadline close, and 1s public __AWAIT__
+                    # Use a real on-disk temp WAL sqlite DB so deferred-mark threads on default DB work identically to production
+                    with tempfile.TemporaryDirectory(prefix="codex_agy_r10_") as td_r10:
+                        wal_db_path = Path(td_r10) / "bridge_state.sqlite"
+                        os.environ["CODEX_AGY_BRIDGE_DB"] = str(wal_db_path)
+                        con_wal = srv.init_bridge_db()
+                        try:
+                            srv.upsert_binding(con_wal, ws_str, tid_lock_r8, cid_r8, title="R10 WAL Partner")
+                            srv.set_conversation_route_mode(con_wal, cid_r8, "antigravity")
+
+                            def _hold_wal_lock(hold_s: float) -> tuple[threading.Event, threading.Thread]:
+                                ev_h = threading.Event()
+                                def _w() -> None:
+                                    c_h = sqlite3.connect(str(wal_db_path), timeout=15.0)
+                                    c_h.execute("PRAGMA busy_timeout=15000")
+                                    c_h.execute("BEGIN IMMEDIATE")
+                                    c_h.execute("UPDATE source_versions SET updated_at = updated_at WHERE source_client='active_codex_fork'")
+                                    ev_h.set()
+                                    time.sleep(hold_s)
+                                    c_h.rollback()
+                                    c_h.close()
+                                t_h = threading.Thread(target=_w, daemon=True)
+                                t_h.start()
+                                assert ev_h.wait(3.0)
+                                return ev_h, t_h
+
+                            # Scenario 1: close(fast=True) under 350ms BEGIN IMMEDIATE contention
+                            p_c1 = subprocess.Popen(
+                                [sys.executable, "-B", "-c", "import time; print('ready', flush=True); time.sleep(5)"],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            )
+                            th_c1: threading.Thread | None = None
+                            try:
+                                assert p_c1.stdout is not None
+                                self.assertEqual(p_c1.stdout.readline().strip(), "ready")
+                                srv._save_active_codex_fork(con_wal, "fork-r10-lock-fast", agy_id=cid_r8, main_tid=tid_lock_r8, child_pid=int(p_c1.pid))
+                                s_c1 = srv._CodexForkSession(tid_lock_r8, cid_r8, ws_str)
+                                s_c1.child_id = "fork-r10-lock-fast"
+                                s_c1.proc = p_c1
+                                killed_c1: list[float] = []
+                                real_kill_c1 = p_c1.kill
+                                def _spy_kill_c1() -> None:
+                                    killed_c1.append(time.perf_counter() - t_s1)
+                                    real_kill_c1()
+                                p_c1.kill = _spy_kill_c1  # type: ignore[method-assign]
+                                _ev1, th_c1 = _hold_wal_lock(0.35)
+                                t_s1 = time.perf_counter()
+                                s_c1.close(fast=True)
+                                el_s1 = time.perf_counter() - t_s1
+                                self.assertLess(el_s1, 0.12, f"fast close blocked on SQLite writer: {el_s1:.3f}s")
+                                self.assertTrue(killed_c1 and killed_c1[0] < 0.05, f"p.kill() delayed: {killed_c1}")
+                                p_c1.wait(timeout=1.5)
+                                self.assertFalse(con_wal.in_transaction)
+                                self.assertIn("fork-r10-lock-fast", srv._CodexForkSession._pending_clear_fids)
+                                th_c1.join(timeout=3.0)
+                                th_c1 = None
+                                srv._reap_fork_sessions(bridge_con=con_wal)
+                                self.assertEqual(
+                                    con_wal.execute("SELECT COUNT(*) FROM source_versions WHERE source_client='active_codex_fork' AND session_id='fork-r10-lock-fast'").fetchone()[0],
+                                    0,
+                                )
+                            finally:
+                                if th_c1 is not None:
+                                    th_c1.join(timeout=3.0)
+                                if p_c1.poll() is None:
+                                    p_c1.kill()
+                                    p_c1.wait(timeout=2.0)
+
+                            # Scenario 2: 120ms deadline close under 350ms BEGIN IMMEDIATE contention
+                            p_c2 = subprocess.Popen(
+                                [sys.executable, "-B", "-c", "import time; print('ready', flush=True); time.sleep(5)"],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            )
+                            th_c2: threading.Thread | None = None
+                            try:
+                                assert p_c2.stdout is not None
+                                self.assertEqual(p_c2.stdout.readline().strip(), "ready")
+                                srv._save_active_codex_fork(con_wal, "fork-r10-lock-dl", agy_id=cid_r8, main_tid=tid_lock_r8, child_pid=int(p_c2.pid))
+                                s_c2 = srv._CodexForkSession(tid_lock_r8, cid_r8, ws_str)
+                                s_c2.child_id = "fork-r10-lock-dl"
+                                s_c2.proc = p_c2
+                                s_c2.status = "completed"
+                                _ev2, th_c2 = _hold_wal_lock(0.35)
+                                t_s2 = time.perf_counter()
+                                s_c2._close_deadline_mono = time.monotonic() + 0.12
+                                s_c2._close_bridge_con = con_wal
+                                s_c2.close()
+                                el_s2 = time.perf_counter() - t_s2
+                                self.assertLess(el_s2, 0.15, f"120ms deadline close overshot under contention: {el_s2:.3f}s")
+                                self.assertFalse(con_wal.in_transaction)
+                                th_c2.join(timeout=3.0)
+                                th_c2 = None
+                                srv._reap_fork_sessions(bridge_con=con_wal)
+                                self.assertEqual(
+                                    con_wal.execute("SELECT COUNT(*) FROM source_versions WHERE source_client='active_codex_fork' AND session_id='fork-r10-lock-dl'").fetchone()[0],
+                                    0,
+                                )
+                            finally:
+                                if th_c2 is not None:
+                                    th_c2.join(timeout=3.0)
+                                if p_c2.poll() is None:
+                                    p_c2.kill()
+                                    p_c2.wait(timeout=2.0)
+
+                            # Scenario 3: Public codex_fork_run(__AWAIT__, timeout_seconds=1) under 350ms BEGIN IMMEDIATE contention
+                            p_c3 = subprocess.Popen(
+                                [sys.executable, "-B", "-c", "import time; print('ready', flush=True); time.sleep(5)"],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            )
+                            th_c3: threading.Thread | None = None
+                            try:
+                                assert p_c3.stdout is not None
+                                self.assertEqual(p_c3.stdout.readline().strip(), "ready")
+                                srv._save_active_codex_fork(con_wal, "fork-r10-await-lock", agy_id=cid_r8, main_tid=tid_lock_r8, child_pid=int(p_c3.pid))
+                                s_c3 = srv._CodexForkSession(tid_lock_r8, cid_r8, ws_str)
+                                s_c3.child_id = "fork-r10-await-lock"
+                                s_c3.turn_id = "turn-r10-lock"
+                                s_c3.status = "running"
+                                s_c3.proc = p_c3
+                                with srv._FORK_LOCK:
+                                    srv._FORK_SESSIONS["fork-r10-await-lock"] = s_c3
+                                orig_env_ls = (os.environ.get("ANTIGRAVITY_LS_ADDRESS", ""), os.environ.get("ANTIGRAVITY_CSRF_TOKEN", ""))
+                                os.environ["ANTIGRAVITY_LS_ADDRESS"] = ""
+                                os.environ["ANTIGRAVITY_CSRF_TOKEN"] = ""
+                                def _complete_under_lock() -> None:
+                                    c_h3 = sqlite3.connect(str(wal_db_path), timeout=15.0)
+                                    c_h3.execute("PRAGMA busy_timeout=15000")
+                                    time.sleep(0.84)
+                                    c_h3.execute("BEGIN IMMEDIATE")
+                                    c_h3.execute("UPDATE source_versions SET updated_at = updated_at WHERE source_client='active_codex_fork'")
+                                    with s_c3._cv:
+                                        s_c3.status = "completed"
+                                        s_c3._cv.notify_all()
+                                    time.sleep(0.35)
+                                    c_h3.rollback()
+                                    c_h3.close()
+                                th_c3 = threading.Thread(target=_complete_under_lock, daemon=True)
+                                t_s3 = time.perf_counter()
+                                th_c3.start()
+                                try:
+                                    res_c3 = srv.codex_fork_run(con_wal, cwd=ws_str, prompt="__AWAIT__", fork_id="fork-r10-await-lock", timeout_seconds=1)
+                                    el_s3 = time.perf_counter() - t_s3
+                                finally:
+                                    os.environ["ANTIGRAVITY_LS_ADDRESS"] = orig_env_ls[0]
+                                    os.environ["ANTIGRAVITY_CSRF_TOKEN"] = orig_env_ls[1]
+                                self.assertEqual(res_c3["status"], "completed")
+                                self.assertLess(el_s3, 1.0, f"Public 1s __AWAIT__ overshot under contention: {el_s3:.3f}s")
+                                self.assertFalse(con_wal.in_transaction)
+                                th_c3.join(timeout=3.0)
+                                th_c3 = None
+                                # Deferred worker should mark total_turns=0 promptly after writer releases lock
+                                dl_def = time.monotonic() + 1.5
+                                while time.monotonic() < dl_def:
+                                    row_d3 = con_wal.execute(
+                                        "SELECT total_turns FROM source_versions WHERE source_client='active_codex_fork' AND session_id='fork-r10-await-lock'"
+                                    ).fetchone()
+                                    if row_d3 is None or int(row_d3[0] or 0) == 0:
+                                        break
+                                    time.sleep(0.02)
+                                row_d3 = con_wal.execute(
+                                    "SELECT total_turns FROM source_versions WHERE source_client='active_codex_fork' AND session_id='fork-r10-await-lock'"
+                                ).fetchone()
+                                self.assertTrue(row_d3 is None or int(row_d3[0] or 0) == 0)
+                                srv._reap_fork_sessions(bridge_con=con_wal)
+                                self.assertEqual(
+                                    con_wal.execute("SELECT COUNT(*) FROM source_versions WHERE source_client='active_codex_fork' AND session_id='fork-r10-await-lock'").fetchone()[0],
+                                    0,
+                                )
+                            finally:
+                                with srv._FORK_LOCK:
+                                    srv._FORK_SESSIONS.pop("fork-r10-await-lock", None)
+                                if th_c3 is not None:
+                                    th_c3.join(timeout=3.0)
+                                if p_c3.poll() is None:
+                                    p_c3.kill()
+                                    p_c3.wait(timeout=2.0)
+                        finally:
+                            for _td in threading.enumerate():
+                                if _td.name == "codex-fork-defer-mark":
+                                    _td.join(timeout=2.0)
+                            con_wal.close()
+                finally:
+                    con.close()
+            finally:
+                self._restore_env(prev_env)
 
 
 if __name__ == "__main__":

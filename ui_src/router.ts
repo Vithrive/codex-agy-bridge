@@ -27,11 +27,12 @@ interface RouterSnapshot {
 }
 
 const rootEl = document.getElementById("app") as HTMLElement;
-const app = new App({ name: "ChatGPT 开关", version: "4.1.6" }, {});
+const app = new App({ name: "ChatGPT 开关", version: "4.2.0" }, {});
 
 let currentSnapshot: RouterSnapshot = {};
 let busyId: string | null = null;
 let errorText = "";
+let callSeq = 0;
 
 function applyThemeFromContext(ctx: any): void {
   if (!ctx) return;
@@ -51,7 +52,8 @@ function render(): void {
   const sessions = currentSnapshot.sessions || [];
   const activeId = currentSnapshot.active_conversation_id || "";
   const activeSession =
-    sessions.find((s) => s.agy_conversation_id === activeId) || sessions[0] || null;
+    (activeId ? sessions.find((s) => s.agy_conversation_id === activeId) : null) || sessions[0] || null;
+  const activeMatched = Boolean(activeId && sessions.some((s) => s.agy_conversation_id === activeId));
 
   let html = "";
 
@@ -157,7 +159,7 @@ function render(): void {
           <div class="row-info">
             <div class="row-name">
               ${escapeHtml(s.agy_title || s.codex_title)}
-              ${isCur ? `<span class="cur-tag">当前</span>` : ""}
+              ${activeMatched && isCur ? `<span class="cur-tag">当前</span>` : ""}
             </div>
             <div class="row-sub">
               ${escapeHtml(s.workspace_name)} · <code>${escapeHtml(s.preset_model || "default")}</code>
@@ -183,7 +185,11 @@ function render(): void {
   rootEl.innerHTML = html;
 
   document.getElementById("btn-refresh")?.addEventListener("click", () => {
-    void callAppTool({ action: "refresh", agy_conversation_id: activeId });
+    void callAppTool({
+      action: "refresh",
+      agy_conversation_id: activeId,
+      cwd: activeSession?.workspace || "",
+    });
   });
 
   document.getElementById("btn-sync")?.addEventListener("click", () => {
@@ -215,6 +221,7 @@ async function callAppTool(args: {
   mode?: "chatgpt" | "gemini";
   cwd?: string;
 }): Promise<void> {
+  const mySeq = ++callSeq;
   busyId = args.agy_conversation_id || "__refresh__";
   errorText = "";
   render();
@@ -223,16 +230,20 @@ async function callAppTool(args: {
       name: "app_set_route_mode",
       arguments: args,
     });
+    if (mySeq !== callSeq) return;
     if (res?.isError) {
       errorText = res.content?.map((c: any) => c?.text || "").join("\n") || "操作失败";
     } else if (res?.structuredContent) {
       currentSnapshot = res.structuredContent as RouterSnapshot;
     }
   } catch (err: any) {
+    if (mySeq !== callSeq) return;
     errorText = err?.message || String(err);
   } finally {
-    busyId = null;
-    render();
+    if (mySeq === callSeq) {
+      busyId = null;
+      render();
+    }
   }
 }
 
