@@ -1,8 +1,11 @@
 {
   "name": "codex-agy-router-ui",
-  "version": "4.2.0",
+  "version": "4.2.2",
   "private": true,
   "type": "module",
+  "scripts": {
+    "build": "esbuild router.ts --bundle --minify --format=iife --target=es2020"
+  },
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "^1.0.0"
   },

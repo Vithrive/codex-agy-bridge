@@ -1,4 +1,4 @@
-# Codex ↔ Antigravity Bridge (`codex-agy-bridge` v4.2.0)
+# Codex ↔ Antigravity Bridge (`codex-agy-bridge` v4.2.2)
 
 <p align="center">
   <img src="assets/logo.svg" width="112" height="112" alt="Codex Antigravity Bridge Logo" />
@@ -24,6 +24,7 @@
    - **Antigravity 2.38+ 分块转录感知与分支 `.db` 步数铁壁保护 (`v4.1.5`)**：全量转录读取器无缝聚合 `logs/chunks/transcript/*.jsonl`（及 `transcript_full/*.jsonl`）与尾部 `logs/transcript.jsonl`，杜绝 `100 KB` 分块轮转被误判为轮次撤回；对带 `parent_references`、`fork_base_c_idx`、原生步骤或分块日志的分支会话实施非破坏性仅镜像增量重建（100% 保留原生步骤与父分支继承历史）。
    - **同 UUID 零墓碑定律与分块历史撤回隔离 (`v4.1.6`)**：彻底移除同 UUID 增量/回滚同步路径中的 `DeleteCascadeTrajectory` 调用（杜绝触发 Antigravity `language_server` 内存只增不删的 `s.deletedIDs` 墓碑导致侧边栏消失），通过原地更新 `.db` 与 `JetboxWriteSummary` 无损刷新摘要与步数；同时严格隔离 `logs/chunks/` 及前序父分支中的历史 `REWIND` 标记并补齐 `.db` 尾部镜像轮次感知，防止陈旧分块撤回误触发 ChatGPT 端回滚。
    - **双端全模型 / 全推理档位与长时非破坏性心跳 (`v4.2.0`)**：原生支持 `gpt-6.3-astra` 与 `persistent` / `ultra` / `max` 推理档位（自动规范化显示名与大小写、三路临时分叉统一继承/传递 `reasoning_effort`、准确回显实际执行档位）；服务端拦截器严格遵循 `<=95s` 单调时钟心跳预算并在超时后返回 `in_progress: true` 续等指令（彻底消除 180s MCP 超时与 `__ABORT__` 误杀长任务）。
+   - **纯只读零写入问答时间线查看器与无损时间戳保护 (`v4.2.1` – `v4.2.2`)**：在 `ChatGPT 开关` 面板当前卡片及每条已绑定会话行新增「🔄 同步展示 Codex 问答」按钮与纯文本安全渲染抽屉（`app_read_codex_turns`，`visibility: ["app"]`、`content: []`、`textContent` 渲染），默认以 `view="timeline"` 按真实问答时间戳将 Codex 问答嵌入或追加至 Antigravity 原生时间线（并支持切换「仅 Codex 问答」）；底层通过纯内存 WAL 快照（`open_ro_wal_snapshot_sqlite`）、无 DB 句柄纯只读快车道分发与取消隔离实现三端数据库文件物理级零写入。所有写入与生命周期路径严禁覆盖或删除原有 ChatGPT / Antigravity 数据库文件与原生记录，仅允许按问答时间戳无损插入/追加（并提供「📥 无损写入会话库」单会话同步按钮）。
    - **真双向边沿归档同步、百 MB 极速增量与并发安全 (`v4.2.0`)**：`sync_session_lifecycle` 实现真正的双向边沿触发 Archive/Unarchive 同步（`Antigravity ⇄ Codex` 均 100% 非破坏性），并在 `ChatGPT 开关` 面板隐藏已归档会话；新增 `1ms` 级 live `daemon/hub_*.json` LS 发现优先、百 MB 多分块尾部 `ordinal` 校验快路径、增量 FTS 分块缓存、`# Response annotations:` 包装清洗、完整分页防御误删与 `Schema v420` 跨进程迁移锁。
    - **单端隔离与最长路径归属保护**：仅在一端打开的目录绝不在另一端制造噪音；父子嵌套工作区精准路由至最深匹配目录。
 

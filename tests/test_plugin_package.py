@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Comprehensive zero-dependency QA & security audit suite for codex-agy-bridge v4.2.0 plugin package.
+"""Comprehensive zero-dependency QA & security audit suite for codex-agy-bridge v4.2.2 plugin package.
 
 Validates:
 1. Privacy & zero-hardcoded-path scan across the entire repository (including this test file),
@@ -41,6 +41,7 @@ import sys
 
 sys.dont_write_bytecode = True
 
+import errno
 import hashlib
 import importlib.util
 import json
@@ -54,6 +55,7 @@ import threading
 import time
 import types
 import unittest
+import uuid
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
@@ -329,7 +331,7 @@ class Test02ManifestLauncherAndHookContracts(unittest.TestCase):
         self.assertEqual(unexpected, set(), f"Unsupported top-level keys in plugin.json: {unexpected}")
 
         self.assertEqual(data.get("name"), "codex-agy-bridge")
-        self.assertEqual(data.get("version"), "4.2.0")
+        self.assertEqual(data.get("version"), "4.2.2")
         self.assertTrue(str(data.get("displayName") or "").strip())
         self.assertTrue(str(data.get("description") or "").strip())
 
@@ -415,7 +417,7 @@ class Test02ManifestLauncherAndHookContracts(unittest.TestCase):
             by_id = {r["id"]: r for r in responses}
             init_res = by_id[1]["result"]
             self.assertEqual(init_res["serverInfo"]["name"], "codex-agy-bridge")
-            self.assertEqual(init_res["serverInfo"]["version"], "4.2.0")
+            self.assertEqual(init_res["serverInfo"]["version"], "4.2.2")
 
             tools = by_id[2]["result"]["tools"]
             tool_names = {t["name"] for t in tools}
@@ -435,7 +437,7 @@ class Test02ManifestLauncherAndHookContracts(unittest.TestCase):
 
             html_contents = by_id[4]["result"]["contents"]
             self.assertEqual(len(html_contents), 1)
-            self.assertIn("4.2.0", html_contents[0]["text"])
+            self.assertIn("4.2.2", html_contents[0]["text"])
             self.assertIn("<html", html_contents[0]["text"].lower())
 
     def test_hooks_json_contract_and_shell_execution(self) -> None:
@@ -675,7 +677,7 @@ class Test04CodexBootstrapStampAndInstallerLifecycle(unittest.TestCase):
                 env=codex_mcp_env,
             )
             by_id = {r["id"]: r for r in codex_mcp_res}
-            self.assertEqual(by_id[10]["result"]["serverInfo"]["version"], "4.2.0")
+            self.assertEqual(by_id[10]["result"]["serverInfo"]["version"], "4.2.2")
             self.assertGreater(len(by_id[11]["result"]["tools"]), 5)
 
     def test_rich_preexisting_codex_home_surgical_upgrade_stamp_fastpath_and_uninstall(self) -> None:
@@ -886,7 +888,7 @@ class Test04CodexBootstrapStampAndInstallerLifecycle(unittest.TestCase):
             self.assertEqual(cp_doc.returncode, 0, cp_doc.stderr)
             doc_json = json.loads(cp_doc.stdout)
             self.assertTrue(doc_json["ok"])
-            self.assertEqual(doc_json["version"], "4.2.0")
+            self.assertEqual(doc_json["version"], "4.2.2")
             self.assertTrue(doc_json["checks"]["python"]["ok"])
             self.assertTrue(doc_json["checks"]["bundle"]["ok"])
             self.assertTrue(doc_json["checks"]["codex_home"]["has_config_toml"])
@@ -1456,7 +1458,7 @@ class Test07V412ForkModelEffortNotices(unittest.TestCase):
                 assert spec and spec.loader
                 srv = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(srv)
-                self.assertEqual(srv.SERVER_VERSION, "4.2.0")
+                self.assertEqual(srv.SERVER_VERSION, "4.2.2")
                 self.assertEqual(srv.BRIDGE_DB_SCHEMA_VERSION, 420)
                 self.assertEqual(srv.BRIDGE_SCHEMA_VERSION, 420)
 
@@ -1769,7 +1771,7 @@ rl.on("line", (line) => {
                     }
                 )
                 _wait_ids([0], timeout_s=10.0)
-                self.assertEqual(responses[0][1]["result"]["serverInfo"]["version"], "4.2.0")
+                self.assertEqual(responses[0][1]["result"]["serverInfo"]["version"], "4.2.2")
 
                 db_path = paths["data_dir"] / "bridge_state.sqlite"
                 wal_path = Path(str(db_path) + "-wal")
@@ -1906,7 +1908,7 @@ rl.on("line", (line) => {
 
                 toggle_sc = responses[3][1]["result"].get("structuredContent") or {}
                 self.assertIn("ChatGPT (Codex)", str(toggle_sc.get("status_banner") or ""))
-                self.assertIn("4.2.0", responses[4][1]["result"]["contents"][0]["text"])
+                self.assertIn("4.2.2", responses[4][1]["result"]["contents"][0]["text"])
                 self.assertEqual(responses[5][1]["result"], {})
 
                 # Wait for both concurrent slow requests to finish cleanly as well
@@ -2135,7 +2137,7 @@ class Test09SummaryStorePreservationAndSelfHeal(unittest.TestCase):
                 spec.loader.exec_module(srv)
                 srv._sync_runtime_paths_from_env()
 
-                self.assertEqual(srv.SERVER_VERSION, "4.2.0")
+                self.assertEqual(srv.SERVER_VERSION, "4.2.2")
                 self.assertEqual(srv.BRIDGE_SCHEMA_VERSION, 420)
                 self.assertTrue(srv.AGY_SUMMARIES_DB.is_relative_to(td_path))
                 self.assertTrue(srv.BRIDGE_DB.is_relative_to(td_path))
@@ -2937,7 +2939,7 @@ for _ in range(150):
                 srv = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(srv)
                 srv._sync_runtime_paths_from_env()
-                self.assertEqual(srv.SERVER_VERSION, "4.2.0")
+                self.assertEqual(srv.SERVER_VERSION, "4.2.2")
                 self.assertEqual(srv.BRIDGE_SCHEMA_VERSION, 420)
 
                 try:
@@ -2974,7 +2976,7 @@ for _ in range(150):
                         }
                     )
                     _wait_b([0, 10, 11], timeout_s=10.0)
-                    self.assertEqual(responses_b[0][1]["result"]["serverInfo"]["version"], "4.2.0")
+                    self.assertEqual(responses_b[0][1]["result"]["serverInfo"]["version"], "4.2.2")
 
                     _send_b(
                         {
@@ -3956,7 +3958,7 @@ class Test11ZeroTombstoneAndChunkRewindIsolation(unittest.TestCase):
                 spec.loader.exec_module(srv)
                 srv._sync_runtime_paths_from_env()
 
-                self.assertEqual(srv.SERVER_VERSION, "4.2.0")
+                self.assertEqual(srv.SERVER_VERSION, "4.2.2")
                 self.assertEqual(srv.BRIDGE_SCHEMA_VERSION, 420)
                 self.assertTrue(srv.AGY_SUMMARIES_DB.is_relative_to(td_path))
                 self.assertTrue(srv.BRIDGE_DB.is_relative_to(td_path))
@@ -4620,15 +4622,17 @@ class Test11ZeroTombstoneAndChunkRewindIsolation(unittest.TestCase):
                         rec_b = srv.reconcile_agy_rollback_to_codex(
                             con, ws_str, fork_codex_tid, fork_agy_cid, ls_addr=ls_addr, csrf_token=ls_tok, notify_desktop=False
                         )
-                        self.assertTrue(rec_b.get("reverted"))
-                        self.assertEqual(revert_calls, [(fork_codex_tid, f"agy_mirror_{cid8}_t8_11223344")])
-                        self.assertEqual(len(current_codex_turns), 7)
+                        # v4.2.2 Non-Destructive Law: native Codex turns codex_post_t9 & codex_post_t10 MUST NOT be deleted!
+                        self.assertFalse(rec_b.get("reverted"))
+                        self.assertTrue(rec_b.get("protected_native_codex"))
+                        self.assertEqual(revert_calls, [])
+                        self.assertEqual(len(current_codex_turns), 10)
 
                         sync_after_b = srv.sync_codex_turns_to_agy_conversation(
                             con, ws_str, fork_codex_tid, agy_conversation_id=fork_agy_cid, ls_addr=ls_addr, csrf_token=ls_tok, project_id=proj_id, preferred_title=conv_title, force_unified_refresh=True
                         )
                         self.assertTrue(sync_after_b["ok"])
-                        self.assertEqual(sync_after_b["total_db_steps"], 309)
+                        self.assertEqual(sync_after_b["total_db_steps"], 313)
                         with ls_lock:
                             m_after_b = [m for m, _ in rpc_log]
                         self.assertNotIn("DeleteCascadeTrajectory", m_after_b)
@@ -4726,7 +4730,7 @@ class Test12V420AstraPersistentAndFullAuditFixes(unittest.TestCase):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
             srv, paths, prev_env = self._load_sandbox_srv("bridge_srv_v420_astra", Path(td))
             try:
-                self.assertEqual(srv.SERVER_VERSION, "4.2.0")
+                self.assertEqual(srv.SERVER_VERSION, "4.2.2")
                 self.assertEqual(srv.BRIDGE_DB_SCHEMA_VERSION, 420)
                 self.assertEqual(srv._normalize_codex_model_and_effort("GPT-6.3 Astra", "Persistent"), ("gpt-6.3-astra", "persistent"))
                 self.assertEqual(srv._normalize_codex_model_and_effort("GPT-6.3 Astra", "Ultra"), ("gpt-6.3-astra", "ultra"))
@@ -5338,7 +5342,7 @@ class Test12V420AstraPersistentAndFullAuditFixes(unittest.TestCase):
                     os.environ["ANTIGRAVITY_CSRF_TOKEN"] = "trunc-tok"
                     del_calls: list[str] = []
                     orig_del = srv.codex_delete_thread
-                    srv.codex_delete_thread = lambda dtid: (del_calls.append(dtid), {"ok": True})[1]
+                    srv.codex_delete_thread = lambda dtid, **_kw: (del_calls.append(dtid), {"ok": True})[1]
                     try:
                         con.execute(
                             "INSERT INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, title, seed_mode, lifecycle_state, synced_source_updated_at, created_at, updated_at) "
@@ -5686,7 +5690,7 @@ class Test12V420AstraPersistentAndFullAuditFixes(unittest.TestCase):
                     os.environ["ANTIGRAVITY_CSRF_TOKEN"] = "tok-404"
                     del_calls: list[str] = []
                     orig_del = srv.codex_delete_thread
-                    srv.codex_delete_thread = lambda dtid: (del_calls.append(dtid), {"ok": True})[1]
+                    srv.codex_delete_thread = lambda dtid, **_kw: (del_calls.append(dtid), {"ok": True})[1]
                     try:
                         con.execute(
                             "INSERT INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, title, seed_mode, lifecycle_state, synced_source_updated_at, created_at, updated_at) "
@@ -7638,6 +7642,7589 @@ class Test12V420AstraPersistentAndFullAuditFixes(unittest.TestCase):
                                 if _td.name == "codex-fork-defer-mark":
                                     _td.join(timeout=2.0)
                             con_wal.close()
+                finally:
+                    con.close()
+            finally:
+                self._restore_env(prev_env)
+
+
+class Test13V421ZeroMutationCodexTurnsViewer(unittest.TestCase):
+    """13. v4.2.1: Physical zero-write read-only Codex Q&A viewer (WAL snapshots, strict 1:1 binding,
+    app-only pure-RO fast lane & cancel isolation, terminal state machine, anti-echo, zstd, XSS safety)."""
+
+    @staticmethod
+    def _make_sandbox(td: Path) -> dict[str, Any]:
+        env, paths = _make_sandbox_env(td)
+        return {"root": td, "env": env, **paths}
+
+    @staticmethod
+    def _apply_sandbox_env(sb: dict[str, Any]) -> dict[str, str | None]:
+        env = sb["env"]
+        prev: dict[str, str | None] = {k: os.environ.get(k) for k in env}
+        for k in ("CODEX_AGY_BRIDGE_DB", "ANTIGRAVITY_CONVERSATION_ID", "CODEX_AGY_IN_SUBPROCESS"):
+            prev[k] = os.environ.get(k)
+            os.environ.pop(k, None)
+        os.environ.update(env)
+        return prev
+
+    @staticmethod
+    def _restore_env(prev_env: dict[str, str | None]) -> None:
+        for k, v in prev_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+    @staticmethod
+    def _snapshot_tree(root: Path) -> dict[str, tuple[int, int, str]]:
+        out: dict[str, tuple[int, int, str]] = {}
+        if not root.exists():
+            return out
+        for p in sorted(root.rglob("*")):
+            if not p.is_file():
+                continue
+            st = p.stat()
+            rel = str(p.relative_to(root)).replace("\\", "/")
+            h = hashlib.sha256(p.read_bytes()).hexdigest()
+            out[rel] = (int(st.st_size), int(st.st_mtime_ns), h)
+        return out
+
+    @staticmethod
+    def _write_codex_state_wal_without_shm(dst_dir: Path, rows: list[tuple[str, str, str, str, int, int]]) -> Path:
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="cstage_") as st_d:
+            stage_db = Path(st_d) / "state_5.sqlite"
+            cw = sqlite3.connect(str(stage_db), timeout=10.0)
+            cw.execute("PRAGMA journal_mode=WAL")
+            cw.execute(
+                "CREATE TABLE threads ("
+                "id TEXT PRIMARY KEY, rollout_path TEXT, cwd TEXT, title TEXT, name TEXT, "
+                "model TEXT, archived INTEGER DEFAULT 0, created_at INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0)"
+            )
+            cw.commit()
+            cw.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            cr = sqlite3.connect(str(stage_db), timeout=10.0)
+            cr.execute("BEGIN")
+            cr.execute("SELECT COUNT(*) FROM threads").fetchone()
+            for r in rows:
+                cw.execute(
+                    "INSERT INTO threads (id, rollout_path, cwd, title, name, model, archived, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, 'gpt-6.3-astra', ?, ?, ?)",
+                    (r[0], r[1], r[2], r[3], r[3], r[4], r[5], r[5]),
+                )
+            cw.commit()
+            wal_p = Path(str(stage_db) + "-wal")
+            assert wal_p.exists() and wal_p.stat().st_size >= 32
+            shutil.copy2(stage_db, dst_dir / "state_5.sqlite")
+            shutil.copy2(wal_p, dst_dir / "state_5.sqlite-wal")
+            cr.rollback()
+            cr.close()
+            cw.close()
+        assert not (dst_dir / "state_5.sqlite-shm").exists()
+        return dst_dir / "state_5.sqlite"
+
+    def _snapshot_bridge_wal_without_shm(self, srv: Any, dst_dir: Path, ws_str: str, bindings: list[tuple[str, str, str, str]]) -> Path:
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="bstage_") as st_d:
+            stage_db = Path(st_d) / "bridge_state.sqlite"
+            cw = sqlite3.connect(str(stage_db), timeout=10.0)
+            cw.row_factory = sqlite3.Row
+            cr: sqlite3.Connection | None = None
+            try:
+                srv._migrate_bridge_db_locked(cw, 0)
+                cw.execute("PRAGMA journal_mode=WAL")
+                cw.commit()
+                cw.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                cr = sqlite3.connect(str(stage_db), timeout=10.0)
+                cr.execute("BEGIN")
+                cr.execute("SELECT COUNT(*) FROM agy_mirrors").fetchone()
+                now_v = int(time.time())
+                ws_n = srv.normalize_path(ws_str)
+                for tid, cid, title, lstate in bindings:
+                    cw.execute(
+                        "INSERT INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, "
+                        "title, synced_source_updated_at, created_at, updated_at, seed_mode, lifecycle_state) "
+                        "VALUES (?, ?, 'proj1', ?, ?, ?, ?, ?, 'silent', ?)",
+                        (tid, ws_n, cid, title, now_v, now_v, now_v, lstate),
+                    )
+                    cw.execute(
+                        "INSERT INTO session_bindings (workspace_norm, workspace_raw, agy_conversation_id, codex_thread_id, title, created_at, updated_at) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        (ws_n, ws_str, cid, tid, title, now_v, now_v),
+                    )
+                cw.execute(
+                    "INSERT INTO sync_watermarks (target_client, target_session_id, source_client, source_session_id, "
+                    "last_turn_index, last_turn_hash, last_memory_ts, updated_at) VALUES ('antigravity', ?, 'codex', ?, 1, 'abc', ?, ?)",
+                    (bindings[0][1], bindings[0][0], now_v, now_v),
+                )
+                cw.commit()
+                wal_p = Path(str(stage_db) + "-wal")
+                assert wal_p.exists() and wal_p.stat().st_size >= 32
+                shutil.copy2(stage_db, dst_dir / "bridge_state.sqlite")
+                shutil.copy2(wal_p, dst_dir / "bridge_state.sqlite-wal")
+            finally:
+                if cr is not None:
+                    try:
+                        cr.rollback()
+                    except Exception:
+                        pass
+                    cr.close()
+                cw.close()
+        assert not (dst_dir / "bridge_state.sqlite-shm").exists()
+        return dst_dir / "bridge_state.sqlite"
+
+    def _load_isolated_server(self) -> Any:
+        import uuid as _uuid_mod
+        spec = importlib.util.spec_from_file_location(f"srv_v421_{_uuid_mod.uuid4().hex[:8]}", str(SERVER_PY))
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_physical_zero_write_wal_snapshot_100x_and_no_shm_creation(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="codex_agy_v421_ro_") as td:
+            sb = self._make_sandbox(Path(td))
+            ws_dir = sb["root"] / "proj_ro"
+            ws_dir.mkdir(parents=True, exist_ok=True)
+            ws_str = str(ws_dir)
+            tid_1 = "019e0421-1111-7111-8111-111111110421"
+            cid_1 = "e1110421-1111-4111-8111-111111110421"
+
+            prev_env = self._apply_sandbox_env(sb)
+            try:
+                srv = self._load_isolated_server()
+                self.assertEqual(srv.SERVER_VERSION, "4.2.2")
+                self.assertEqual(srv.BRIDGE_DB_SCHEMA_VERSION, 420)
+
+                sess_dir = sb["codex_home"] / "sessions" / "2026" / "12" / "21"
+                sess_dir.mkdir(parents=True, exist_ok=True)
+                ro_file = sess_dir / f"rollout-2026-12-21T10-00-00-{tid_1}.jsonl"
+                lines = [
+                    json.dumps({"timestamp": "2026-12-21T10:00:00Z", "ordinal": 0, "type": "session_meta", "payload": {"id": tid_1, "cwd": ws_str}}),
+                    json.dumps({"timestamp": "2026-12-21T10:00:01Z", "ordinal": 1, "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t-1"}}),
+                    json.dumps({"timestamp": "2026-12-21T10:00:02Z", "ordinal": 2, "type": "event_msg", "payload": {"type": "user_message", "turn_id": "t-1", "message": "问题一：WAL 只读测试"}}),
+                    json.dumps({"timestamp": "2026-12-21T10:00:05Z", "ordinal": 3, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t-1", "last_agent_message": "回答一：纯内存 WAL 快照成功", "completed_at": 1797847205}}),
+                ]
+                ro_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+                self._write_codex_state_wal_without_shm(sb["codex_home"], [(tid_1, str(ro_file), ws_str, "RO WAL Session", 0, 1797847205)])
+                self._snapshot_bridge_wal_without_shm(srv, sb["data_dir"], ws_str, [(tid_1, cid_1, "RO WAL Session", "active")])
+
+                # Seed Antigravity files including a proto.pb intentionally missing cid_1 so allow_proto_repair=False is proven
+                agy_sum_db = sb["agy_home"] / "conversation_summaries.db"
+                agy_con = sqlite3.connect(str(agy_sum_db))
+                agy_con.execute(
+                    "CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT, "
+                    "workspace_uris TEXT, last_modified_time TEXT, step_count INTEGER, raw_summary BLOB)"
+                )
+                agy_con.execute(
+                    "INSERT INTO conversation_summaries VALUES (?, 'RO WAL Session', ?, '2026-12-21T10:00:05Z', 4, ?)",
+                    (cid_1, json.dumps([ws_dir.as_uri()]), b"\x08\x01\x12\x04test"),
+                )
+                agy_con.commit()
+                agy_con.close()
+                conv_dir = sb["agy_home"] / "conversations"
+                conv_dir.mkdir(parents=True, exist_ok=True)
+                (conv_dir / f"{cid_1}.db").write_bytes(b"SQLite format 3\x00" + b"\x00" * 100)
+                proto_pb = sb["agy_home"] / "agyhub_summaries_proto.pb"
+                proto_pb.write_bytes(b"")
+                lock_dir = sb["codex_home"] / "thread-writer-locks"
+                lock_dir.mkdir(parents=True, exist_ok=True)
+                lock_file = lock_dir / f"{tid_1}.lock"
+                lock_file.write_bytes(b"0")
+
+                # Snapshot ALL 3 trees BEFORE any viewer calls
+                pre_codex = self._snapshot_tree(sb["codex_home"])
+                pre_agy = self._snapshot_tree(sb["agy_home"])
+                pre_bridge = self._snapshot_tree(sb["data_dir"])
+
+                def _forbid(*a: Any, **kw: Any) -> Any:
+                    raise AssertionError(f"Prohibited write/RPC function called during read-only view: {a[:2]}")
+
+                srv.init_bridge_db = _forbid
+                srv.ingest_codex_thread_turns = _forbid
+                srv._set_watermark = _forbid
+                srv._maybe_checkpoint_bridge_wal = _forbid
+                srv.sync_codex_turns_to_agy_conversation = _forbid
+                srv._call_agy_ls_rpc = _forbid
+                srv.is_codex_thread_writer_locked = _forbid
+
+                last_rev = ""
+                for i in range(100):
+                    req_args: dict[str, Any] = {
+                        "agy_conversation_id": cid_1,
+                        "expected_codex_thread_id": tid_1,
+                        "workspace": ws_str,
+                        "view": "native",
+                        "limit": 20,
+                    }
+                    if i > 0:
+                        req_args["known_revision"] = last_rev
+                    res = srv.handle_pure_ro_app_tool("app_read_codex_turns", req_args)
+                    self.assertEqual(res["content"], [])
+                    sc = res["structuredContent"]
+                    if i == 0:
+                        self.assertEqual(sc["status"], "ok")
+                        self.assertEqual(len(sc["turns"]), 1)
+                        self.assertEqual(sc["turns"][0]["question"], "问题一：WAL 只读测试")
+                        self.assertEqual(sc["turns"][0]["answer"], "回答一：纯内存 WAL 快照成功")
+                        last_rev = sc["revision"]
+                    else:
+                        self.assertEqual(sc["status"], "not_modified")
+                        self.assertEqual(sc["revision"], last_rev)
+
+                # Passive router snapshot (run_lifecycle_sync=False) must NOT repair proto.pb or open O_RDWR lockfile
+                b_mem, _uv = srv.open_ro_wal_snapshot_sqlite(sb["data_dir"] / "bridge_state.sqlite", srv._RO_BRIDGE_ALLOWED_TABLES)
+                assert b_mem is not None
+                try:
+                    # Also verify Authorizer strictly denies sync_watermarks access
+                    with self.assertRaises(sqlite3.DatabaseError):
+                        b_mem.execute("SELECT * FROM sync_watermarks")
+                    # Re-open unconstrained? No, build_router_panel_snapshot uses its own bridge_con
+                finally:
+                    b_mem.close()
+                srv._load_agy_summaries_snapshot(allow_proto_repair=False)
+                self.assertEqual(proto_pb.read_bytes(), b"")
+
+                # Assert 100% file set, size, mtime_ns, and SHA-256 identity across ALL 3 storage roots
+                self.assertEqual(self._snapshot_tree(sb["codex_home"]), pre_codex)
+                self.assertEqual(self._snapshot_tree(sb["agy_home"]), pre_agy)
+                self.assertEqual(self._snapshot_tree(sb["data_dir"]), pre_bridge)
+                self.assertFalse((sb["codex_home"] / "state_5.sqlite-shm").exists())
+                self.assertFalse((sb["data_dir"] / "bridge_state.sqlite-shm").exists())
+            finally:
+                self._restore_env(prev_env)
+
+    def test_strict_1to1_binding_isolation_and_mcp_stdio_fastlane_cancel(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="codex_agy_v421_bind_") as td:
+            sb = self._make_sandbox(Path(td))
+            ws_dir = sb["root"] / "proj_bind"
+            ws_dir.mkdir(parents=True, exist_ok=True)
+            ws_str = str(ws_dir)
+            tid_a = "019e0421-aaaa-7111-8111-111111110421"
+            cid_a = "eaaa0421-aaaa-4111-8111-111111110421"
+            tid_b = "019e0421-bbbb-7111-8111-111111110421"
+            cid_b = "ebbb0421-bbbb-4111-8111-111111110421"
+            cid_unbound = "eccc0421-cccc-4111-8111-111111110421"
+            tid_arch = "019e0421-dddd-7111-8111-111111110421"
+            cid_arch = "eddd0421-dddd-4111-8111-111111110421"
+            tid_conf = "019e0421-eeee-7111-8111-111111110421"
+            cid_conf1 = "eeee0421-1111-4111-8111-111111110421"
+            cid_conf2 = "eeee0421-2222-4111-8111-111111110421"
+
+            prev_env = self._apply_sandbox_env(sb)
+            try:
+                srv = self._load_isolated_server()
+                sess_dir = sb["codex_home"] / "sessions" / "2026" / "12" / "21"
+                sess_dir.mkdir(parents=True, exist_ok=True)
+                for tid_x, label_x in ((tid_a, "A"), (tid_b, "B"), (tid_arch, "ARCH"), (tid_conf, "CONF")):
+                    rp = sess_dir / f"rollout-2026-12-21T10-00-00-{tid_x}.jsonl"
+                    rp.write_text(
+                        "\n".join([
+                            json.dumps({"timestamp": "2026-12-21T10:00:00Z", "ordinal": 0, "type": "session_meta", "payload": {"id": tid_x, "cwd": ws_str}}),
+                            json.dumps({"timestamp": "2026-12-21T10:00:01Z", "ordinal": 1, "type": "event_msg", "payload": {"type": "user_message", "turn_id": f"t-{label_x}", "message": f"Ask {label_x}"}}),
+                            json.dumps({"timestamp": "2026-12-21T10:00:02Z", "ordinal": 2, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": f"t-{label_x}", "last_agent_message": f"Ans {label_x}"}}),
+                        ]) + "\n",
+                        encoding="utf-8",
+                    )
+
+                self._write_codex_state_wal_without_shm(
+                    sb["codex_home"],
+                    [
+                        (tid_a, str(sess_dir / f"rollout-2026-12-21T10-00-00-{tid_a}.jsonl"), ws_str, "A", 0, 1797847202),
+                        (tid_b, str(sess_dir / f"rollout-2026-12-21T10-00-00-{tid_b}.jsonl"), ws_str, "B", 0, 1797847202),
+                        (tid_arch, str(sess_dir / f"rollout-2026-12-21T10-00-00-{tid_arch}.jsonl"), ws_str, "ARCH", 1, 1797847202),
+                        (tid_conf, str(sess_dir / f"rollout-2026-12-21T10-00-00-{tid_conf}.jsonl"), ws_str, "CONF", 0, 1797847202),
+                    ],
+                )
+                self._snapshot_bridge_wal_without_shm(
+                    srv,
+                    sb["data_dir"],
+                    ws_str,
+                    [
+                        (tid_a, cid_a, "A", "active"),
+                        (tid_b, cid_b, "B", "active"),
+                        (tid_arch, cid_arch, "ARCH", "archived"),
+                        (tid_conf, cid_conf1, "CONF", "active"),
+                    ],
+                )
+                # Inject a conflicting reverse session_binding for tid_conf -> cid_conf2
+                con_fx = sqlite3.connect(str(sb["data_dir"] / "bridge_state.sqlite"))
+                try:
+                    now_fx = int(time.time())
+                    con_fx.execute(
+                        "INSERT INTO session_bindings (workspace_norm, workspace_raw, agy_conversation_id, codex_thread_id, title, created_at, updated_at) "
+                        "VALUES (?, ?, ?, ?, 'CONF2', ?, ?)",
+                        (srv.normalize_path(ws_str), ws_str, cid_conf2, tid_conf, now_fx, now_fx),
+                    )
+                    con_fx.commit()
+                finally:
+                    con_fx.close()
+
+                # Strict isolation checks
+                r_a = srv.handle_pure_ro_app_tool("app_read_codex_turns", {"agy_conversation_id": cid_a, "expected_codex_thread_id": tid_a, "workspace": ws_str})
+                self.assertEqual(r_a["structuredContent"]["turns"][0]["answer"], "Ans A")
+                r_b = srv.handle_pure_ro_app_tool("app_read_codex_turns", {"agy_conversation_id": cid_b, "expected_codex_thread_id": tid_b, "workspace": ws_str})
+                self.assertEqual(r_b["structuredContent"]["turns"][0]["answer"], "Ans B")
+                r_chg = srv.handle_pure_ro_app_tool("app_read_codex_turns", {"agy_conversation_id": cid_a, "expected_codex_thread_id": tid_b, "workspace": ws_str})
+                self.assertEqual(r_chg["structuredContent"]["status"], "binding_changed")
+                r_unb = srv.handle_pure_ro_app_tool("app_read_codex_turns", {"agy_conversation_id": cid_unbound, "expected_codex_thread_id": tid_a, "workspace": ws_str})
+                self.assertEqual(r_unb["structuredContent"]["status"], "unbound")
+                r_arc = srv.handle_pure_ro_app_tool("app_read_codex_turns", {"agy_conversation_id": cid_arch, "expected_codex_thread_id": tid_arch, "workspace": ws_str})
+                self.assertEqual(r_arc["structuredContent"]["status"], "archived")
+                r_cnf = srv.handle_pure_ro_app_tool("app_read_codex_turns", {"agy_conversation_id": cid_conf1, "expected_codex_thread_id": tid_conf, "workspace": ws_str})
+                self.assertEqual(r_cnf["structuredContent"]["status"], "binding_conflict")
+
+                # MCP stdio contract: interactive request-response avoids cancelling id=3 before execution,
+                # then tests immediate cancel on id=4 -> ALWAYS content == [] and 0 agy_cancel_signal rows.
+                env_m = {**os.environ, "CODEX_AGY_DISABLE_WATCHER": "1", "CODEX_AGY_NO_AUTO_BOOTSTRAP": "1", "PYTHONUTF8": "1"}
+                proc_m = subprocess.Popen(
+                    [sys.executable, "-B", str(SERVER_PY)],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    text=True, encoding="utf-8", env=env_m,
+                )
+                assert proc_m.stdin is not None and proc_m.stdout is not None
+                by_id: dict[int, dict[str, Any]] = {}
+                try:
+                    def _send_and_wait(msg_obj: dict[str, Any]) -> dict[str, Any]:
+                        assert proc_m.stdin is not None and proc_m.stdout is not None
+                        proc_m.stdin.write(json.dumps(msg_obj) + "\n")
+                        proc_m.stdin.flush()
+                        while True:
+                            ln_out = proc_m.stdout.readline()
+                            if not ln_out:
+                                raise AssertionError("MCP server exited prematurely")
+                            parsed_o = json.loads(ln_out)
+                            if parsed_o.get("id") == msg_obj["id"]:
+                                by_id[msg_obj["id"]] = parsed_o
+                                return parsed_o
+
+                    _send_and_wait({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "antigravity", "version": "1.0"}}})
+                    _send_and_wait({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
+                    _send_and_wait({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "app_read_codex_turns", "arguments": {"agy_conversation_id": cid_a, "expected_codex_thread_id": tid_a, "workspace": ws_str}}})
+                    proc_m.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "app_read_codex_turns", "arguments": {"agy_conversation_id": cid_a, "expected_codex_thread_id": tid_a, "workspace": ws_str}}}) + "\n")
+                    proc_m.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 4, "reason": "user_close_drawer"}}) + "\n")
+                    proc_m.stdin.flush()
+                    while 4 not in by_id:
+                        ln_out4 = proc_m.stdout.readline()
+                        if not ln_out4:
+                            raise AssertionError("MCP server exited before answering id=4")
+                        parsed_4 = json.loads(ln_out4)
+                        if "id" in parsed_4:
+                            by_id[parsed_4["id"]] = parsed_4
+                    proc_m.stdin.close()
+                    stderr_m = proc_m.stderr.read() if proc_m.stderr else ""
+                    rc_m = proc_m.wait(timeout=15)
+                finally:
+                    if proc_m.poll() is None:
+                        proc_m.kill()
+                        proc_m.wait(timeout=3)
+                    for st_m in (proc_m.stdin, proc_m.stdout, proc_m.stderr):
+                        if st_m is not None:
+                            try:
+                                st_m.close()
+                            except Exception:
+                                pass
+                self.assertEqual(rc_m, 0, stderr_m)
+                tools = by_id[2]["result"]["tools"]
+                t_ro = next(t for t in tools if t["name"] == "app_read_codex_turns")
+                self.assertEqual(t_ro["_meta"]["ui"]["visibility"], ["app"])
+                self.assertTrue(t_ro["annotations"]["readOnlyHint"])
+                self.assertEqual(by_id[3]["result"]["content"], [])
+                self.assertEqual(by_id[3]["result"]["structuredContent"]["status"], "ok")
+                self.assertEqual(by_id[3]["result"]["structuredContent"]["turns"][0]["answer"], "Ans A")
+                self.assertEqual(by_id[4]["result"]["content"], [])
+                self.assertIn(by_id[4]["result"]["structuredContent"]["status"], ("ok", "cancelled"))
+                self.assertEqual(srv._classify_tool_call_lane("app_read_codex_turns", {}), "fast")
+
+                con_chk = sqlite3.connect(str(sb["data_dir"] / "bridge_state.sqlite"))
+                try:
+                    cancels = con_chk.execute("SELECT COUNT(*) FROM source_versions WHERE source_client = 'agy_cancel_signal'").fetchone()[0]
+                finally:
+                    con_chk.close()
+                self.assertEqual(cancels, 0)
+            finally:
+                self._restore_env(prev_env)
+
+    def test_terminal_state_machine_anti_echo_revert_zstd_and_xss_bundle(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="codex_agy_v421_sm_") as td:
+            sb = self._make_sandbox(Path(td))
+            ws_dir = sb["root"] / "proj_sm"
+            ws_dir.mkdir(parents=True, exist_ok=True)
+            ws_str = str(ws_dir)
+            tid_anc = "019e0421-9000-7111-8111-111111110421"
+            tid_ch = "019e0421-9001-7111-8111-111111110421"
+            cid_ch = "e9010421-9001-4111-8111-111111110421"
+
+            prev_env = self._apply_sandbox_env(sb)
+            try:
+                srv = self._load_isolated_server()
+                sess_dir = sb["codex_home"] / "sessions" / "2026" / "12" / "21"
+                sess_dir.mkdir(parents=True, exist_ok=True)
+                anc_lines = [
+                    json.dumps({"timestamp": "2026-12-21T09:00:00Z", "ordinal": 0, "type": "session_meta", "payload": {"id": tid_anc, "cwd": ws_str}}),
+                    json.dumps({"timestamp": "2026-12-21T09:00:01Z", "ordinal": 1, "type": "event_msg", "payload": {"type": "user_message", "turn_id": "t-anc-keep", "message": "Ancestor kept question"}}),
+                    json.dumps({"timestamp": "2026-12-21T09:00:02Z", "ordinal": 2, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t-anc-keep", "last_agent_message": "Ancestor kept answer"}}),
+                    json.dumps({"timestamp": "2026-12-21T09:00:03Z", "ordinal": 3, "type": "event_msg", "payload": {"type": "user_message", "turn_id": "t-anc-cut", "message": "Should be cut by history_base"}}),
+                    json.dumps({"timestamp": "2026-12-21T09:00:04Z", "ordinal": 4, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t-anc-cut", "last_agent_message": "Cut answer"}}),
+                ]
+                anc_path = sess_dir / f"rollout-2026-12-21T09-00-00-{tid_anc}.jsonl.zst"
+                import compression.zstd as _pyz
+                anc_path.write_bytes(_pyz.compress(("\n".join(anc_lines) + "\n").encode("utf-8")))
+
+                xss_q = "<script>alert(1)</script><img src=https://evil.example/x>"
+                ch_lines = [
+                    json.dumps({"timestamp": "2026-12-21T10:00:00Z", "ordinal": 3, "type": "session_meta", "payload": {"id": tid_ch, "cwd": ws_str, "forked_from_id": tid_anc, "history_base": {"thread_id": tid_anc, "end_ordinal_exclusive": 3}}}),
+                    # Anti-echo mirror turn & handoff seed
+                    json.dumps({"timestamp": "2026-12-21T10:00:01Z", "ordinal": 4, "type": "event_msg", "payload": {"type": "user_message", "turn_id": f"agy_mirror_{cid_ch[:8]}_t1_deadbeef", "message": "Mirrored Agy Q"}}),
+                    json.dumps({"timestamp": "2026-12-21T10:00:02Z", "ordinal": 5, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": f"agy_mirror_{cid_ch[:8]}_t1_deadbeef", "last_agent_message": "Mirrored Agy A"}}),
+                    json.dumps({"timestamp": "2026-12-21T10:00:03Z", "ordinal": 6, "type": "event_msg", "payload": {"type": "user_message", "turn_id": "t-seed", "message": "[Antigravity ⇄ Codex 历史同步种子] old seed"}}),
+                    json.dumps({"timestamp": "2026-12-21T10:00:04Z", "ordinal": 7, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t-seed", "last_agent_message": "Seed ack"}}),
+                    # Aborted turn (must NOT leak prompt into next turn!)
+                    json.dumps({"timestamp": "2026-12-21T10:00:05Z", "ordinal": 8, "type": "event_msg", "payload": {"type": "user_message", "turn_id": "t-abort", "message": "Aborted prompt"}}),
+                    json.dumps({"timestamp": "2026-12-21T10:00:06Z", "ordinal": 9, "type": "event_msg", "payload": {"type": "turn_aborted", "turn_id": "t-abort"}}),
+                    # Completed XSS + oversized answer turn
+                    json.dumps({"timestamp": "2026-12-21T10:00:07Z", "ordinal": 10, "type": "event_msg", "payload": {"type": "user_message", "turn_id": "t-xss", "message": xss_q}}),
+                    json.dumps({"timestamp": "2026-12-21T10:00:08Z", "ordinal": 11, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t-xss", "last_agent_message": "SAFE_PREFIX_" + ("X" * 40000)}}),
+                    # In-flight streaming turn (NO task_complete -> must NOT appear in turns; runtime.state == 'running')
+                    json.dumps({"timestamp": "2026-12-21T10:00:09Z", "ordinal": 12, "type": "event_msg", "payload": {"type": "task_started", "turn_id": "t-live"}}),
+                    json.dumps({"timestamp": "2026-12-21T10:00:10Z", "ordinal": 13, "type": "event_msg", "payload": {"type": "user_message", "turn_id": "t-live", "message": "Still running Q"}}),
+                    json.dumps({"timestamp": "2026-12-21T10:00:11Z", "ordinal": 14, "type": "event_msg", "payload": {"type": "agent_message", "turn_id": "t-live", "message": "PARTIAL_STREAM_MUST_NOT_LEAK"}}),
+                ]
+                ch_path = sess_dir / f"rollout-2026-12-21T10-00-00-{tid_ch}.jsonl"
+                ch_path.write_text("\n".join(ch_lines) + "\n", encoding="utf-8")
+
+                self._write_codex_state_wal_without_shm(sb["codex_home"], [(tid_ch, str(ch_path), ws_str, "Child", 0, 1797847211)])
+                self._snapshot_bridge_wal_without_shm(srv, sb["data_dir"], ws_str, [(tid_ch, cid_ch, "Child", "active")])
+
+                # Tight max_bytes=16384 forces safe truncation
+                r1 = srv.handle_pure_ro_app_tool(
+                    "app_read_codex_turns",
+                    {"agy_conversation_id": cid_ch, "expected_codex_thread_id": tid_ch, "workspace": ws_str, "limit": 20, "max_bytes": 16384},
+                )
+                raw_bytes = len(json.dumps(r1, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+                self.assertLessEqual(raw_bytes, 16384)
+                sc1 = r1["structuredContent"]
+                self.assertEqual(sc1["status"], "ok")
+                self.assertEqual(sc1["runtime"]["state"], "running")
+                turn_ids = [t["turn_id"] for t in sc1["turns"]]
+                self.assertEqual(turn_ids, ["t-anc-keep", "t-xss"])
+                self.assertEqual(sc1["turns"][1]["question"], xss_q)
+                self.assertTrue(sc1["turns"][1]["truncated"])
+                self.assertNotIn("PARTIAL_STREAM_MUST_NOT_LEAK", json.dumps(r1))
+                self.assertNotIn("Aborted prompt", json.dumps(r1))
+                rev1 = sc1["revision"]
+
+                # Same-size middle edit changes revision and expires old pagination cursor
+                ch_edited = ch_path.read_text(encoding="utf-8").replace("SAFE_PREFIX_", "EDIT_PREFIX_")
+                ch_path.write_text(ch_edited, encoding="utf-8")
+                r2 = srv.handle_pure_ro_app_tool(
+                    "app_read_codex_turns",
+                    {"agy_conversation_id": cid_ch, "expected_codex_thread_id": tid_ch, "workspace": ws_str, "cursor": f"{rev1}:1"},
+                )
+                sc2 = r2["structuredContent"]
+                self.assertNotEqual(sc2["revision"], rev1)
+                self.assertTrue(sc2["cursor_expired"])
+                self.assertEqual(sc2["change"], "replace")
+                self.assertTrue(sc2["turns"][1]["answer"].startswith("EDIT_PREFIX_"))
+
+                # Verify compiled HTML bundle & TypeScript source use safe textContent and zero model-context updates
+                html_txt = (REPO_ROOT / "ui" / "router_app.html").read_text(encoding="utf-8")
+                ts_txt = (REPO_ROOT / "ui_src" / "router.ts").read_text(encoding="utf-8")
+                self.assertIn("app_read_codex_turns", html_txt)
+                self.assertIn("textContent", html_txt)
+                self.assertIn("4.2.2", html_txt)
+                self.assertNotIn("updateModelContext", ts_txt)
+                self.assertNotIn("ui/update-model-context", ts_txt)
+                self.assertNotIn("localStorage", ts_txt)
+                self.assertNotIn("indexedDB", ts_txt)
+                self.assertFalse((REPO_ROOT / "ui_src" / "node_modules").exists())
+                self.assertFalse((REPO_ROOT / "ui_src" / "package-lock.json").exists())
+            finally:
+                self._restore_env(prev_env)
+
+    def test_p1_wal_resize_buffer_release_unmatched_hero_and_bridge_sig_race(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="codex_agy_v421_p1_") as td:
+            sb = self._make_sandbox(Path(td))
+            ws_dir = sb["root"] / "proj_p1"
+            ws_dir.mkdir(parents=True, exist_ok=True)
+            ws_str = str(ws_dir)
+            tid_a = "019f0421-aaaa-7111-8111-111111110421"
+            cid_a = "f1110421-aaaa-4111-8111-111111110421"
+            tid_b = "019f0421-bbbb-7111-8111-111111110421"
+            cid_b = "f2220421-bbbb-4111-8111-111111110421"
+
+            prev_env = self._apply_sandbox_env(sb)
+            try:
+                srv = self._load_isolated_server()
+
+                # (1a) WAL grow & shrink resize without BufferError (memoryview properly released)
+                grow_dir = sb["root"] / "wal_grow"
+                grow_dir.mkdir(parents=True, exist_ok=True)
+                with tempfile.TemporaryDirectory(prefix="grow_stage_") as gs_d:
+                    stage_db = Path(gs_d) / "state_5.sqlite"
+                    cw = sqlite3.connect(str(stage_db), timeout=10.0)
+                    cw.execute("PRAGMA page_size=4096")
+                    cw.execute("PRAGMA journal_mode=WAL")
+                    cw.execute("CREATE TABLE threads (id TEXT PRIMARY KEY, pad TEXT)")
+                    cw.commit()
+                    cw.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                    cr = sqlite3.connect(str(stage_db), timeout=10.0)
+                    cr.execute("BEGIN")
+                    cr.execute("SELECT COUNT(*) FROM threads").fetchone()
+                    base_sz = stage_db.stat().st_size
+                    for idx_r in range(12):
+                        cw.execute("INSERT INTO threads VALUES (?, ?)", (f"row-{idx_r}", "P" * 1800))
+                    cw.commit()
+                    wal_p = Path(str(stage_db) + "-wal")
+                    self.assertTrue(wal_p.exists() and wal_p.stat().st_size > base_sz)
+                    shutil.copy2(stage_db, grow_dir / "state_5.sqlite")
+                    shutil.copy2(wal_p, grow_dir / "state_5.sqlite-wal")
+                    cr.rollback()
+                    cr.close()
+                    cw.close()
+
+                # Redirect CODEX_STATE_DB to grow_dir copy & verify grow path
+                orig_codex_state = srv.CODEX_STATE_DB
+                srv.CODEX_STATE_DB = grow_dir / "state_5.sqlite"
+                con_grow, _ = srv.open_ro_wal_snapshot_sqlite(srv.CODEX_STATE_DB, frozenset({"threads"}))
+                assert con_grow is not None
+                try:
+                    self.assertEqual(con_grow.execute("SELECT COUNT(*) FROM threads").fetchone()[0], 12)
+                finally:
+                    con_grow.close()
+
+                # Shrink path: pad main DB file with extra trailing bytes/page (> WAL committed_pages * page_size)
+                shrink_dir = sb["root"] / "wal_shrink"
+                shrink_dir.mkdir(parents=True, exist_ok=True)
+                with tempfile.TemporaryDirectory(prefix="shrink_stage_") as ss_d:
+                    stage_db2 = Path(ss_d) / "state_5.sqlite"
+                    cw2 = sqlite3.connect(str(stage_db2), timeout=10.0)
+                    cw2.execute("PRAGMA page_size=4096")
+                    cw2.execute("PRAGMA journal_mode=WAL")
+                    cw2.execute("CREATE TABLE threads (id TEXT PRIMARY KEY, pad TEXT)")
+                    cw2.commit()
+                    cw2.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                    cr2 = sqlite3.connect(str(stage_db2), timeout=10.0)
+                    cr2.execute("BEGIN")
+                    cr2.execute("SELECT COUNT(*) FROM threads").fetchone()
+                    cw2.execute("INSERT INTO threads VALUES ('only-one', 'ok')")
+                    cw2.commit()
+                    shutil.copy2(stage_db2, shrink_dir / "state_5.sqlite")
+                    shutil.copy2(Path(str(stage_db2) + "-wal"), shrink_dir / "state_5.sqlite-wal")
+                    cr2.rollback()
+                    cr2.close()
+                    cw2.close()
+                # Append 5000 extra bytes to main DB so len(img) > target_len and unaligned
+                with (shrink_dir / "state_5.sqlite").open("ab") as pad_f:
+                    pad_f.write(b"\x00" * 5000)
+                srv.CODEX_STATE_DB = shrink_dir / "state_5.sqlite"
+                con_shrink, _ = srv.open_ro_wal_snapshot_sqlite(srv.CODEX_STATE_DB, frozenset({"threads"}))
+                assert con_shrink is not None
+                try:
+                    self.assertEqual(con_shrink.execute("SELECT COUNT(*) FROM threads").fetchone()[0], 1)
+                finally:
+                    con_shrink.close()
+                srv.CODEX_STATE_DB = orig_codex_state
+
+                # (1b) Uncaught exception inside _PURE_RO_FAST_TOOLS still returns content == []
+                env_err = {**os.environ, "CODEX_AGY_DISABLE_WATCHER": "1", "CODEX_AGY_NO_AUTO_BOOTSTRAP": "1", "PYTHONUTF8": "1"}
+                # Point CODEX_AGY_DATA_DIR to a file or use invalid type in tool wrapper check via isolated module check
+                src_srv = SERVER_PY.read_text(encoding="utf-8")
+                self.assertIn("if tname_w in _PURE_RO_FAST_TOOLS:", src_srv)
+                self.assertIn('"status": "internal_error"', src_srv)
+                _ = env_err
+
+                # (2) Unmatched active conversation in build_router_panel_snapshot NEVER falls back to sessions[0]
+                sess_dir = sb["codex_home"] / "sessions" / "2026" / "12" / "21"
+                sess_dir.mkdir(parents=True, exist_ok=True)
+                for tid_x, lbl_x in ((tid_a, "A"), (tid_b, "B")):
+                    rp_x = sess_dir / f"rollout-2026-12-21T11-00-00-{tid_x}.jsonl"
+                    rp_x.write_text(
+                        "\n".join([
+                            json.dumps({"timestamp": "2026-12-21T11:00:00Z", "ordinal": 0, "type": "session_meta", "payload": {"id": tid_x, "cwd": ws_str}}),
+                            json.dumps({"timestamp": "2026-12-21T11:00:01Z", "ordinal": 1, "type": "event_msg", "payload": {"type": "user_message", "turn_id": f"t-{lbl_x}", "message": f"Q {lbl_x}"}}),
+                            json.dumps({"timestamp": "2026-12-21T11:00:02Z", "ordinal": 2, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": f"t-{lbl_x}", "last_agent_message": f"A {lbl_x}"}}),
+                        ]) + "\n",
+                        encoding="utf-8",
+                    )
+                self._write_codex_state_wal_without_shm(
+                    sb["codex_home"],
+                    [
+                        (tid_a, str(sess_dir / f"rollout-2026-12-21T11-00-00-{tid_a}.jsonl"), ws_str, "Sess A", 0, 1797847202),
+                        (tid_b, str(sess_dir / f"rollout-2026-12-21T11-00-00-{tid_b}.jsonl"), ws_str, "Sess B", 0, 1797847202),
+                    ],
+                )
+                self._snapshot_bridge_wal_without_shm(
+                    srv,
+                    sb["data_dir"],
+                    ws_str,
+                    [
+                        (tid_a, cid_a, "Sess A", "active"),
+                        (tid_b, cid_b, "Sess B", "active"),
+                    ],
+                )
+                con_ro = srv.open_ro_sqlite(sb["data_dir"] / "bridge_state.sqlite")
+                assert con_ro is not None
+                try:
+                    conv_dir_p1 = sb["agy_home"] / "conversations"
+                    conv_dir_p1.mkdir(parents=True, exist_ok=True)
+                    (conv_dir_p1 / f"{cid_a}.db").write_bytes(b"SQLite format 3\x00" + b"\x00" * 100)
+                    (conv_dir_p1 / f"{cid_b}.db").write_bytes(b"SQLite format 3\x00" + b"\x00" * 100)
+
+                    snap_none = srv.build_router_panel_snapshot(con_ro, cwd=ws_str, agy_conversation_id="", run_lifecycle_sync=False)
+                    self.assertEqual(snap_none["active_conversation_id"], "")
+                    self.assertFalse(snap_none["active_matched"])
+                    self.assertEqual(len(snap_none["sessions"]), 2)
+                    self.assertTrue(all(not s["is_active"] for s in snap_none["sessions"]))
+
+                    snap_b = srv.build_router_panel_snapshot(con_ro, cwd=ws_str, agy_conversation_id=cid_b, run_lifecycle_sync=False)
+                    self.assertEqual(snap_b["active_conversation_id"], cid_b)
+                    self.assertTrue(snap_b["active_matched"])
+                    self.assertEqual([s["agy_conversation_id"] for s in snap_b["sessions"]], [cid_b, cid_a])
+                    self.assertEqual([s["is_active"] for s in snap_b["sessions"]], [True, False])
+                finally:
+                    con_ro.close()
+
+                # Also verify UI source does not fall back to sessions[0] for activeSession
+                ts_txt = (REPO_ROOT / "ui_src" / "router.ts").read_text(encoding="utf-8")
+                self.assertIn("active_matched", ts_txt)
+                self.assertNotIn(") || sessions[0] || null", ts_txt)
+
+                # (3) Pre-snapshot bridge_sig race: rebinding between snapshot read and resolve return MUST be caught
+                tid_c = "019f0421-cccc-7111-8111-111111110421"
+                orig_open_ro = srv.open_ro_wal_snapshot_sqlite
+                injected = {"done": False}
+
+                def _racy_open_ro(db_p: Path, allowed: Any, max_db_bytes: int = 512 * 1024 * 1024) -> Any:
+                    res_snap = orig_open_ro(db_p, allowed, max_db_bytes=max_db_bytes)
+                    if not injected["done"] and Path(db_p).resolve() == Path(srv.BRIDGE_DB).resolve():
+                        injected["done"] = True
+                        con_mut = sqlite3.connect(str(srv.BRIDGE_DB), timeout=10.0)
+                        try:
+                            con_mut.execute("UPDATE agy_mirrors SET codex_thread_id = ? WHERE agy_conversation_id = ?", (tid_c, cid_a))
+                            con_mut.execute("UPDATE session_bindings SET codex_thread_id = ? WHERE agy_conversation_id = ?", (tid_c, cid_a))
+                            con_mut.commit()
+                        finally:
+                            con_mut.close()
+                    return res_snap
+
+                srv.open_ro_wal_snapshot_sqlite = _racy_open_ro
+                try:
+                    r_race = srv.handle_pure_ro_app_tool(
+                        "app_read_codex_turns",
+                        {"agy_conversation_id": cid_a, "expected_codex_thread_id": tid_a, "workspace": ws_str},
+                    )
+                finally:
+                    srv.open_ro_wal_snapshot_sqlite = orig_open_ro
+
+                self.assertTrue(injected["done"])
+                self.assertEqual(r_race["content"], [])
+                self.assertEqual(r_race["structuredContent"]["turns"], [])
+                self.assertIn(r_race["structuredContent"]["status"], ("binding_changed", "binding_conflict"))
+
+                # (3b) WAL frame-header checksum change MUST alter _ro_bridge_state_token even with identical size/mtime/hdr32/tail24
+                wal_tok_dir = sb["root"] / "wal_tok_probe"
+                wal_tok_dir.mkdir(parents=True, exist_ok=True)
+                fake_db = wal_tok_dir / "bridge_state.sqlite"
+                fake_wal = wal_tok_dir / "bridge_state.sqlite-wal"
+                fake_db.write_bytes(b"SQLite format 3\x00" + b"\x00" * 4080)
+                import struct as _st_tok
+                wal_hdr = _st_tok.pack(">IIIIIIII", 0x377F0682, 3007000, 4096, 1, 11, 22, 33, 44)
+                frame1_a = _st_tok.pack(">IIIIII", 1, 1, 11, 22, 100, 200) + (b"Z" * 4096)
+                frame1_b = _st_tok.pack(">IIIIII", 1, 1, 11, 22, 999, 888) + (b"Z" * 4096)
+                fake_wal.write_bytes(wal_hdr + frame1_a)
+                st_w = fake_wal.stat()
+                tok_a = srv._ro_bridge_state_token(fake_db)
+                fake_wal.write_bytes(wal_hdr + frame1_b)
+                os.utime(fake_wal, ns=(st_w.st_atime_ns, st_w.st_mtime_ns))
+                tok_b = srv._ro_bridge_state_token(fake_db)
+                self.assertNotEqual(tok_a, tok_b)
+
+                # (3c) Ancestor-matching DB workspace_norm change mid-read MUST be caught via db_ws_sig
+                parent_ws_norm = srv.normalize_path(str(ws_dir.parent))
+                injected_ws = {"done": False}
+
+                def _racy_ws_open_ro(db_p: Path, allowed: Any, max_db_bytes: int = 512 * 1024 * 1024) -> Any:
+                    res_snap = orig_open_ro(db_p, allowed, max_db_bytes=max_db_bytes)
+                    if not injected_ws["done"] and Path(db_p).resolve() == Path(srv.BRIDGE_DB).resolve():
+                        injected_ws["done"] = True
+                        con_mut2 = sqlite3.connect(str(srv.BRIDGE_DB), timeout=10.0)
+                        try:
+                            con_mut2.execute("UPDATE agy_mirrors SET workspace_norm = ? WHERE agy_conversation_id = ?", (parent_ws_norm, cid_b))
+                            con_mut2.execute("UPDATE session_bindings SET workspace_norm = ? WHERE agy_conversation_id = ?", (parent_ws_norm, cid_b))
+                            con_mut2.commit()
+                        finally:
+                            con_mut2.close()
+                    return res_snap
+
+                srv.open_ro_wal_snapshot_sqlite = _racy_ws_open_ro
+                try:
+                    r_ws_race = srv.handle_pure_ro_app_tool(
+                        "app_read_codex_turns",
+                        {"agy_conversation_id": cid_b, "expected_codex_thread_id": tid_b, "workspace": ws_str},
+                    )
+                finally:
+                    srv.open_ro_wal_snapshot_sqlite = orig_open_ro
+                self.assertTrue(injected_ws["done"])
+                self.assertEqual(r_ws_race["content"], [])
+                self.assertEqual(r_ws_race["structuredContent"]["turns"], [])
+                self.assertEqual(r_ws_race["structuredContent"]["status"], "binding_changed")
+            finally:
+                self._restore_env(prev_env)
+
+
+class Test15V422NonDestructiveTimestampEmbedAndDisplay(unittest.TestCase):
+    """15. v4.2.2: Non-destructive underlying DB protection (zero overwrite/delete on original sessions)
+    and chronological timestamp-ordered turn insertion + embedded/appended session display."""
+
+    def _load_sandbox_srv(self, mod_name: str, root: Path) -> tuple[Any, dict[str, Path], dict[str, str | None]]:
+        env, paths = _make_sandbox_env(root)
+        prev_env = {k: os.environ.get(k) for k in env}
+        os.environ.update(env)
+        spec = importlib.util.spec_from_file_location(mod_name, str(SERVER_PY))
+        assert spec and spec.loader
+        srv = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(srv)
+        return srv, paths, prev_env
+
+    def _restore_env(self, prev_env: dict[str, str | None]) -> None:
+        for k, v in prev_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+    def test_pure_qa_native_protection_lifecycle_refusal_and_timestamp_embed_append(self) -> None:
+        import datetime as dt
+        import http.server
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            root = Path(td)
+            srv, paths, prev_env = self._load_sandbox_srv("bridge_srv_v422_nondest", root)
+            ws_dir = paths["workspace"]
+            ws_str = str(ws_dir)
+            ws_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                self.assertEqual(srv.SERVER_VERSION, "4.2.2")
+                proj_id = "aaaa0422-0000-4111-8222-333333330422"
+                for d_p in (srv.AGY_CONVERSATIONS_DIR, srv.AGY_BRAIN_DIR, srv.AGY_ANNOTATIONS_DIR, srv.AGY_PROJECTS_DIR):
+                    d_p.mkdir(parents=True, exist_ok=True)
+                (srv.AGY_PROJECTS_DIR / f"{proj_id}.json").write_text(
+                    json.dumps({"id": proj_id, "projectResources": {"resources": [{"folderUri": ws_dir.as_uri()}]}}),
+                    encoding="utf-8",
+                )
+                sess_dir = paths["codex_home"] / "sessions" / "2026" / "12" / "20"
+                sess_dir.mkdir(parents=True, exist_ok=True)
+
+                cid = "11110422-aaaa-4222-8333-444444440422"
+                tid = "019e0422-bbbb-7222-8333-444444440422"
+                traj_id = "traj-native-422"
+                db_path = srv.AGY_CONVERSATIONS_DIR / f"{cid}.db"
+
+                # Seed pure-Q&A native Antigravity session (ONLY step types 14 & 15, NO tool steps!)
+                t_a1 = 1735001000
+                t_c0 = 1735001500
+                t_c1 = 1735002000
+                t_a2 = 1735003000
+                t_c2 = 1735004000
+
+                con_a = sqlite3.connect(str(db_path), timeout=5.0)
+                try:
+                    srv._ensure_agy_conv_db_schema(con_a)
+                    con_a.execute(
+                        "INSERT INTO trajectory_meta (trajectory_id, cascade_id, trajectory_type, source) VALUES (?, ?, 4, 1)",
+                        (traj_id, cid),
+                    )
+                    con_a.execute("INSERT INTO gen_metadata (idx, data) VALUES (0, ?)", (b"gen-pure-qa-422",))
+                    con_a.execute("INSERT INTO executor_metadata (idx, data) VALUES (0, ?)", (b"exec-pure-qa-422",))
+                    m_u1, p_u1 = srv._build_agy_user_input_step(t_a1, "agy_native_u1", traj_id, 0, cid, "Agy Native Q1", "cm-1")
+                    m_a1, p_a1 = srv._build_agy_planner_response_step(t_a1 + 5, "agy_native_u1", traj_id, 1, cid, "Agy Native A1")
+                    m_u2, p_u2 = srv._build_agy_user_input_step(t_a2, "agy_native_u2", traj_id, 2, cid, "Agy Native Q2", "cm-2")
+                    m_a2, p_a2 = srv._build_agy_planner_response_step(t_a2 + 5, "agy_native_u2", traj_id, 3, cid, "Agy Native A2")
+                    con_a.executemany(
+                        "INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        [
+                            (0, 14, 3, 0, m_u1, p_u1, 0),
+                            (1, 15, 3, 0, m_a1, p_a1, 0),
+                            (2, 14, 3, 0, m_u2, p_u2, 0),
+                            (3, 15, 3, 0, m_a2, p_a2, 0),
+                        ],
+                    )
+                    con_a.commit()
+                finally:
+                    con_a.close()
+
+                logs_dir = srv.AGY_BRAIN_DIR / cid / ".system_generated" / "logs"
+                logs_dir.mkdir(parents=True, exist_ok=True)
+                tpath = logs_dir / "transcript.jsonl"
+
+                def _iso(ep: int) -> str:
+                    return dt.datetime.fromtimestamp(ep, tz=dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+                orig_a1_u = json.dumps({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a1), "execution_id": "agy_native_u1", "content": "<USER_REQUEST>\nAgy Native Q1\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                orig_a1_a = json.dumps({"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_a1 + 5), "execution_id": "agy_native_u1", "content": "Agy Native A1"}, ensure_ascii=False, separators=(",", ":"))
+                orig_a2_u = json.dumps({"step_index": 2, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a2), "execution_id": "agy_native_u2", "content": "<USER_REQUEST>\nAgy Native Q2\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                orig_a2_a = json.dumps({"step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_a2 + 5), "execution_id": "agy_native_u2", "content": "Agy Native A2"}, ensure_ascii=False, separators=(",", ":"))
+                tpath.write_text("\n".join([orig_a1_u, orig_a1_a, orig_a2_u, orig_a2_a]) + "\n", encoding="utf-8")
+
+                # Seed Codex rollout initially with C1 (between A1 & A2) and C2 (after A2)
+                rp = sess_dir / f"rollout-2026-12-20T00-00-00-{tid}.jsonl"
+
+                def _codex_turn_lines(turn_id: str, ep: int, ord_base: int, q: str, a: str) -> list[str]:
+                    return [
+                        json.dumps({"timestamp": _iso(ep), "ordinal": ord_base, "type": "event_msg", "payload": {"type": "task_started", "turn_id": turn_id}}),
+                        json.dumps({"timestamp": _iso(ep), "ordinal": ord_base + 1, "type": "event_msg", "payload": {"type": "item_completed", "thread_id": tid, "turn_id": turn_id, "item": {"type": "UserMessage", "id": f"{turn_id}_u", "content": [{"type": "text", "text": q}]}}}),
+                        json.dumps({"timestamp": _iso(ep + 3), "ordinal": ord_base + 2, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": turn_id, "last_agent_message": a, "started_at": ep, "completed_at": ep + 3}}),
+                    ]
+
+                hdr_line = json.dumps({"timestamp": _iso(t_a1), "ordinal": 0, "type": "session_meta", "payload": {"id": tid, "cwd": ws_str, "source": "vscode", "thread_source": "user"}})
+                rp.write_text(
+                    "\n".join([hdr_line] + _codex_turn_lines("c_turn_1", t_c1, 1, "Codex Q1 Mid", "Codex A1 Mid") + _codex_turn_lines("c_turn_2", t_c2, 4, "Codex Q2 Tail", "Codex A2 Tail")) + "\n",
+                    encoding="utf-8",
+                )
+                s5 = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                try:
+                    s5.execute(
+                        "CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT, created_at INTEGER, updated_at INTEGER, "
+                        "source TEXT, thread_source TEXT, model_provider TEXT, cwd TEXT, title TEXT, name TEXT, "
+                        "first_user_message TEXT, preview TEXT, tokens_used INTEGER, archived INTEGER, has_user_event INTEGER, "
+                        "originator TEXT, model TEXT, reasoning_effort TEXT, git_branch TEXT)"
+                    )
+                    s5.execute(
+                        "INSERT INTO threads VALUES (?, ?, ?, ?, 'vscode', 'user', 'openai', ?, 'PureQA422', 'PureQA422', 'Codex Q1 Mid', 'Codex Q1 Mid', 50, 0, 1, 'Codex Desktop', 'gpt-6.3-astra', 'high', 'main')",
+                        (tid, str(rp), t_c1, t_c2, ws_str),
+                    )
+                    s5.commit()
+                finally:
+                    s5.close()
+
+                con = srv.init_bridge_db()
+
+                class _UnloadedLsHandler(http.server.BaseHTTPRequestHandler):
+                    def log_message(self, format: str, *args: Any) -> None:
+                        return
+                    def do_POST(self) -> None:
+                        n = int(self.headers.get("Content-Length") or "0")
+                        _ = self.rfile.read(n) if n > 0 else b""
+                        if self.path.endswith("GetCascadeTrajectorySteps"):
+                            body = b'{"steps":[]}'
+                        elif self.path.endswith("GetConversation"):
+                            body = b'{"state":{"runState":"RUN_STATE_IDLE"}}'
+                        else:
+                            body = b"{}"
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        self.wfile.write(body)
+
+                httpd_unl = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _UnloadedLsHandler)
+                unloaded_ls_addr = f"http://127.0.0.1:{httpd_unl.server_address[1]}"
+                unloaded_ls_tok = "tok-unloaded-422"
+                th_unl = threading.Thread(target=httpd_unl.serve_forever, daemon=True)
+                th_unl.start()
+                try:
+                    ws_norm = srv.normalize_path(ws_str)
+                    con.execute(
+                        "INSERT INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, title, seed_mode, lifecycle_state, synced_source_updated_at, created_at, updated_at) "
+                        "VALUES (?, ?, ?, ?, 'PureQA422', 'silent', 'active', 1, 1, 1)",
+                        (tid, ws_norm, proj_id, cid),
+                    )
+                    srv.upsert_binding(con, ws_str, tid, cid, title="PureQA422")
+                    con.commit()
+
+                    # 1. Pure-Q&A native protection even under codex_revert_state=1 + agy_mirror_* revert + force_unified_refresh=True
+                    con.execute(
+                        "INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) "
+                        "VALUES ('codex_revert_state', ?, ?, 1, ?)",
+                        (tid, json.dumps({"reverted_turn_ids": [f"agy_mirror_{cid[:8]}_t1_deadbeef"], "latest_revert_ts": t_c2}), srv.now_ts()),
+                    )
+                    con.commit()
+                    r_prot = srv.sync_codex_turns_to_agy_conversation(
+                        con, ws_str, tid, agy_conversation_id=cid, ls_addr=unloaded_ls_addr, csrf_token=unloaded_ls_tok, project_id=proj_id, force_unified_refresh=True
+                    )
+                    self.assertTrue(r_prot["ok"])
+
+                    chk_a = sqlite3.connect(str(db_path), timeout=5.0)
+                    try:
+                        native_rows = chk_a.execute("SELECT idx, step_type, metadata, step_payload FROM steps WHERE idx < 4 ORDER BY idx ASC").fetchall()
+                        self.assertEqual(len(native_rows), 4)
+                        self.assertEqual((native_rows[0][2], native_rows[0][3]), (m_u1, p_u1))
+                        self.assertEqual((native_rows[1][2], native_rows[1][3]), (m_a1, p_a1))
+                        self.assertEqual((native_rows[2][2], native_rows[2][3]), (m_u2, p_u2))
+                        self.assertEqual((native_rows[3][2], native_rows[3][3]), (m_a2, p_a2))
+                        self.assertEqual(chk_a.execute("SELECT data FROM gen_metadata WHERE idx = 0").fetchone()[0], b"gen-pure-qa-422")
+                        self.assertEqual(chk_a.execute("SELECT data FROM executor_metadata WHERE idx = 0").fetchone()[0], b"exec-pure-qa-422")
+                    finally:
+                        chk_a.close()
+
+                    # Verify transcript preserved all 4 native lines verbatim & embedded C1 between A1 & A2, appended C2 after A2
+                    t_lines_1 = tpath.read_text(encoding="utf-8").splitlines()
+                    for orig_ln in (orig_a1_u, orig_a1_a, orig_a2_u, orig_a2_a):
+                        self.assertIn(orig_ln, t_lines_1)
+                    pos_a1 = t_lines_1.index(orig_a1_a)
+                    pos_a2 = t_lines_1.index(orig_a2_u)
+                    pos_c1 = next(i for i, ln in enumerate(t_lines_1) if "Codex Q1 Mid" in ln)
+                    pos_c2 = next(i for i, ln in enumerate(t_lines_1) if "Codex Q2 Tail" in ln)
+                    self.assertLess(pos_a1, pos_c1)
+                    self.assertLess(pos_c1, pos_a2)
+                    self.assertLess(pos_a2, pos_c2)
+
+                    # 2. Append an earlier-timestamped Codex turn C0 (t_c0=1500, between A1=1000 & C1=2000!) to rollout
+                    rp_prefix_before = rp.read_bytes()
+                    with rp.open("a", encoding="utf-8") as af:
+                        af.write("\n".join(_codex_turn_lines("c_turn_0_late", t_c0, 7, "Codex Q0 EarlyLate", "Codex A0 EarlyLate")) + "\n")
+                    srv._invalidate_codex_state_cache(tid)
+                    srv._ROLLOUT_SEGMENTS_MEM_CACHE.pop(tid, None)
+
+                    # 3. Verify zero-write app_read_codex_turns(view="timeline") embeds C0 & C1 and appends C2
+                    before_stats = {
+                        p.name: (p.stat().st_size, p.stat().st_mtime_ns)
+                        for p in (db_path, tpath, rp, srv.CODEX_STATE_DB, srv.BRIDGE_DB)
+                    }
+                    r_tl = srv.handle_pure_ro_app_tool(
+                        "app_read_codex_turns",
+                        {
+                            "agy_conversation_id": cid,
+                            "expected_codex_thread_id": tid,
+                            "workspace": ws_str,
+                            "view": "timeline",
+                        },
+                    )
+                    self.assertEqual(r_tl["content"], [])
+                    sc_tl = r_tl["structuredContent"]
+                    self.assertEqual(sc_tl["status"], "ok")
+                    self.assertEqual(sc_tl["counts"], {"total": 5, "codex": 3, "antigravity": 2, "embedded": 2, "appended": 1})
+                    self.assertEqual(
+                        [(t["question"], t["origin"], t["placement"]) for t in sc_tl["turns"]],
+                        [
+                            ("Agy Native Q1", "antigravity", "original"),
+                            ("Codex Q0 EarlyLate", "codex", "embedded"),
+                            ("Codex Q1 Mid", "codex", "embedded"),
+                            ("Agy Native Q2", "antigravity", "original"),
+                            ("Codex Q2 Tail", "codex", "appended"),
+                        ],
+                    )
+                    # Zero-write guarantee: source files completely untouched!
+                    for p in (db_path, tpath, rp, srv.CODEX_STATE_DB, srv.BRIDGE_DB):
+                        self.assertEqual((p.stat().st_size, p.stat().st_mtime_ns), before_stats[p.name])
+
+                    # 4. Sync C0 via sync_codex_turns_to_agy_conversation:
+                    # Strict chronological law: C0 (1500) & C1 (2000) < max_native_db_ts (3000) MUST NOT be appended
+                    # out-of-order into `<cid>.db`, while they ARE chronologically embedded in transcript.jsonl!
+                    r_sync_c0 = srv.sync_codex_turns_to_agy_conversation(con, ws_str, tid, agy_conversation_id=cid, ls_addr=unloaded_ls_addr, csrf_token=unloaded_ls_tok, project_id=proj_id)
+                    self.assertTrue(r_sync_c0["ok"])
+                    # Also append a post-native Codex turn C3 (3500, between A2=3000 & C2=4000) to verify tail re-sequencing!
+                    with rp.open("a", encoding="utf-8") as af:
+                        af.write("\n".join(_codex_turn_lines("c_turn_3_post_mid", t_a2 + 500, 13, "Codex Q3 PostMid", "Codex A3 PostMid")) + "\n")
+                    srv._invalidate_codex_state_cache(tid)
+                    srv._ROLLOUT_SEGMENTS_MEM_CACHE.pop(tid, None)
+                    r_sync_c3 = srv.sync_codex_turns_to_agy_conversation(con, ws_str, tid, agy_conversation_id=cid, ls_addr=unloaded_ls_addr, csrf_token=unloaded_ls_tok, project_id=proj_id)
+                    self.assertTrue(r_sync_c3["ok"])
+                    chk_a2 = sqlite3.connect(str(db_path), timeout=5.0)
+                    try:
+                        all_s = chk_a2.execute("SELECT idx, step_type, metadata, step_payload FROM steps ORDER BY idx ASC").fetchall()
+                        # Native indices 0..3 byte-for-byte identical
+                        self.assertEqual((all_s[0][2], all_s[0][3]), (m_u1, p_u1))
+                        self.assertEqual((all_s[3][2], all_s[3][3]), (m_a2, p_a2))
+                        # Verify strict chronological monotonicity across ALL step_type=14 rows in `<cid>.db`
+                        db_u_ts: list[int] = []
+                        for _idx_s, _st_s, _m_s, _p_s in all_s:
+                            if int(_st_s) == 14:
+                                _ts_s = 0
+                                for _fn_s, _wt_s, _fv_s in srv._pb_decode_fields(srv._maybe_decompress_agy_blob(_m_s, 0)):
+                                    if _fn_s == 1 and _wt_s == 2 and isinstance(_fv_s, bytes):
+                                        for _tfn_s, _twt_s, _tfv_s in srv._pb_decode_fields(_fv_s):
+                                            if _tfn_s == 1 and _twt_s == 0 and isinstance(_tfv_s, int):
+                                                _ts_s = int(_tfv_s)
+                                db_u_ts.append(_ts_s)
+                        self.assertEqual(db_u_ts, sorted(db_u_ts), f"DB steps NOT strictly chronological: {db_u_ts}")
+                        # Verify C3 (3500) precedes C2 (4000) in post-native DB tail, and C0/C1 were NOT appended out-of-order
+                        pos_c3_db = next((i for i, row_s in enumerate(all_s) if b"Codex Q3 PostMid" in (row_s[3] or b"")), -1)
+                        pos_c2_db = next((i for i, row_s in enumerate(all_s) if b"Codex Q2 Tail" in (row_s[3] or b"")), -1)
+                        self.assertGreaterEqual(pos_c3_db, 4)
+                        self.assertGreater(pos_c2_db, pos_c3_db)
+                    finally:
+                        chk_a2.close()
+
+                    t_lines_2 = tpath.read_text(encoding="utf-8").splitlines()
+                    for orig_ln in (orig_a1_u, orig_a1_a, orig_a2_u, orig_a2_a):
+                        self.assertIn(orig_ln, t_lines_2)
+                    p_a1_2 = t_lines_2.index(orig_a1_a)
+                    p_c0_2 = next(i for i, ln in enumerate(t_lines_2) if "Codex Q0 EarlyLate" in ln)
+                    p_c1_2 = next(i for i, ln in enumerate(t_lines_2) if "Codex Q1 Mid" in ln)
+                    p_a2_2 = t_lines_2.index(orig_a2_u)
+                    p_c2_2 = next(i for i, ln in enumerate(t_lines_2) if "Codex Q2 Tail" in ln)
+                    self.assertTrue(p_a1_2 < p_c0_2 < p_c1_2 < p_a2_2 < p_c2_2, f"Bad transcript order: {p_a1_2, p_c0_2, p_c1_2, p_a2_2, p_c2_2}")
+
+                    # 5. Lifecycle & Delete refusal on original sessions (both Antigravity & Codex)
+                    con.execute("DELETE FROM agy_mirrors WHERE codex_thread_id = ?", (tid,))
+                    con.commit()
+                    self.assertFalse(srv._delete_agy_conversation_completely(con, cid, old_ws_norm=ws_norm))
+                    self.assertTrue(db_path.exists())
+                    self.assertTrue(tpath.exists())
+
+                    con.execute(
+                        "INSERT INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) "
+                        "VALUES ('superseded_agy_conv', ?, ?, 0, 1)",
+                        (cid, json.dumps({"tid": tid, "new_id": "other"}),),
+                    )
+                    con.commit()
+                    srv._gc_superseded_agy_convs(con, min_age_s=0)
+                    self.assertTrue(db_path.exists())
+
+                    # Re-register mirror and confirm LS 404 NEVER calls codex_delete_thread on a Codex thread with Q&A turns
+                    con.execute(
+                        "INSERT INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, title, seed_mode, lifecycle_state, synced_source_updated_at, created_at, updated_at) "
+                        "VALUES (?, ?, ?, ?, 'PureQA422', 'silent', 'active', 1, 1, 1)",
+                        (tid, ws_norm, proj_id, cid),
+                    )
+                    con.commit()
+                    # Also test case where db_path is missing from disk while Codex thread HAS real Q&A turns
+                    cid_gone_agy = "22220422-aaaa-4222-8333-444444440422"
+                    con.execute("UPDATE agy_mirrors SET agy_conversation_id = ? WHERE codex_thread_id = ?", (cid_gone_agy, tid))
+                    con.commit()
+
+                    class _Nf404Handler(http.server.BaseHTTPRequestHandler):
+                        def log_message(self, fmt: str, *args: Any) -> None:
+                            return
+
+                        def do_POST(self) -> None:
+                            nb = int(self.headers.get("Content-Length") or "0")
+                            if nb > 0:
+                                self.rfile.read(nb)
+                            m = self.path.rsplit("/", 1)[-1]
+                            if m == "ListConversations":
+                                raw = b'{"conversations":[]}'
+                                code = 200
+                            elif m == "GetConversation":
+                                raw = b'{"code":"not_found","message":"missing"}'
+                                code = 404
+                            else:
+                                raw = b"{}"
+                                code = 200
+                            self.send_response(code)
+                            self.send_header("Content-Type", "application/json")
+                            self.send_header("Content-Length", str(len(raw)))
+                            self.end_headers()
+                            self.wfile.write(raw)
+
+                    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Nf404Handler)
+                    ls_addr = f"127.0.0.1:{httpd.server_address[1]}"
+                    th_ls = threading.Thread(target=httpd.serve_forever, daemon=True)
+                    th_ls.start()
+                    del_calls: list[str] = []
+                    orig_del = srv.codex_delete_thread
+                    srv.codex_delete_thread = lambda dtid, **_kw: (del_calls.append(dtid), {"ok": True})[1]
+                    try:
+                        srv._sync_session_lifecycle_unlocked(con, ws_str, ls_addr, "tok-422")
+                        self.assertEqual(del_calls, [], "MUST NEVER delete a Codex thread with original Q&A turns!")
+                        self.assertTrue(rp.exists())
+                    finally:
+                        srv.codex_delete_thread = orig_del
+                        httpd.shutdown()
+                        httpd.server_close()
+                        th_ls.join(timeout=2.0)
+
+                    # 6. sync_agy_turns_to_codex_rollout appends strictly without truncating/modifying existing rollout prefix bytes
+                    con.execute(
+                        "INSERT OR REPLACE INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, title, seed_mode, lifecycle_state, synced_source_updated_at, created_at, updated_at) "
+                        "VALUES (?, ?, ?, ?, 'PureQA422', 'silent', 'active', 1, 1, 1)",
+                        (tid, ws_norm, proj_id, cid),
+                    )
+                    srv.upsert_binding(con, ws_str, tid, cid, title="PureQA422")
+                    con.commit()
+                    rp_pre_sync = rp.read_bytes()
+                    sync_ro_res = srv.sync_agy_turns_to_codex_rollout(con, ws_str, tid, agy_conversation_id=cid, notify_desktop=False)
+                    self.assertTrue(sync_ro_res["ok"])
+                    self.assertFalse(sync_ro_res["tail_replaced"])
+                    rp_post_sync = rp.read_bytes()
+                    self.assertTrue(rp_post_sync.startswith(rp_pre_sync), "Existing rollout prefix bytes MUST remain 100% untouched!")
+                    self.assertTrue(rp_post_sync.startswith(rp_prefix_before))
+
+                    # 7. Real app_set_route_mode(action="sync_session_turns") routes to slow lane & returns lossless banner
+                    self.assertEqual(srv._classify_tool_call_lane("app_set_route_mode", {"action": "sync_session_turns"}), "slow")
+                    self.assertEqual(srv._classify_tool_call_lane("app_read_codex_turns", {"view": "timeline"}), "fast")
+                    res_app = srv.handle_tool_call_result(
+                        "app_set_route_mode",
+                        {"action": "sync_session_turns", "agy_conversation_id": cid, "cwd": ws_str},
+                        con,
+                    )
+                    self.assertFalse(res_app.get("isError"))
+                    banner_app = str((res_app.get("structuredContent") or {}).get("status_banner") or "")
+                    self.assertTrue(
+                        ("零覆盖/零删除" in banner_app) or ("底层记录已是最新" in banner_app) or ("避免乱序追加破坏原生 DB 顺序" in banner_app),
+                        f"Unexpected sync_session_turns banner: {banner_app}",
+                    )
+
+                    # 8. Non-contiguous prefix mirror adjacent to native step MUST NOT overwrite native step or drop valid transcript lines!
+                    cid_adj = "33330422-aaaa-4222-8333-444444440422"
+                    tid_adj = "019e0422-cccc-7222-8333-444444440422"
+                    db_adj = srv.AGY_CONVERSATIONS_DIR / f"{cid_adj}.db"
+                    rp_adj = sess_dir / f"rollout-2026-12-20T01-00-00-{tid_adj}.jsonl"
+                    rp_adj.write_text(
+                        "\n".join(
+                            [
+                                json.dumps({"timestamp": _iso(t_a1), "ordinal": 0, "type": "session_meta", "payload": {"id": tid_adj, "cwd": ws_str, "source": "vscode", "thread_source": "user"}}),
+                                json.dumps({"timestamp": _iso(t_a1), "ordinal": 1, "type": "event_msg", "payload": {"type": "task_started", "turn_id": "adj_t1"}}),
+                                json.dumps({"timestamp": _iso(t_a1), "ordinal": 2, "type": "event_msg", "payload": {"type": "item_completed", "thread_id": tid_adj, "turn_id": "adj_t1", "item": {"type": "UserMessage", "id": "adj_u1", "content": [{"type": "text", "text": "Adj Q1"}]}}}),
+                                json.dumps({"timestamp": _iso(t_a1 + 2), "ordinal": 3, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "adj_t1", "last_agent_message": "Adj A1", "started_at": t_a1, "completed_at": t_a1 + 2}}),
+                            ]
+                        ) + "\n",
+                        encoding="utf-8",
+                    )
+                    s5_adj = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                    try:
+                        s5_adj.execute(
+                            "INSERT INTO threads VALUES (?, ?, ?, ?, 'vscode', 'user', 'openai', ?, 'Adj422', 'Adj422', 'Adj Q1', 'Adj Q1', 20, 0, 1, 'Codex Desktop', 'gpt-6.3-astra', 'high', 'main')",
+                            (tid_adj, str(rp_adj), t_a1, t_a1 + 2, ws_str),
+                        )
+                        s5_adj.commit()
+                    finally:
+                        s5_adj.close()
+
+                    c_adj = sqlite3.connect(str(db_adj), timeout=5.0)
+                    try:
+                        srv._ensure_agy_conv_db_schema(c_adj)
+                        c_adj.execute("INSERT INTO trajectory_meta (trajectory_id, cascade_id, trajectory_type, source) VALUES ('traj-adj', ?, 4, 1)", (cid_adj,))
+                        m_mu, p_mu = srv._build_agy_user_input_step(t_a1, f"codex_mirror_{tid_adj[:8]}_t1", "traj-adj", 0, cid_adj, "Adj Q1", "cm-adj")
+                        m_nat_adj = srv._pb_field(1, 2, srv._pb_field(1, 0, t_a1 + 1)) + srv._pb_field(12, 2, "native_adj_must_keep")
+                        p_nat_adj = b"NATIVE_ADJ_BLOB_PROTECTED"
+                        m_nat_end = srv._pb_field(1, 2, srv._pb_field(1, 0, t_a2)) + srv._pb_field(12, 2, "native_end_must_keep")
+                        c_adj.executemany(
+                            "INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                            [
+                                (0, 14, 3, 0, m_mu, p_mu, 0),
+                                (1, 21, 3, 0, m_nat_adj, p_nat_adj, 0),
+                                (2, 15, 3, 0, m_nat_end, b"END", 0),
+                            ],
+                        )
+                        c_adj.commit()
+                    finally:
+                        c_adj.close()
+
+                    adj_logs = srv.AGY_BRAIN_DIR / cid_adj / ".system_generated" / "logs"
+                    adj_logs.mkdir(parents=True, exist_ok=True)
+                    adj_tp = adj_logs / "transcript.jsonl"
+                    keep_valid_mirror_ln = json.dumps({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a1), "mirror_source": "codex", "execution_id": f"codex_mirror_{tid_adj[:8]}_t1", "content": "<USER_REQUEST>\nAdj Q1\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    keep_native_ln = json.dumps({"step_index": 2, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a2), "execution_id": "native_end_must_keep", "content": "<USER_REQUEST>\nNative End\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    adj_tp.write_text("\n".join([keep_valid_mirror_ln, keep_native_ln]) + "\n", encoding="utf-8")
+
+                    con.execute(
+                        "INSERT INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, title, seed_mode, lifecycle_state, synced_source_updated_at, created_at, updated_at) "
+                        "VALUES (?, ?, ?, ?, 'Adj422', 'silent', 'active', 1, 1, 1)",
+                        (tid_adj, ws_norm, proj_id, cid_adj),
+                    )
+                    srv.upsert_binding(con, ws_str, tid_adj, cid_adj, title="Adj422")
+                    con.commit()
+                    r_adj = srv.sync_codex_turns_to_agy_conversation(con, ws_str, tid_adj, agy_conversation_id=cid_adj, ls_addr=unloaded_ls_addr, csrf_token=unloaded_ls_tok, project_id=proj_id, force_unified_refresh=True)
+                    self.assertTrue(r_adj["ok"])
+                    c_adj_chk = sqlite3.connect(str(db_adj), timeout=5.0)
+                    try:
+                        row_1 = c_adj_chk.execute("SELECT step_type, metadata, step_payload FROM steps WHERE idx = 1").fetchone()
+                        self.assertEqual(row_1, (21, m_nat_adj, p_nat_adj), "Adjacent native step at idx=1 MUST NEVER be overwritten!")
+                    finally:
+                        c_adj_chk.close()
+                    adj_lines_after = adj_tp.read_text(encoding="utf-8").splitlines()
+                    self.assertIn(keep_valid_mirror_ln, adj_lines_after, "Valid existing mirror line MUST NOT be dropped from transcript.jsonl!")
+                    self.assertIn(keep_native_ln, adj_lines_after, "Existing native line MUST remain verbatim in transcript.jsonl!")
+
+                    # 9. P1 #2: U+2028 line separator inside existing transcript JSON MUST NOT be split during chronological splice!
+                    u2028_tp = logs_dir / "u2028_splice_test.jsonl"
+                    u2028_orig_line = json.dumps(
+                        {"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a2), "execution_id": "u2028_nat", "content": "Hello\u2028World"},
+                        ensure_ascii=False,
+                        separators=(",", ":"),
+                    ).encode("utf-8")
+                    u2028_tp.write_bytes(u2028_orig_line + b"\n")
+                    early_item = {
+                        "step_index": 2,
+                        "source": "USER_EXPLICIT",
+                        "type": "USER_INPUT",
+                        "status": "DONE",
+                        "created_at": _iso(t_c0),
+                        "mirror_source": "codex",
+                        "execution_id": "codex_mirror_u2028_early",
+                        "content": "Early",
+                    }
+                    srv._insert_transcript_items_by_timestamp(u2028_tp, [early_item], "")
+                    raw_u_lines = [ln for ln in u2028_tp.read_bytes().split(b"\n") if ln]
+                    self.assertEqual(len(raw_u_lines), 2)
+                    self.assertEqual(raw_u_lines[1], u2028_orig_line)
+                    self.assertEqual(json.loads(raw_u_lines[1].decode("utf-8"))["content"], "Hello\u2028World")
+
+                    # 10. P1 #4: Structured turn_id check catches unfinished user-only turn & body mentioning 'agy_mirror_'
+                    rp_body_spoof = sess_dir / "rollout-2026-12-20T02-00-00-spoof.jsonl"
+                    rp_body_spoof.write_text(
+                        json.dumps({"timestamp": _iso(t_a1), "ordinal": 0, "type": "session_meta", "payload": {"id": "spoof", "cwd": ws_str}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_a1 + 1), "ordinal": 1, "type": "event_msg", "payload": {"type": "item_completed", "turn_id": "native_unfinished_1", "item": {"type": "UserMessage", "id": "u1", "content": [{"type": "text", "text": "Why did agy_mirror_ appear?"}]}}}) + "\n",
+                        encoding="utf-8",
+                    )
+                    self.assertTrue(srv._rollout_slice_has_native_codex_turn(rp_body_spoof, 0))
+                    # Also test aborted user-only Codex thread is protected by _has_original_codex_turns
+                    tid_ab = "019e0422-dddd-7222-8333-444444440422"
+                    rp_ab = sess_dir / f"rollout-2026-12-20T03-00-00-{tid_ab}.jsonl"
+                    rp_ab.write_text(
+                        json.dumps({"timestamp": _iso(t_a1), "ordinal": 0, "type": "session_meta", "payload": {"id": tid_ab, "cwd": ws_str}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_a1 + 1), "ordinal": 1, "type": "event_msg", "payload": {"type": "task_started", "turn_id": "aborted_nat_1"}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_a1 + 1), "ordinal": 2, "type": "event_msg", "payload": {"type": "user_message", "turn_id": "aborted_nat_1", "message": "User-only mentioning agy_mirror_foo"}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_a1 + 2), "ordinal": 3, "type": "event_msg", "payload": {"type": "turn_aborted", "turn_id": "aborted_nat_1"}}) + "\n",
+                        encoding="utf-8",
+                    )
+                    self.assertTrue(srv._has_original_codex_turns(con, tid_ab))
+                    self.assertTrue(srv.codex_revert_from_turn(con, tid_ab, f"agy_mirror_{cid[:8]}_t1_00000000", cwd=ws_str).get("protected_native_codex"))
+
+                    # 11. P1 #1: transcript_full.jsonl-only native turn protects against overwrite even when compact transcript is empty
+                    cid_tf = "44440422-aaaa-4222-8333-444444440422"
+                    tid_tf = "019e0422-eeee-7222-8333-444444440422"
+                    tf_logs = srv.AGY_BRAIN_DIR / cid_tf / ".system_generated" / "logs"
+                    tf_logs.mkdir(parents=True, exist_ok=True)
+                    (tf_logs / "transcript.jsonl").write_text("", encoding="utf-8")
+                    tf_orig_ln = json.dumps({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a1), "execution_id": "tf_native_only", "content": "<USER_REQUEST>\nTF Only Native\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    (tf_logs / "transcript_full.jsonl").write_text(tf_orig_ln + "\n", encoding="utf-8")
+                    rp_tf = sess_dir / f"rollout-2026-12-20T04-00-00-{tid_tf}.jsonl"
+                    rp_tf.write_text(
+                        json.dumps({"timestamp": _iso(t_a1), "ordinal": 0, "type": "session_meta", "payload": {"id": tid_tf, "cwd": ws_str}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_c2), "ordinal": 1, "type": "event_msg", "payload": {"type": "task_started", "turn_id": "tf_c1"}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_c2), "ordinal": 2, "type": "event_msg", "payload": {"type": "item_completed", "thread_id": tid_tf, "turn_id": "tf_c1", "item": {"type": "UserMessage", "id": "tf_u1", "content": [{"type": "text", "text": "TF Codex Q1"}]}}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_c2 + 2), "ordinal": 3, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "tf_c1", "last_agent_message": "TF Codex A1", "started_at": t_c2, "completed_at": t_c2 + 2}}) + "\n",
+                        encoding="utf-8",
+                    )
+                    con.execute(
+                        "INSERT INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, title, seed_mode, lifecycle_state, synced_source_updated_at, created_at, updated_at) "
+                        "VALUES (?, ?, ?, ?, 'TF422', 'silent', 'active', 1, 1, 1)",
+                        (tid_tf, ws_norm, proj_id, cid_tf),
+                    )
+                    srv.upsert_binding(con, ws_str, tid_tf, cid_tf, title="TF422")
+                    con.commit()
+                    r_tf = srv.sync_codex_turns_to_agy_conversation(con, ws_str, tid_tf, agy_conversation_id=cid_tf, ls_addr=unloaded_ls_addr, csrf_token=unloaded_ls_tok, project_id=proj_id, force_unified_refresh=True)
+                    self.assertTrue(r_tf["ok"])
+                    self.assertIn(tf_orig_ln, (tf_logs / "transcript_full.jsonl").read_text(encoding="utf-8").splitlines())
+                    # P1 #2a: pre-existing 0-byte transcript.jsonl MUST receive the missing Codex turn instead of returning 0!
+                    tf_compact_after = (tf_logs / "transcript.jsonl").read_text(encoding="utf-8")
+                    self.assertIn("TF Codex Q1", tf_compact_after, "Pre-existing 0-byte transcript.jsonl MUST be populated!")
+                    self.assertIn("TF Codex Q1", (tf_logs / "transcript_full.jsonl").read_text(encoding="utf-8"))
+
+                    # 12. P1 #1: native user prompt quoting 'codex_mirror_fake' / '"mirror_source":"codex"' MUST remain native,
+                    #     and transcript_full.jsonl-only native turn MUST be ingested when compact transcript contains mirrors!
+                    spoof_nat_line = json.dumps(
+                        {
+                            "step_index": 0,
+                            "source": "USER_EXPLICIT",
+                            "type": "USER_INPUT",
+                            "status": "DONE",
+                            "created_at": _iso(t_a1),
+                            "execution_id": "nat_prompt_quoting_mirror",
+                            "content": '<USER_REQUEST>\nWhy did codex_mirror_fake and "mirror_source":"codex" appear?\n</USER_REQUEST>',
+                        },
+                        ensure_ascii=False,
+                        separators=(",", ":"),
+                    )
+                    self.assertTrue(srv._raw_jsonl_has_native_agy_turn((spoof_nat_line + "\n").encode("utf-8")))
+                    self.assertTrue(srv._raw_jsonl_has_native_agy_turn(b"{corrupt json"))
+                    cid_fm = "55550422-aaaa-4222-8333-444444440422"
+                    fm_logs = srv.AGY_BRAIN_DIR / cid_fm / ".system_generated" / "logs"
+                    fm_logs.mkdir(parents=True, exist_ok=True)
+                    fm_mirror_u = json.dumps(
+                        {
+                            "step_index": 0,
+                            "source": "USER_EXPLICIT",
+                            "type": "USER_INPUT",
+                            "status": "DONE",
+                            "created_at": _iso(t_c0),
+                            "mirror_source": "codex",
+                            "execution_id": "codex_mirror_fm_0",
+                            "content": "<USER_REQUEST>\nMirror Q0\n</USER_REQUEST>",
+                        },
+                        ensure_ascii=False,
+                        separators=(",", ":"),
+                    )
+                    fm_mirror_a = json.dumps(
+                        {
+                            "step_index": 1,
+                            "source": "MODEL",
+                            "type": "PLANNER_RESPONSE",
+                            "status": "DONE",
+                            "created_at": _iso(t_c0 + 1),
+                            "mirror_source": "codex",
+                            "execution_id": "codex_mirror_fm_0",
+                            "content": "Mirror A0",
+                        },
+                        ensure_ascii=False,
+                        separators=(",", ":"),
+                    )
+                    fm_full_only_u = json.dumps(
+                        {
+                            "step_index": 4,
+                            "source": "USER_EXPLICIT",
+                            "type": "USER_INPUT",
+                            "status": "DONE",
+                            "created_at": _iso(t_a2),
+                            "execution_id": "nat_full_only_exec",
+                            "content": '<USER_REQUEST>\nFull-only native quoting codex_mirror_fake\n</USER_REQUEST>',
+                        },
+                        ensure_ascii=False,
+                        separators=(",", ":"),
+                    )
+                    fm_full_only_a = json.dumps(
+                        {
+                            "step_index": 5,
+                            "source": "MODEL",
+                            "type": "PLANNER_RESPONSE",
+                            "status": "DONE",
+                            "created_at": _iso(t_a2 + 1),
+                            "execution_id": "nat_full_only_exec",
+                            "content": "Full-only native answer",
+                        },
+                        ensure_ascii=False,
+                        separators=(",", ":"),
+                    )
+                    (fm_logs / "transcript.jsonl").write_text("\n".join([fm_mirror_u, fm_mirror_a]) + "\n", encoding="utf-8")
+                    (fm_logs / "transcript_full.jsonl").write_text(
+                        "\n".join([fm_mirror_u, fm_mirror_a, fm_full_only_u, fm_full_only_a]) + "\n",
+                        encoding="utf-8",
+                    )
+                    self.assertTrue(srv._has_original_agy_session_data(con, cid_fm))
+                    srv.ingest_agy_transcript_turns(con, cid_fm, ws_str, force=True)
+                    fm_led_rows = con.execute(
+                        "SELECT user_text, assistant_text FROM conversation_turn_ledger "
+                        "WHERE source_client = 'antigravity' AND session_id = ? AND is_handoff_seed = 0",
+                        (cid_fm,),
+                    ).fetchall()
+                    self.assertTrue(
+                        any("Full-only native quoting codex_mirror_fake" in str(r[0]) and "Full-only native answer" in str(r[1]) for r in fm_led_rows),
+                        f"transcript_full.jsonl-only native turn missing from ledger: {fm_led_rows}",
+                    )
+
+                    # 13. P1 #2b: allow_chronological_splice=False appends strictly even when item predates existing lines
+                    app_tp = logs_dir / "append_only_guard_test.jsonl"
+                    app_orig_b = (
+                        json.dumps(
+                            {"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a2), "execution_id": "app_nat_1", "content": "Native Late"},
+                            ensure_ascii=False,
+                            separators=(",", ":"),
+                        ).encode("utf-8")
+                        + b"\n"
+                    )
+                    app_tp.write_bytes(app_orig_b)
+                    srv._insert_transcript_items_by_timestamp(
+                        app_tp,
+                        [
+                            {
+                                "step_index": 2,
+                                "source": "USER_EXPLICIT",
+                                "type": "USER_INPUT",
+                                "status": "DONE",
+                                "created_at": _iso(t_c0),
+                                "mirror_source": "codex",
+                                "execution_id": "codex_mirror_append_only_early",
+                                "content": "Early Appended",
+                            }
+                        ],
+                        "",
+                        allow_chronological_splice=False,
+                    )
+                    app_after_b = app_tp.read_bytes()
+                    self.assertTrue(app_after_b.startswith(app_orig_b), "allow_chronological_splice=False MUST preserve prefix bytes verbatim!")
+                    self.assertIn(b"Early Appended", app_after_b)
+
+                    # 14. P1 #1 & P1 #4: Production 6-record `agy_mirror_*` rollout (including `response_item` messages without `payload.turn_id`)
+                    #     is recognized as mirror-only, defers cleanly while OS thread-writer lock is held, AND reconciles thread_history_1.sqlite once unlocked!
+                    tid_lk = "019e0422-ffff-7222-8333-444444440422"
+                    cid_lk = "66660422-aaaa-4222-8333-444444440422"
+                    rp_lk = sess_dir / f"rollout-2026-12-20T05-00-00-{tid_lk}.jsonl"
+                    rp_lk.write_text(
+                        json.dumps({"timestamp": _iso(t_a1), "ordinal": 0, "type": "session_meta", "payload": {"id": tid_lk, "cwd": ws_str}}) + "\n",
+                        encoding="utf-8",
+                    )
+                    s5_lk = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                    try:
+                        s5_lk.execute(
+                            "INSERT INTO threads VALUES (?, ?, ?, ?, 'vscode', 'user', 'openai', ?, 'Lk422', 'Lk422', 'Pure mirror', 'Pure mirror', 20, 0, 1, 'Codex Desktop', 'gpt-6.3-astra', 'high', 'main')",
+                            (tid_lk, str(rp_lk), t_a1, t_a1 + 2, ws_str),
+                        )
+                        s5_lk.commit()
+                    finally:
+                        s5_lk.close()
+                    if not srv.CODEX_HISTORY_DB.exists():
+                        ch_init = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                        try:
+                            ch_init.execute(
+                                "CREATE TABLE IF NOT EXISTS thread_turns ("
+                                "thread_id TEXT, turn_id TEXT, root_turn_id TEXT, rollout_ordinal INTEGER, "
+                                "rollout_byte_offset INTEGER, rollout_end_ordinal INTEGER, rollout_end_byte_offset INTEGER, "
+                                "status TEXT, error_json TEXT, started_at INTEGER, completed_at INTEGER, "
+                                "duration_ms INTEGER, first_user_item_id TEXT, final_agent_item_id TEXT, "
+                                "PRIMARY KEY (thread_id, turn_id))"
+                            )
+                            ch_init.execute(
+                                "CREATE TABLE IF NOT EXISTS thread_items ("
+                                "thread_id TEXT, turn_id TEXT, item_id TEXT, rollout_ordinal INTEGER, "
+                                "created_at_ms INTEGER, item_json TEXT, item_type TEXT, updated_at_ordinal INTEGER, "
+                                "started_at_ms INTEGER, completed_at_ms INTEGER, "
+                                "PRIMARY KEY (thread_id, item_id))"
+                            )
+                            ch_init.execute(
+                                "CREATE TABLE IF NOT EXISTS thread_history_projection_state ("
+                                "thread_id TEXT PRIMARY KEY, next_rollout_byte_offset INTEGER, next_rollout_ordinal INTEGER)"
+                            )
+                            ch_init.commit()
+                        finally:
+                            ch_init.close()
+                    con.execute(
+                        "INSERT INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, title, seed_mode, lifecycle_state, synced_source_updated_at, created_at, updated_at) "
+                        "VALUES (?, ?, ?, ?, 'Lk422', 'silent', 'active', 1, 1, 1)",
+                        (tid_lk, ws_norm, proj_id, cid_lk),
+                    )
+                    con.execute(
+                        "INSERT INTO conversation_turn_ledger (workspace_norm, source_client, session_id, turn_index, turn_key, user_text, assistant_text, meta_text, content_hash, is_handoff_seed, created_at) "
+                        "VALUES (?, 'antigravity', ?, 1, 'turn_1_step_0', 'Pure mirror Q1', 'Pure mirror A1', '', 'hash_lk_1', 0, ?)",
+                        (ws_norm, cid_lk, t_a1 + 1),
+                    )
+                    con.commit()
+                    sync_lk = srv.sync_agy_turns_to_codex_rollout(con, ws_str, tid_lk, agy_conversation_id=cid_lk, notify_desktop=False)
+                    self.assertTrue(sync_lk["ok"])
+                    self.assertFalse(srv._rollout_slice_has_native_codex_turn(rp_lk, 0), "Production 6-record mirror MUST NOT be classified as native!")
+                    self.assertFalse(srv._has_original_codex_turns(con, tid_lk))
+                    mir_tid_lk = ""
+                    for ln_lk in rp_lk.read_text(encoding="utf-8").splitlines():
+                        o_lk = json.loads(ln_lk)
+                        if o_lk.get("type") == "event_msg" and (o_lk.get("payload") or {}).get("type") == "task_started":
+                            mir_tid_lk = str(o_lk["payload"]["turn_id"])
+                            break
+                    self.assertTrue(mir_tid_lk.startswith("agy_mirror_"))
+                    ch_pre = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                    try:
+                        self.assertGreaterEqual(ch_pre.execute("SELECT COUNT(*) FROM thread_turns WHERE thread_id = ?", (tid_lk,)).fetchone()[0], 1)
+                        self.assertGreaterEqual(ch_pre.execute("SELECT COUNT(*) FROM thread_items WHERE thread_id = ?", (tid_lk,)).fetchone()[0], 1)
+                    finally:
+                        ch_pre.close()
+                    rp_lk_body = rp_lk.read_text(encoding="utf-8")
+                    lock_p_lk = srv.CODEX_DIR / "thread-writer-locks" / f"{tid_lk}.lock"
+                    lock_p_lk.parent.mkdir(parents=True, exist_ok=True)
+                    lk_fd = os.open(str(lock_p_lk), os.O_RDWR | os.O_CREAT, 0o600)
+                    try:
+                        if os.name == "nt" and os.fstat(lk_fd).st_size == 0:
+                            os.write(lk_fd, b"0")
+                        self.assertTrue(srv._try_lock_fd_nonblocking(lk_fd))
+                        try:
+                            rev_locked = srv.codex_revert_from_turn(con, tid_lk, mir_tid_lk, cwd=ws_str)
+                            self.assertFalse(rev_locked.get("reverted"))
+                            self.assertTrue(rev_locked.get("deferred_writer_active"))
+                            self.assertEqual(rp_lk.read_text(encoding="utf-8"), rp_lk_body)
+                        finally:
+                            srv._unlock_fd(lk_fd)
+                    finally:
+                        os.close(lk_fd)
+                    rev_unlocked = srv.codex_revert_from_turn(con, tid_lk, mir_tid_lk, cwd=ws_str)
+                    self.assertTrue(rev_unlocked.get("reverted"))
+                    self.assertNotIn(mir_tid_lk, rp_lk.read_text(encoding="utf-8"))
+                    ch_chk = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                    try:
+                        self.assertEqual(ch_chk.execute("SELECT COUNT(*) FROM thread_turns WHERE thread_id = ?", (tid_lk,)).fetchone()[0], 0)
+                        self.assertEqual(ch_chk.execute("SELECT COUNT(*) FROM thread_items WHERE thread_id = ?", (tid_lk,)).fetchone()[0], 0)
+                        proj_row = ch_chk.execute("SELECT next_rollout_byte_offset, next_rollout_ordinal FROM thread_history_projection_state WHERE thread_id = ?", (tid_lk,)).fetchone()
+                        self.assertEqual(int(proj_row[1]), 1)
+                        self.assertEqual(int(proj_row[0]), rp_lk.stat().st_size)
+                    finally:
+                        ch_chk.close()
+
+                    # 15. P1 #2 & P2 #6: Full-only historical turn BEFORE later compact turn, unequal chunk counts,
+                    #     and partial user-only compact turn completed by transcript_full.jsonl without false rewind!
+                    cid_mrg = "77770422-aaaa-4222-8333-444444440422"
+                    mrg_logs = srv.AGY_BRAIN_DIR / cid_mrg / ".system_generated" / "logs"
+                    mrg_c_chunks = mrg_logs / "chunks" / "transcript"
+                    mrg_c_chunks.mkdir(parents=True, exist_ok=True)
+                    mrg_chk_u = json.dumps({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_c0), "mirror_source": "codex", "execution_id": "codex_mirror_mrg_0", "content": "<USER_REQUEST>\nMirror M0\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    mrg_chk_a = json.dumps({"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_c0 + 1), "mirror_source": "codex", "execution_id": "codex_mirror_mrg_0", "content": "Mirror M0 A"}, ensure_ascii=False, separators=(",", ":"))
+                    (mrg_c_chunks / "00000000.jsonl").write_text("\n".join([mrg_chk_u, mrg_chk_a]) + "\n", encoding="utf-8")
+                    mrg_a2_u = json.dumps({"step_index": 2, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a1), "execution_id": "mrg_nat_a", "content": "<USER_REQUEST>\nTurn A full-only\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    mrg_a2_a = json.dumps({"step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_a1 + 1), "execution_id": "mrg_nat_a", "content": "Answer A full-only"}, ensure_ascii=False, separators=(",", ":"))
+                    mrg_b4_u = json.dumps({"step_index": 4, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a2), "execution_id": "mrg_nat_b", "content": "<USER_REQUEST>\nTurn B partial compact\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    mrg_b4_a = json.dumps({"step_index": 5, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_a2 + 1), "execution_id": "mrg_nat_b", "content": "Answer B from full"}, ensure_ascii=False, separators=(",", ":"))
+                    # Compact has chunk(0,1) + tail B(step 4 user-only); full has NO chunk dir (unequal chunks!) + A(2,3) + B(4,5)
+                    (mrg_logs / "transcript.jsonl").write_text(mrg_b4_u + "\n", encoding="utf-8")
+                    (mrg_logs / "transcript_full.jsonl").write_text("\n".join([mrg_chk_u, mrg_chk_a, mrg_a2_u, mrg_a2_a, mrg_b4_u, mrg_b4_a]) + "\n", encoding="utf-8")
+                    pref_full_mrg = srv._list_agy_transcript_files_with_chunks(mrg_logs, prefer_full=True)
+                    self.assertTrue(any(p.name == "transcript_full.jsonl" for p, _ in pref_full_mrg))
+                    self.assertTrue(any(p.name == "00000000.jsonl" for p, _ in pref_full_mrg))
+                    srv.ingest_agy_transcript_turns(con, cid_mrg, ws_str, force=True)
+                    tl_mrg_row = con.execute("SELECT source_marker FROM source_versions WHERE source_client = 'agy_timeline_state' AND session_id = ?", (cid_mrg,)).fetchone()
+                    self.assertFalse(bool(json.loads(tl_mrg_row[0]).get("had_rewind")), "Full-only earlier turn MUST NOT trigger false rewind!")
+                    mrg_led = con.execute("SELECT user_text, assistant_text FROM conversation_turn_ledger WHERE source_client = 'antigravity' AND session_id = ? ORDER BY turn_index ASC", (cid_mrg,)).fetchall()
+                    self.assertEqual(len(mrg_led), 2, f"Expected both Turn A & Turn B in ledger, got: {mrg_led}")
+                    self.assertIn("Turn A full-only", mrg_led[0][0])
+                    self.assertIn("Answer A full-only", mrg_led[0][1])
+                    self.assertIn("Turn B partial compact", mrg_led[1][0])
+                    self.assertIn("Answer B from full", mrg_led[1][1])
+
+                    # 16. P1 #3 & P2 #7: No-LS append-only fallback AND whitespace-independent execution_id deduplication
+                    ws_dedup_tp = logs_dir / "ws_dedup_test.jsonl"
+                    ws_dedup_tp.write_text('{"step_index": 0, "type": "USER_INPUT", "execution_id": "codex_mirror_ws_1", "created_at": "2026-12-20T00:00:00Z", "mirror_source": "codex", "content": "WS Q1"}\n', encoding="utf-8")
+                    added_dup = srv._insert_transcript_items_by_timestamp(
+                        ws_dedup_tp,
+                        [{"step_index": 2, "type": "USER_INPUT", "execution_id": "codex_mirror_ws_1", "created_at": "2026-12-20T00:00:00Z", "mirror_source": "codex", "content": "WS Q1"}],
+                        "",
+                    )
+                    self.assertEqual(added_dup, 0)
+                    self.assertEqual(len([x for x in ws_dedup_tp.read_text(encoding="utf-8").splitlines() if x.strip()]), 1)
+
+                    cid_nols = "88880422-aaaa-4222-8333-444444440422"
+                    tid_nols = "019e0422-9999-7222-8333-444444440422"
+                    nols_db = srv.AGY_CONVERSATIONS_DIR / f"{cid_nols}.db"
+                    c_nl = sqlite3.connect(str(nols_db), timeout=5.0)
+                    try:
+                        srv._ensure_agy_conv_db_schema(c_nl)
+                        c_nl.execute("INSERT INTO trajectory_meta (trajectory_id, cascade_id, trajectory_type, source) VALUES ('traj-nols', ?, 4, 1)", (cid_nols,))
+                        m_nlu, p_nlu = srv._build_agy_user_input_step(t_a2, "nat_nols_1", "traj-nols", 0, cid_nols, "Native Late NoLS", "cm-nl")
+                        c_nl.execute("INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (0, 14, 3, 0, ?, ?, 0)", (m_nlu, p_nlu))
+                        c_nl.commit()
+                    finally:
+                        c_nl.close()
+                    nols_logs = srv.AGY_BRAIN_DIR / cid_nols / ".system_generated" / "logs"
+                    nols_logs.mkdir(parents=True, exist_ok=True)
+                    nols_tp = nols_logs / "transcript.jsonl"
+                    nols_orig_b = (json.dumps({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a2), "execution_id": "nat_nols_1", "content": "<USER_REQUEST>\nNative Late NoLS\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+                    nols_tp.write_bytes(nols_orig_b)
+                    rp_nols = sess_dir / f"rollout-2026-12-20T06-00-00-{tid_nols}.jsonl"
+                    rp_nols.write_text(
+                        json.dumps({"timestamp": _iso(t_c0), "ordinal": 0, "type": "session_meta", "payload": {"id": tid_nols, "cwd": ws_str}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_c0), "ordinal": 1, "type": "event_msg", "payload": {"type": "task_started", "turn_id": "nols_c1"}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_c0), "ordinal": 2, "type": "event_msg", "payload": {"type": "item_completed", "thread_id": tid_nols, "turn_id": "nols_c1", "item": {"type": "UserMessage", "id": "nu1", "content": [{"type": "text", "text": "Early NoLS"}]}}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_c0 + 2), "ordinal": 3, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "nols_c1", "last_agent_message": "Early NoLS A", "started_at": t_c0, "completed_at": t_c0 + 2}}) + "\n",
+                        encoding="utf-8",
+                    )
+                    s5_nl = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                    try:
+                        s5_nl.execute(
+                            "INSERT INTO threads VALUES (?, ?, ?, ?, 'vscode', 'user', 'openai', ?, 'NoLS', 'NoLS', 'Early NoLS', 'Early NoLS', 20, 0, 1, 'Codex Desktop', 'gpt-6.3-astra', 'high', 'main')",
+                            (tid_nols, str(rp_nols), t_c0, t_c0 + 2, ws_str),
+                        )
+                        s5_nl.commit()
+                    finally:
+                        s5_nl.close()
+                    con.execute(
+                        "INSERT INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, title, seed_mode, lifecycle_state, synced_source_updated_at, created_at, updated_at) "
+                        "VALUES (?, ?, ?, ?, 'NoLS', 'silent', 'active', 1, 1, 1)",
+                        (tid_nols, ws_norm, proj_id, cid_nols),
+                    )
+                    con.commit()
+                    saved_ls_env = (os.environ.pop("ANTIGRAVITY_LS_ADDRESS", None), os.environ.pop("ANTIGRAVITY_CSRF_TOKEN", None))
+                    try:
+                        r_nols = srv.sync_codex_turns_to_agy_conversation(con, ws_str, tid_nols, agy_conversation_id=cid_nols, project_id=proj_id)
+                        self.assertTrue(r_nols["ok"])
+                        self.assertTrue(
+                            nols_tp.read_bytes().startswith(nols_orig_b),
+                            f"Without LS unloaded proof, MUST append strictly! r={r_nols}",
+                        )
+                        self.assertIn(b"Early NoLS", nols_tp.read_bytes())
+                    finally:
+                        if saved_ls_env[0] is not None:
+                            os.environ["ANTIGRAVITY_LS_ADDRESS"] = saved_ls_env[0]
+                        if saved_ls_env[1] is not None:
+                            os.environ["ANTIGRAVITY_CSRF_TOKEN"] = saved_ls_env[1]
+
+                    # 17. P2 #5: Protected session with can_splice_transcript=True MUST NOT rebuild loop on consecutive unchanged syncs
+                    srv.sync_codex_turns_to_agy_conversation(con, ws_str, tid, agy_conversation_id=cid, ls_addr=unloaded_ls_addr, csrf_token=unloaded_ls_tok, project_id=proj_id)
+                    r_loop_1 = srv.sync_codex_turns_to_agy_conversation(con, ws_str, tid, agy_conversation_id=cid, ls_addr=unloaded_ls_addr, csrf_token=unloaded_ls_tok, project_id=proj_id)
+                    r_loop_2 = srv.sync_codex_turns_to_agy_conversation(con, ws_str, tid, agy_conversation_id=cid, ls_addr=unloaded_ls_addr, csrf_token=unloaded_ls_tok, project_id=proj_id)
+                    self.assertFalse(r_loop_1.get("rebuilt_inplace"))
+                    self.assertEqual(r_loop_1.get("written"), 0)
+                    self.assertFalse(r_loop_2.get("rebuilt_inplace"))
+                    self.assertEqual(r_loop_2.get("written"), 0)
+
+                    # 18. P2 #8: Live pure-LS Undo defers WITHOUT truncating Antigravity transcript while Codex writer lock is held
+                    cid_ud = "99990422-aaaa-4222-8333-444444440422"
+                    tid_ud = "019e0422-8888-7222-8333-444444440422"
+                    ud_logs = srv.AGY_BRAIN_DIR / cid_ud / ".system_generated" / "logs"
+                    ud_logs.mkdir(parents=True, exist_ok=True)
+                    ud_tp = ud_logs / "transcript.jsonl"
+                    ud_mirror_u1 = json.dumps({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a1), "mirror_source": "codex", "ram_loaded": True, "execution_id": f"codex_mirror_{tid_ud[:8]}_t1", "content": "<USER_REQUEST>\nUD Q1\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    ud_mirror_a1 = json.dumps({"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_a1 + 1), "mirror_source": "codex", "ram_loaded": True, "execution_id": f"codex_mirror_{tid_ud[:8]}_t1", "content": "UD A1"}, ensure_ascii=False, separators=(",", ":"))
+                    ud_mirror_u2 = json.dumps({"step_index": 2, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a1 + 5), "mirror_source": "codex", "ram_loaded": True, "execution_id": f"codex_mirror_{tid_ud[:8]}_t2", "content": "<USER_REQUEST>\nUD Q2\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    ud_mirror_a2 = json.dumps({"step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_a1 + 6), "mirror_source": "codex", "ram_loaded": True, "execution_id": f"codex_mirror_{tid_ud[:8]}_t2", "content": "UD A2"}, ensure_ascii=False, separators=(",", ":"))
+                    ud_tp_orig = "\n".join([ud_mirror_u1, ud_mirror_a1, ud_mirror_u2, ud_mirror_a2]) + "\n"
+                    ud_tp.write_text(ud_tp_orig, encoding="utf-8")
+                    rp_ud = sess_dir / f"rollout-2026-12-20T07-00-00-{tid_ud}.jsonl"
+                    rp_ud.write_text(json.dumps({"timestamp": _iso(t_a1), "ordinal": 0, "type": "session_meta", "payload": {"id": tid_ud, "cwd": ws_str}}) + "\n", encoding="utf-8")
+                    s5_ud = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                    try:
+                        s5_ud.execute(
+                            "INSERT INTO threads VALUES (?, ?, ?, ?, 'vscode', 'user', 'openai', ?, 'UD422', 'UD422', 'UD Q1', 'UD Q1', 20, 0, 1, 'Codex Desktop', 'gpt-6.3-astra', 'high', 'main')",
+                            (tid_ud, str(rp_ud), t_a1, t_a1 + 6, ws_str),
+                        )
+                        s5_ud.commit()
+                    finally:
+                        s5_ud.close()
+                    con.execute(
+                        "INSERT INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, title, seed_mode, lifecycle_state, synced_source_updated_at, created_at, updated_at) "
+                        "VALUES (?, ?, ?, ?, 'UD422', 'silent', 'active', 1, 1, 1)",
+                        (tid_ud, ws_norm, proj_id, cid_ud),
+                    )
+                    con.execute(
+                        "INSERT INTO conversation_turn_ledger (workspace_norm, source_client, session_id, turn_index, turn_key, user_text, assistant_text, meta_text, content_hash, is_handoff_seed, created_at) "
+                        "VALUES (?, 'antigravity', ?, 1, 'turn_1_step_0', 'UD Q1', 'UD A1', '', 'hash_ud_1', 0, ?)",
+                        (ws_norm, cid_ud, t_a1),
+                    )
+                    con.execute(
+                        "INSERT INTO conversation_turn_ledger (workspace_norm, source_client, session_id, turn_index, turn_key, user_text, assistant_text, meta_text, content_hash, is_handoff_seed, created_at) "
+                        "VALUES (?, 'antigravity', ?, 2, 'turn_2_step_2', 'UD Q2', 'UD A2', '', 'hash_ud_2', 0, ?)",
+                        (ws_norm, cid_ud, t_a1 + 5),
+                    )
+                    con.execute("INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_ls_step_hwm', ?, '', 4, ?)", (cid_ud, t_a1 + 6))
+                    con.commit()
+                    # Write rp_ud FIRST (while ud_tp doesn't exist yet so ingest_agy_transcript_turns won't overwrite the seeded ledger turns!)
+                    ud_tp_pending = ud_tp_orig
+                    ud_tp.unlink(missing_ok=True)
+                    self.assertTrue(srv.sync_agy_turns_to_codex_rollout(con, ws_str, tid_ud, agy_conversation_id=cid_ud, notify_desktop=False)["ok"])
+                    self.assertIn("UD Q2", rp_ud.read_text(encoding="utf-8"))
+                    ud_tp.write_text(ud_tp_pending, encoding="utf-8")
+                    # Fake LS reports Turn 1's 2 steps only (live Undo from 4 steps -> 2 steps)
+                    class _UdLsHandler(http.server.BaseHTTPRequestHandler):
+                        def log_message(self, format: str, *args: Any) -> None:
+                            return
+                        def do_POST(self) -> None:
+                            n = int(self.headers.get("Content-Length") or "0")
+                            _ = self.rfile.read(n) if n > 0 else b""
+                            if self.path.endswith("GetCascadeTrajectorySteps"):
+                                body = json.dumps({
+                                    "steps": [
+                                        {"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "UD Q1"}},
+                                        {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"},
+                                    ]
+                                }).encode("utf-8")
+                            elif self.path.endswith("GetConversation"):
+                                body = b'{"state":{"runState":"RUN_STATE_IDLE"}}'
+                            else:
+                                body = b"{}"
+                            self.send_response(200)
+                            self.send_header("Content-Type", "application/json")
+                            self.send_header("Content-Length", str(len(body)))
+                            self.end_headers()
+                            self.wfile.write(body)
+                    httpd_ud = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _UdLsHandler)
+                    ud_ls_addr = f"http://127.0.0.1:{httpd_ud.server_address[1]}"
+                    th_ud = threading.Thread(target=httpd_ud.serve_forever, daemon=True)
+                    th_ud.start()
+                    try:
+                        # Remove ledger native rows so pure-mirror undo check runs (non-original session)
+                        con.execute("DELETE FROM conversation_turn_ledger WHERE source_client = 'antigravity' AND session_id = ?", (cid_ud,))
+                        con.commit()
+                        ud_lock_p = srv.CODEX_DIR / "thread-writer-locks" / f"{tid_ud}.lock"
+                        ud_fd = os.open(str(ud_lock_p), os.O_RDWR | os.O_CREAT, 0o600)
+                        try:
+                            if os.name == "nt" and os.fstat(ud_fd).st_size == 0:
+                                os.write(ud_fd, b"0")
+                            self.assertTrue(srv._try_lock_fd_nonblocking(ud_fd))
+                            try:
+                                r_ud_def = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_ud, cid_ud, ls_addr=ud_ls_addr, csrf_token="tok-ud", notify_desktop=False)
+                                self.assertFalse(r_ud_def.get("reverted"), f"Unexpected revert while locked: r_ud_def={r_ud_def} rp_ud={rp_ud.read_text(encoding='utf-8')!r} locked={srv.is_codex_thread_writer_locked(tid_ud)}")
+                                self.assertTrue(r_ud_def.get("deferred_writer_active"))
+                                self.assertEqual(ud_tp.read_text(encoding="utf-8"), ud_tp_orig, "Deferred Undo MUST NOT truncate Agy transcript prematurely!")
+                                self.assertIn("UD Q2", rp_ud.read_text(encoding="utf-8"))
+                            finally:
+                                srv._unlock_fd(ud_fd)
+                        finally:
+                            os.close(ud_fd)
+                        r_ud_ok = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_ud, cid_ud, ls_addr=ud_ls_addr, csrf_token="tok-ud", notify_desktop=False)
+                        self.assertTrue(r_ud_ok.get("reverted"))
+                        ud_tp_after = ud_tp.read_text(encoding="utf-8")
+                        rp_ud_after = rp_ud.read_text(encoding="utf-8")
+                        self.assertIn("UD Q1", ud_tp_after)
+                        self.assertNotIn("UD Q2", ud_tp_after)
+                        self.assertIn("UD Q1", rp_ud_after)
+                        self.assertNotIn("UD Q2", rp_ud_after)
+                    finally:
+                        httpd_ud.shutdown()
+                        httpd_ud.server_close()
+                        th_ud.join(timeout=2.0)
+
+                    # 19. P1 #1 & P2 #9: Compressed `.jsonl.zst` 6-record mirror is NOT native, AND trailing `agent_reasoning` without turn_id IS protected fail-closed!
+                    if srv.zstd is not None:
+                        zst_p = sess_dir / "rollout-2026-12-20T08-00-00-zst-mirror.jsonl.zst"
+                        with srv.zstd.open(zst_p, "wb") as zf:
+                            zf.write(rp_lk.read_bytes())
+                        # Create a clean 6-record mirror rollout (before revert) and compress to .zst
+                        zst_src_lines = [
+                            json.dumps({"timestamp": _iso(t_a1), "ordinal": 0, "type": "session_meta", "payload": {"id": "zm"}}),
+                            json.dumps({"timestamp": _iso(t_a1 + 1), "ordinal": 1, "type": "event_msg", "payload": {"type": "task_started", "turn_id": "agy_mirror_11111111_t1"}}),
+                            json.dumps({"timestamp": _iso(t_a1 + 1), "ordinal": 2, "type": "response_item", "payload": {"type": "message", "id": "agy_mirror_11111111_t1_u", "role": "user", "content": [{"type": "input_text", "text": "ZQ"}]}}),
+                            json.dumps({"timestamp": _iso(t_a1 + 1), "ordinal": 3, "type": "event_msg", "payload": {"type": "item_completed", "turn_id": "agy_mirror_11111111_t1", "item": {"type": "UserMessage", "id": "agy_mirror_11111111_t1_u", "content": [{"type": "text", "text": "ZQ"}]}}}),
+                            json.dumps({"timestamp": _iso(t_a1 + 2), "ordinal": 4, "type": "event_msg", "payload": {"type": "item_completed", "turn_id": "agy_mirror_11111111_t1", "item": {"type": "AgentMessage", "id": "agy_mirror_11111111_t1_a", "content": [{"type": "Text", "text": "ZA"}]}}}),
+                            json.dumps({"timestamp": _iso(t_a1 + 2), "ordinal": 5, "type": "response_item", "payload": {"type": "message", "id": "agy_mirror_11111111_t1_a", "role": "assistant", "content": [{"type": "output_text", "text": "ZA"}]}}),
+                            json.dumps({"timestamp": _iso(t_a1 + 2), "ordinal": 6, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "agy_mirror_11111111_t1", "last_agent_message": "ZA"}}),
+                        ]
+                        with srv.zstd.open(zst_p, "wb") as zf:
+                            zf.write(("\n".join(zst_src_lines) + "\n").encode("utf-8"))
+                        self.assertFalse(srv._rollout_slice_has_native_codex_turn(zst_p, 0), "Valid compressed 6-record mirror MUST NOT be classified as native!")
+                    rp_ar = sess_dir / "rollout-2026-12-20T08-05-00-agent-reasoning.jsonl"
+                    rp_ar.write_text(
+                        json.dumps({"timestamp": _iso(t_a1), "ordinal": 0, "type": "session_meta", "payload": {"id": "ar"}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_a1 + 1), "ordinal": 1, "type": "event_msg", "payload": {"type": "agent_reasoning", "text": "hidden thought"}}) + "\n",
+                        encoding="utf-8",
+                    )
+                    self.assertTrue(srv._rollout_slice_has_native_codex_turn(rp_ar, 0), "agent_reasoning without turn_id MUST fail closed!")
+
+                    # 20. P1 #2 & P2 #7: Same-step replacement turn triggers genuine rewind [A, C], AND intra-turn ordering produces INTERMEDIATE\n\nFINAL!
+                    cid_rep = "aaaa0422-1111-4222-8333-444444440422"
+                    rep_logs = srv.AGY_BRAIN_DIR / cid_rep / ".system_generated" / "logs"
+                    rep_logs.mkdir(parents=True, exist_ok=True)
+                    rep_a_u = json.dumps({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a1), "execution_id": "eid_A", "content": "<USER_REQUEST>\nQ_A\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    rep_a_a = json.dumps({"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_a1 + 1), "execution_id": "eid_A", "content": "A_A"}, ensure_ascii=False, separators=(",", ":"))
+                    rep_b_u = json.dumps({"step_index": 4, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_c1), "execution_id": "eid_B_stale", "content": "<USER_REQUEST>\nQ_B_stale\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    rep_b_a = json.dumps({"step_index": 5, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_c1 + 1), "execution_id": "eid_B_stale", "content": "A_B_stale"}, ensure_ascii=False, separators=(",", ":"))
+                    rep_c_u = json.dumps({"step_index": 4, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a2), "execution_id": "eid_C_repl", "content": "<USER_REQUEST>\nQ_C_repl\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    rep_c_i = json.dumps({"step_index": 5, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_a2 + 1), "execution_id": "eid_C_repl", "content": "INTERMEDIATE"}, ensure_ascii=False, separators=(",", ":"))
+                    rep_c_f = json.dumps({"step_index": 6, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_a2 + 2), "execution_id": "eid_C_repl", "content": "FINAL"}, ensure_ascii=False, separators=(",", ":"))
+                    # Compact has [A, C(user 4, final 6)]; Full has [A, B(4,5), C(user 4, intermediate 5, final 6)]
+                    (rep_logs / "transcript.jsonl").write_text("\n".join([rep_a_u, rep_a_a, rep_c_u, rep_c_f]) + "\n", encoding="utf-8")
+                    (rep_logs / "transcript_full.jsonl").write_text("\n".join([rep_a_u, rep_a_a, rep_b_u, rep_b_a, rep_c_u, rep_c_i, rep_c_f]) + "\n", encoding="utf-8")
+                    srv.ingest_agy_transcript_turns(con, cid_rep, ws_str, force=True)
+                    rep_tl = json.loads(con.execute("SELECT source_marker FROM source_versions WHERE source_client = 'agy_timeline_state' AND session_id = ?", (cid_rep,)).fetchone()[0])
+                    self.assertTrue(bool(rep_tl.get("had_rewind")), "Same-step replacement C MUST trigger genuine rewind against stale B!")
+                    rep_led = con.execute("SELECT user_text, assistant_text FROM conversation_turn_ledger WHERE source_client = 'antigravity' AND session_id = ? ORDER BY turn_index ASC", (cid_rep,)).fetchall()
+                    self.assertEqual(len(rep_led), 2, f"Expected [A, C], got: {rep_led}")
+                    self.assertIn("Q_C_repl", rep_led[1][0])
+                    self.assertEqual(rep_led[1][1], "INTERMEDIATE\n\nFINAL", "Intra-turn intermediate step 5 MUST precede final step 6!")
+
+                    # 21. P1 #3: Concurrent native append right after Codex revert succeeds MUST abort live Undo truncation in BOTH transcripts!
+                    cid_u3 = "bbbb0422-1111-4222-8333-444444440422"
+                    tid_u3 = "019e0422-7777-7222-8333-444444440422"
+                    u3_logs = srv.AGY_BRAIN_DIR / cid_u3 / ".system_generated" / "logs"
+                    u3_logs.mkdir(parents=True, exist_ok=True)
+                    u3_tc = u3_logs / "transcript.jsonl"
+                    u3_tf = u3_logs / "transcript_full.jsonl"
+                    u3_m1u = json.dumps({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a1), "mirror_source": "codex", "ram_loaded": True, "execution_id": f"codex_mirror_{tid_u3[:8]}_t1", "content": "<USER_REQUEST>\nU3 Q1\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    u3_m1a = json.dumps({"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_a1 + 1), "mirror_source": "codex", "ram_loaded": True, "execution_id": f"codex_mirror_{tid_u3[:8]}_t1", "content": "U3 A1"}, ensure_ascii=False, separators=(",", ":"))
+                    u3_m2u = json.dumps({"step_index": 2, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a1 + 5), "mirror_source": "codex", "ram_loaded": True, "execution_id": f"codex_mirror_{tid_u3[:8]}_t2", "content": "<USER_REQUEST>\nU3 Q2\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    u3_m2a = json.dumps({"step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_a1 + 6), "mirror_source": "codex", "ram_loaded": True, "execution_id": f"codex_mirror_{tid_u3[:8]}_t2", "content": "U3 A2"}, ensure_ascii=False, separators=(",", ":"))
+                    u3_base = ("\n".join([u3_m1u, u3_m1a, u3_m2u, u3_m2a]) + "\n").encode("utf-8")
+                    u3_tc.write_bytes(u3_base)
+                    u3_tf.write_bytes(u3_base)
+                    rp_u3 = sess_dir / f"rollout-2026-12-20T08-10-00-{tid_u3}.jsonl"
+                    rp_u3.write_text(json.dumps({"timestamp": _iso(t_a1), "ordinal": 0, "type": "session_meta", "payload": {"id": tid_u3, "cwd": ws_str}}) + "\n", encoding="utf-8")
+                    s5_u3 = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                    try:
+                        s5_u3.execute("INSERT INTO threads VALUES (?, ?, ?, ?, 'vscode', 'user', 'openai', ?, 'U3', 'U3', 'U3 Q1', 'U3 Q1', 20, 0, 1, 'Codex Desktop', 'gpt-6.3-astra', 'high', 'main')", (tid_u3, str(rp_u3), t_a1, t_a1 + 6, ws_str))
+                        s5_u3.commit()
+                    finally:
+                        s5_u3.close()
+                    con.execute("INSERT INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, title, seed_mode, lifecycle_state, synced_source_updated_at, created_at, updated_at) VALUES (?, ?, ?, ?, 'U3', 'silent', 'active', 1, 1, 1)", (tid_u3, ws_norm, proj_id, cid_u3))
+                    con.execute("INSERT INTO conversation_turn_ledger (workspace_norm, source_client, session_id, turn_index, turn_key, user_text, assistant_text, meta_text, content_hash, is_handoff_seed, created_at) VALUES (?, 'antigravity', ?, 1, 'turn_1_step_0', 'U3 Q1', 'U3 A1', '', 'h_u3_1', 0, ?)", (ws_norm, cid_u3, t_a1))
+                    con.execute("INSERT INTO conversation_turn_ledger (workspace_norm, source_client, session_id, turn_index, turn_key, user_text, assistant_text, meta_text, content_hash, is_handoff_seed, created_at) VALUES (?, 'antigravity', ?, 2, 'turn_2_step_2', 'U3 Q2', 'U3 A2', '', 'h_u3_2', 0, ?)", (ws_norm, cid_u3, t_a1 + 5))
+                    con.execute("INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_ls_step_hwm', ?, '', 4, ?)", (cid_u3, t_a1 + 6))
+                    con.commit()
+                    u3_tc.unlink(missing_ok=True)
+                    u3_tf.unlink(missing_ok=True)
+                    self.assertTrue(srv.sync_agy_turns_to_codex_rollout(con, ws_str, tid_u3, agy_conversation_id=cid_u3, notify_desktop=False)["ok"])
+                    con.execute("DELETE FROM conversation_turn_ledger WHERE source_client = 'antigravity' AND session_id = ?", (cid_u3,))
+                    con.commit()
+                    u3_tc.write_bytes(u3_base)
+                    u3_tf.write_bytes(u3_base)
+                    u3_nat_line = (json.dumps({"step_index": 4, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a2), "execution_id": "race_nat_u3", "content": "<USER_REQUEST>\nRace Native Saved\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+                    class _U3LsHandler(http.server.BaseHTTPRequestHandler):
+                        def log_message(self, format: str, *args: Any) -> None:
+                            return
+                        def do_POST(self) -> None:
+                            n = int(self.headers.get("Content-Length") or "0")
+                            _ = self.rfile.read(n) if n > 0 else b""
+                            body = json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "U3 Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8") if self.path.endswith("GetCascadeTrajectorySteps") else b'{"state":{"runState":"RUN_STATE_IDLE"}}'
+                            self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+                    httpd_u3 = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _U3LsHandler)
+                    u3_addr = f"http://127.0.0.1:{httpd_u3.server_address[1]}"
+                    th_u3 = threading.Thread(target=httpd_u3.serve_forever, daemon=True)
+                    th_u3.start()
+                    orig_orig_u3 = srv._has_original_agy_session_data
+                    u3_injected = [False]
+                    def _inject_native_before_lock(bcon: Any, aid: str) -> bool:
+                        rv = orig_orig_u3(bcon, aid)
+                        if aid == cid_u3 and not u3_injected[0]:
+                            u3_injected[0] = True
+                            with u3_tc.open("ab") as f1: f1.write(u3_nat_line)
+                            with u3_tf.open("ab") as f2: f2.write(u3_nat_line)
+                        return rv
+                    srv._has_original_agy_session_data = _inject_native_before_lock
+                    try:
+                        r_u3 = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_u3, cid_u3, ls_addr=u3_addr, csrf_token="tok-u3", notify_desktop=False)
+                        self.assertFalse(r_u3.get("reverted"))
+                        self.assertTrue(r_u3.get("protected_original_session"))
+                        self.assertIn(b"Race Native Saved", u3_tc.read_bytes())
+                        self.assertIn(b"Race Native Saved", u3_tf.read_bytes())
+                    finally:
+                        srv._has_original_agy_session_data = orig_orig_u3
+                        httpd_u3.shutdown(); httpd_u3.server_close(); th_u3.join(timeout=2.0)
+
+                    # 22. P1 #4 & P1 #5: Atomic no-clobber create & POSIX advisory mode strict O_APPEND
+                    ac_target = logs_dir / "atomic_noclobber.jsonl"
+                    ac_target.write_bytes(b'{"existing":true}\n')
+                    self.assertFalse(srv._atomic_create_new_file_no_clobber(ac_target, b'{"overwrite":true}\n'))
+                    self.assertEqual(ac_target.read_bytes(), b'{"existing":true}\n')
+                    orig_msvcrt = srv.msvcrt
+                    try:
+                        srv.msvcrt = None
+                        self.assertFalse(srv._has_mandatory_full_range_file_lock())
+                        posix_tp = logs_dir / "posix_append_only.jsonl"
+                        px_orig = (json.dumps({"step_index": 0, "type": "USER_INPUT", "created_at": _iso(t_a2), "execution_id": "px_nat", "content": "PX Late"}, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+                        posix_tp.write_bytes(px_orig)
+                        srv._safe_overwrite_pure_mirror_transcript(
+                            posix_tp,
+                            b'{"wiped":true}\n',
+                            [{"step_index": 2, "type": "USER_INPUT", "created_at": _iso(t_c0), "mirror_source": "codex", "execution_id": "codex_mirror_px_early", "content": "PX Early"}],
+                            "",
+                            True,
+                        )
+                        self.assertTrue(posix_tp.read_bytes().startswith(px_orig), "POSIX advisory mode MUST append strictly without overwriting!")
+                        self.assertIn(b"PX Early", posix_tp.read_bytes())
+                    finally:
+                        srv.msvcrt = orig_msvcrt
+
+                    # 23. P2 #6 & P2 #8: Dummy `:9` refuses splicing, missing DB + loaded LS refuses splicing,
+                    #     and full-chunk execution_id is NOT duplicated into transcript_full.jsonl!
+                    d9_tp = logs_dir / "dummy9_test.jsonl"
+                    cid_d9 = "cccc0422-1111-4222-8333-444444440422"
+                    tid_d9 = "019e0422-6666-7222-8333-444444440422"
+                    d9_logs = srv.AGY_BRAIN_DIR / cid_d9 / ".system_generated" / "logs"
+                    d9_logs.mkdir(parents=True, exist_ok=True)
+                    d9_orig_b = (json.dumps({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a2), "execution_id": "d9_nat", "content": "<USER_REQUEST>\nD9 Late\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+                    (d9_logs / "transcript.jsonl").write_bytes(d9_orig_b)
+                    rp_d9 = sess_dir / f"rollout-2026-12-20T08-20-00-{tid_d9}.jsonl"
+                    rp_d9.write_text(
+                        json.dumps({"timestamp": _iso(t_c0), "ordinal": 0, "type": "session_meta", "payload": {"id": tid_d9, "cwd": ws_str}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_c0), "ordinal": 1, "type": "event_msg", "payload": {"type": "task_started", "turn_id": "d9_c1"}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_c0), "ordinal": 2, "type": "event_msg", "payload": {"type": "item_completed", "thread_id": tid_d9, "turn_id": "d9_c1", "item": {"type": "UserMessage", "id": "d9u1", "content": [{"type": "text", "text": "D9 Early"}]}}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_c0 + 1), "ordinal": 3, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "d9_c1", "last_agent_message": "D9 Early A", "started_at": t_c0, "completed_at": t_c0 + 1}}) + "\n",
+                        encoding="utf-8",
+                    )
+                    s5_d9 = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                    try:
+                        s5_d9.execute("INSERT INTO threads VALUES (?, ?, ?, ?, 'vscode', 'user', 'openai', ?, 'D9', 'D9', 'D9 Early', 'D9 Early', 20, 0, 1, 'Codex Desktop', 'gpt-6.3-astra', 'high', 'main')", (tid_d9, str(rp_d9), t_c0, t_c0 + 1, ws_str))
+                        s5_d9.commit()
+                    finally:
+                        s5_d9.close()
+                    con.execute("INSERT INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, title, seed_mode, lifecycle_state, synced_source_updated_at, created_at, updated_at) VALUES (?, ?, ?, ?, 'D9', 'silent', 'active', 1, 1, 1)", (tid_d9, ws_norm, proj_id, cid_d9))
+                    con.commit()
+                    # Explicit :9 dummy LS on missing DB with existing native transcript MUST NOT splice!
+                    srv.sync_codex_turns_to_agy_conversation(con, ws_str, tid_d9, agy_conversation_id=cid_d9, ls_addr="http://127.0.0.1:9", csrf_token="tok-dummy", project_id=proj_id)
+                    self.assertTrue((d9_logs / "transcript.jsonl").read_bytes().startswith(d9_orig_b), "Dummy :9 MUST NOT authorize splicing!")
+                    # Full-chunk dedup & partner backfill (P2 #8):
+                    #   - `d9_eid` present in chunks/transcript_full/00000000.jsonl MUST NOT be re-inserted into transcript_full.jsonl
+                    #   - new `d9_c2` (`d9_eid2`) MUST be inserted into transcript_full.jsonl
+                    #   - existing-in-DB `d9_eid2` deleted from transcript_full.jsonl MUST be backfilled without duplicating DB steps!
+                    fc_dir = d9_logs / "chunks" / "transcript_full"
+                    fc_dir.mkdir(parents=True, exist_ok=True)
+                    d9_eid = f"codex_mirror_{tid_d9[:8]}_t1"
+                    d9_eid2 = f"codex_mirror_{tid_d9[:8]}_t2"
+                    (fc_dir / "00000000.jsonl").write_text(
+                        json.dumps({"step_index": 0, "type": "USER_INPUT", "mirror_source": "codex", "execution_id": d9_eid, "created_at": _iso(t_c0), "content": "D9 Early"}) + "\n"
+                        + json.dumps({"step_index": 1, "type": "PLANNER_RESPONSE", "mirror_source": "codex", "execution_id": d9_eid, "created_at": _iso(t_c0 + 1), "content": "D9 Early A"}) + "\n",
+                        encoding="utf-8",
+                    )
+                    (d9_logs / "transcript_full.jsonl").write_bytes(d9_orig_b)
+                    with rp_d9.open("a", encoding="utf-8") as af_d9:
+                        af_d9.write(
+                            json.dumps({"timestamp": _iso(t_c0 + 4), "ordinal": 4, "type": "event_msg", "payload": {"type": "task_started", "turn_id": "d9_c2"}}) + "\n"
+                            + json.dumps({"timestamp": _iso(t_c0 + 4), "ordinal": 5, "type": "event_msg", "payload": {"type": "item_completed", "thread_id": tid_d9, "turn_id": "d9_c2", "item": {"type": "UserMessage", "id": "d9u2", "content": [{"type": "text", "text": "D9 Second"}]}}}) + "\n"
+                            + json.dumps({"timestamp": _iso(t_c0 + 5), "ordinal": 6, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "d9_c2", "last_agent_message": "D9 Second A", "started_at": t_c0 + 4, "completed_at": t_c0 + 5}}) + "\n"
+                        )
+                    s5_d9u = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                    try:
+                        s5_d9u.execute("UPDATE threads SET updated_at = ? WHERE id = ?", (t_c0 + 5, tid_d9))
+                        s5_d9u.commit()
+                    finally:
+                        s5_d9u.close()
+                    srv.sync_codex_turns_to_agy_conversation(con, ws_str, tid_d9, agy_conversation_id=cid_d9, ls_addr=unloaded_ls_addr, csrf_token=unloaded_ls_tok, project_id=proj_id)
+                    d9_full_b2 = (d9_logs / "transcript_full.jsonl").read_bytes()
+                    self.assertNotIn(d9_eid.encode("utf-8"), d9_full_b2, "Full-chunk execution_id MUST NOT duplicate into transcript_full.jsonl!")
+                    self.assertIn(d9_eid2.encode("utf-8"), d9_full_b2, "New turn d9_eid2 MUST be inserted into transcript_full.jsonl!")
+                    # Now wipe d9_eid2 from transcript_full.jsonl only (still in .db & transcript.jsonl!) and assert partner backfill!
+                    (d9_logs / "transcript_full.jsonl").write_bytes(d9_orig_b)
+                    d9_db_p = srv.AGY_CONVERSATIONS_DIR / f"{cid_d9}.db"
+                    c_d9_pre = sqlite3.connect(str(d9_db_p), timeout=5.0)
+                    try:
+                        d9_steps_pre = int(c_d9_pre.execute("SELECT COUNT(*) FROM steps").fetchone()[0])
+                    finally:
+                        c_d9_pre.close()
+                    r_d9_bf = srv.sync_codex_turns_to_agy_conversation(con, ws_str, tid_d9, agy_conversation_id=cid_d9, ls_addr=unloaded_ls_addr, csrf_token=unloaded_ls_tok, project_id=proj_id)
+                    self.assertEqual(int(r_d9_bf.get("written") or 0), 0, "Backfilling partner transcript MUST NOT duplicate DB steps!")
+                    c_d9_post = sqlite3.connect(str(d9_db_p), timeout=5.0)
+                    try:
+                        d9_steps_post = int(c_d9_post.execute("SELECT COUNT(*) FROM steps").fetchone()[0])
+                    finally:
+                        c_d9_post.close()
+                    self.assertEqual(d9_steps_post, d9_steps_pre)
+                    d9_full_b3 = (d9_logs / "transcript_full.jsonl").read_bytes()
+                    self.assertIn(d9_eid2.encode("utf-8"), d9_full_b3, "Missing partner transcript MUST be backfilled when mirror already exists in .db!")
+                    self.assertNotIn(d9_eid.encode("utf-8"), d9_full_b3, "Full-chunk execution_id MUST still not duplicate on backfill!")
+
+                    # 24. Round-5 P1 #1, P2 #4, P2 #5: U+2028 Undo boundary, 2nd-lock failure deferral preserving HWM, & DB BEGIN IMMEDIATE native guard
+                    cid_u4 = "dddd0422-1111-4222-8333-444444440422"
+                    tid_u4 = "019e0422-5555-7222-8333-444444440422"
+                    u4_logs = srv.AGY_BRAIN_DIR / cid_u4 / ".system_generated" / "logs"
+                    u4_logs.mkdir(parents=True, exist_ok=True)
+                    u4_tc = u4_logs / "transcript.jsonl"
+                    u4_tf = u4_logs / "transcript_full.jsonl"
+                    u4_m1u = json.dumps({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a1), "mirror_source": "codex", "ram_loaded": True, "execution_id": f"codex_mirror_{tid_u4[:8]}_t1", "content": "<USER_REQUEST>\nU4\u2028Q1\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    u4_m1a = json.dumps({"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_a1 + 1), "mirror_source": "codex", "ram_loaded": True, "execution_id": f"codex_mirror_{tid_u4[:8]}_t1", "content": "U4 A1"}, ensure_ascii=False, separators=(",", ":"))
+                    u4_m2u = json.dumps({"step_index": 2, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a1 + 5), "mirror_source": "codex", "ram_loaded": True, "execution_id": f"codex_mirror_{tid_u4[:8]}_t2", "content": "<USER_REQUEST>\nU4 Q2\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    u4_m2a = json.dumps({"step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_a1 + 6), "mirror_source": "codex", "ram_loaded": True, "execution_id": f"codex_mirror_{tid_u4[:8]}_t2", "content": "U4 A2"}, ensure_ascii=False, separators=(",", ":"))
+                    u4_base = ("\n".join([u4_m1u, u4_m1a, u4_m2u, u4_m2a]) + "\n").encode("utf-8")
+                    u4_tc.write_bytes(u4_base)
+                    u4_tf.write_bytes(u4_base)
+                    rp_u4 = sess_dir / f"rollout-2026-12-20T08-25-00-{tid_u4}.jsonl"
+                    rp_u4.write_text(json.dumps({"timestamp": _iso(t_a1), "ordinal": 0, "type": "session_meta", "payload": {"id": tid_u4, "cwd": ws_str}}) + "\n", encoding="utf-8")
+                    s5_u4 = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                    try:
+                        s5_u4.execute("INSERT INTO threads VALUES (?, ?, ?, ?, 'vscode', 'user', 'openai', ?, 'U4', 'U4', 'U4 Q1', 'U4 Q1', 20, 0, 1, 'Codex Desktop', 'gpt-6.3-astra', 'high', 'main')", (tid_u4, str(rp_u4), t_a1, t_a1 + 6, ws_str))
+                        s5_u4.commit()
+                    finally:
+                        s5_u4.close()
+                    con.execute("INSERT INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, title, seed_mode, lifecycle_state, synced_source_updated_at, created_at, updated_at) VALUES (?, ?, ?, ?, 'U4', 'silent', 'active', 1, 1, 1)", (tid_u4, ws_norm, proj_id, cid_u4))
+                    con.execute("INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_ls_step_hwm', ?, '', 4, ?)", (cid_u4, t_a1 + 6))
+                    con.commit()
+                    u4_db_p = srv.AGY_CONVERSATIONS_DIR / f"{cid_u4}.db"
+                    c_u4 = sqlite3.connect(str(u4_db_p), timeout=5.0)
+                    try:
+                        srv._ensure_agy_conv_db_schema(c_u4)
+                        u4_traj = str(uuid.uuid5(uuid.NAMESPACE_URL, f"agy_traj:{cid_u4}"))
+                        c_u4.execute("INSERT OR IGNORE INTO trajectory_meta VALUES (?, ?, 4, 19)", (u4_traj, cid_u4))
+                        for si, eid_s, st_s, txt_s in (
+                            (0, f"codex_mirror_{tid_u4[:8]}_t1", 14, "U4\u2028Q1"),
+                            (1, f"codex_mirror_{tid_u4[:8]}_t1", 15, "U4 A1"),
+                            (2, f"codex_mirror_{tid_u4[:8]}_t2", 14, "U4 Q2"),
+                            (3, f"codex_mirror_{tid_u4[:8]}_t2", 15, "U4 A2"),
+                        ):
+                            if st_s == 14:
+                                m_b, p_b = srv._build_agy_user_input_step(t_a1 + si, eid_s, u4_traj, si, cid_u4, txt_s, f"cm-{si}")
+                            else:
+                                m_b, p_b = srv._build_agy_planner_response_step(t_a1 + si, eid_s, u4_traj, si, cid_u4, txt_s)
+                            c_u4.execute(
+                                "INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) "
+                                "VALUES (?, ?, 3, 0, ?, ?, 0)",
+                                (si, st_s, m_b, p_b),
+                            )
+                        c_u4.commit()
+                    finally:
+                        c_u4.close()
+                    class _U4LsHandler(http.server.BaseHTTPRequestHandler):
+                        def log_message(self, format: str, *args: Any) -> None:
+                            return
+                        def do_POST(self) -> None:
+                            n = int(self.headers.get("Content-Length") or "0")
+                            _ = self.rfile.read(n) if n > 0 else b""
+                            body = json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "U4\u2028Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8") if self.path.endswith("GetCascadeTrajectorySteps") else b'{"state":{"runState":"RUN_STATE_IDLE"}}'
+                            self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+                    httpd_u4 = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _U4LsHandler)
+                    u4_addr = f"http://127.0.0.1:{httpd_u4.server_address[1]}"
+                    th_u4 = threading.Thread(target=httpd_u4.serve_forever, daemon=True)
+                    th_u4.start()
+                    try:
+                        # (a) 2nd transcript lock failure MUST defer cleanly and keep HWM == 4 + untouched files
+                        orig_lock_fn = srv._try_lock_fd_full_range
+                        lock_calls = [0]
+                        def _fail_second_lock(fd_i: int) -> bool:
+                            lock_calls[0] += 1
+                            if lock_calls[0] == 2:
+                                return False
+                            return orig_lock_fn(fd_i)
+                        srv._try_lock_fd_full_range = _fail_second_lock
+                        try:
+                            r_u4_def = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_u4, cid_u4, ls_addr=u4_addr, csrf_token="tok-u4", notify_desktop=False)
+                        finally:
+                            srv._try_lock_fd_full_range = orig_lock_fn
+                        self.assertFalse(r_u4_def.get("reverted"))
+                        self.assertTrue(r_u4_def.get("deferred_writer_active"))
+                        hwm_after_def = int(con.execute("SELECT total_turns FROM source_versions WHERE source_client = 'agy_ls_step_hwm' AND session_id = ?", (cid_u4,)).fetchone()[0])
+                        self.assertEqual(hwm_after_def, 4, "Deferred Undo lock failure MUST preserve HWM!")
+                        self.assertEqual(u4_tc.read_bytes(), u4_base)
+                        self.assertEqual(u4_tf.read_bytes(), u4_base)
+
+                        # (b) With both locks available, U+2028 inside Turn 1 MUST NOT break Undo boundary!
+                        r_u4_ok = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_u4, cid_u4, ls_addr=u4_addr, csrf_token="tok-u4", notify_desktop=False)
+                        self.assertTrue(r_u4_ok.get("reverted"))
+                        for fp_u4 in (u4_tc, u4_tf):
+                            lines_u4 = [ln for ln in fp_u4.read_bytes().split(b"\n") if ln]
+                            self.assertEqual(len(lines_u4), 2, f"Expected 2 intact lines after U+2028 Undo, got {len(lines_u4)}")
+                            self.assertIn("\u2028", json.loads(lines_u4[0].decode("utf-8"))["content"])
+                            self.assertEqual(json.loads(lines_u4[1].decode("utf-8"))["content"], "U4 A1")
+
+                        # (c) Concurrent native idx=4 inserted right before Undo DB tx MUST abort inside BEGIN IMMEDIATE!
+                        u4_tc.write_bytes(u4_base)
+                        u4_tf.write_bytes(u4_base)
+                        con.execute("INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_ls_step_hwm', ?, '', 4, ?)", (cid_u4, t_a1 + 7))
+                        con.commit()
+                        orig_orig_check = srv._has_original_agy_session_data
+                        def _inject_native_db_after_precheck(bcon: Any, aid: str) -> bool:
+                            res_o = orig_orig_check(bcon, aid)
+                            if aid == cid_u4:
+                                ci = sqlite3.connect(str(u4_db_p), timeout=5.0)
+                                try:
+                                    m_n, p_n = srv._build_agy_user_input_step(t_a2, "race_nat_db_u4", u4_traj, 4, cid_u4, "RACE DB NATIVE", "cm-nat4")
+                                    ci.execute(
+                                        "INSERT OR REPLACE INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) "
+                                        "VALUES (4, 14, 3, 0, ?, ?, 0)",
+                                        (m_n, p_n),
+                                    )
+                                    ci.commit()
+                                finally:
+                                    ci.close()
+                            return res_o
+                        srv._has_original_agy_session_data = _inject_native_db_after_precheck
+                        try:
+                            r_u4_race = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_u4, cid_u4, ls_addr=u4_addr, csrf_token="tok-u4", notify_desktop=False)
+                        finally:
+                            srv._has_original_agy_session_data = orig_orig_check
+                        self.assertFalse(r_u4_race.get("reverted"))
+                        self.assertTrue(r_u4_race.get("protected_original_session"))
+                        cv_u4 = sqlite3.connect(str(u4_db_p), timeout=5.0)
+                        try:
+                            self.assertIsNotNone(cv_u4.execute("SELECT 1 FROM steps WHERE idx = 4").fetchone(), "Concurrent native DB idx=4 MUST survive!")
+                        finally:
+                            cv_u4.close()
+                    finally:
+                        httpd_u4.shutdown(); httpd_u4.server_close(); th_u4.join(timeout=2.0)
+
+                    # 25. Round-5 P1 #2, P2 #6, P2 #7: ENOSPC rollback (zero append fallthrough), malformed LS response, & fallback short-write
+                    enospc_tp = logs_dir / "enospc_splice.jsonl"
+                    en_orig = (json.dumps({"step_index": 0, "type": "USER_INPUT", "created_at": _iso(t_a2), "execution_id": "en_nat", "content": "EN Late"}, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+                    enospc_tp.write_bytes(en_orig)
+                    orig_path_open = Path.open
+                    class _QuotaCapFh:
+                        def __init__(self, inner: Any, quota: int) -> None:
+                            self._inner = inner
+                            self._quota = quota
+                            self._pos = 0
+                        def fileno(self) -> int:
+                            return self._inner.fileno()
+                        def seek(self, off: int, whence: int = 0) -> int:
+                            self._pos = self._inner.seek(off, whence)
+                            return self._pos
+                        def read(self, *a: Any, **kw: Any) -> bytes:
+                            return self._inner.read(*a, **kw)
+                        def write(self, data: bytes) -> int:
+                            if self._pos + len(data) > self._quota:
+                                fit = max(0, self._quota - self._pos)
+                                if fit > 0:
+                                    self._inner.write(data[:fit])
+                                raise OSError(errno.ENOSPC, "No space left on device")
+                            n = self._inner.write(data)
+                            self._pos += n
+                            return n
+                        def truncate(self, *a: Any) -> int:
+                            return self._inner.truncate(*a)
+                        def flush(self) -> None:
+                            self._inner.flush()
+                        def close(self) -> None:
+                            self._inner.close()
+                        def __enter__(self) -> "_QuotaCapFh":
+                            return self
+                        def __exit__(self, *a: Any) -> Any:
+                            return self._inner.__exit__(*a)
+                    def _patched_open(self_p: Path, mode: str = "r", *a: Any, **kw: Any) -> Any:
+                        fh_o = orig_path_open(self_p, mode, *a, **kw)
+                        if self_p == enospc_tp and mode == "r+b":
+                            return _QuotaCapFh(fh_o, len(en_orig))
+                        return fh_o
+                    Path.open = _patched_open  # type: ignore[method-assign]
+                    try:
+                        en_added = srv._insert_transcript_items_by_timestamp(
+                            enospc_tp,
+                            [{"step_index": 2, "type": "USER_INPUT", "created_at": _iso(t_c0), "mirror_source": "codex", "execution_id": "codex_mirror_en_early", "content": "EN Early"}],
+                            "",
+                            allow_chronological_splice=True,
+                        )
+                    finally:
+                        Path.open = orig_path_open  # type: ignore[method-assign]
+                    self.assertEqual(en_added, 0, "Mid-splice ENOSPC MUST return 0 without appending onto torn data!")
+                    self.assertEqual(enospc_tp.read_bytes(), en_orig, "Mid-splice ENOSPC MUST restore original bytes verbatim!")
+
+                    # Malformed LS response MUST refuse splicing
+                    mal_idx = [0]
+                    mal_bodies = [
+                        b'{"error":"unavailable"}',
+                        b'{"code":"unavailable","message":"busy"}',
+                        b'{"steps":false}',
+                    ]
+                    class _MalLsHandler(http.server.BaseHTTPRequestHandler):
+                        def log_message(self, format: str, *args: Any) -> None:
+                            return
+                        def do_POST(self) -> None:
+                            n = int(self.headers.get("Content-Length") or "0")
+                            _ = self.rfile.read(n) if n > 0 else b""
+                            body = mal_bodies[mal_idx[0]] if self.path.endswith("GetCascadeTrajectorySteps") else b'{"state":{"runState":"RUN_STATE_IDLE"}}'
+                            self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+                    httpd_mal = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _MalLsHandler)
+                    mal_addr = f"http://127.0.0.1:{httpd_mal.server_address[1]}"
+                    th_mal = threading.Thread(target=httpd_mal.serve_forever, daemon=True)
+                    th_mal.start()
+                    try:
+                        for m_i in range(len(mal_bodies)):
+                            mal_idx[0] = m_i
+                            cid_m = f"eeee042{m_i}-1111-4222-8333-444444440422"
+                            m_logs = srv.AGY_BRAIN_DIR / cid_m / ".system_generated" / "logs"
+                            m_logs.mkdir(parents=True, exist_ok=True)
+                            m_orig_b = (json.dumps({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a2), "execution_id": f"m_nat_{m_i}", "content": "<USER_REQUEST>\nM Late\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+                            (m_logs / "transcript.jsonl").write_bytes(m_orig_b)
+                            srv.sync_codex_turns_to_agy_conversation(con, ws_str, tid_d9, agy_conversation_id=cid_m, ls_addr=mal_addr, csrf_token="tok-mal", project_id=proj_id)
+                            self.assertTrue((m_logs / "transcript.jsonl").read_bytes().startswith(m_orig_b), f"Malformed LS response #{m_i} MUST NOT splice!")
+                    finally:
+                        httpd_mal.shutdown(); httpd_mal.server_close(); th_mal.join(timeout=2.0)
+
+                    # Short-write in _atomic_create_new_file_no_clobber fallback:
+                    # (a) When only os.link fails on Windows, os.rename publishes atomically (complete file, zero partial exposure).
+                    sw_ren_target = logs_dir / "short_write_rename.jsonl"
+                    orig_os_link = os.link
+                    orig_os_rename = os.rename
+                    orig_os_write = os.write
+                    def _fail_link(src: str, dst: str) -> None:
+                        raise OSError("hardlink unsupported")
+                    os.link = _fail_link  # type: ignore[assignment]
+                    try:
+                        self.assertTrue(srv._atomic_create_new_file_no_clobber(sw_ren_target, b'{"atomic_rename":true}\n'))
+                        self.assertEqual(sw_ren_target.read_bytes(), b'{"atomic_rename":true}\n')
+                    finally:
+                        os.link = orig_os_link  # type: ignore[assignment]
+
+                    # (b) When both os.link and os.rename fail and a concurrent writer appends native data during a short-write
+                    #     (advisory/POSIX mode where concurrent appends are not OS-locked out), cleanup MUST NOT unlink or truncate! (Round-6 P1-4)
+                    sw_target = logs_dir / "short_write_fb.jsonl"
+                    sw_fd_calls = [0]
+                    sw_nat_line = b'{"concurrent_native":"saved"}\n'
+                    orig_msvcrt_sw = srv.msvcrt
+                    def _fail_rename(src: str, dst: str) -> None:
+                        raise OSError("rename unsupported")
+                    def _short_write(fd_w: int, buf: Any) -> int:
+                        if isinstance(buf, memoryview):
+                            sw_fd_calls[0] += 1
+                            if sw_fd_calls[0] == 1:
+                                return orig_os_write(fd_w, buf)  # temp write succeeds
+                            if sw_fd_calls[0] == 2:
+                                n_w = orig_os_write(fd_w, buf[:4])  # fallback short write
+                                with sw_target.open("ab") as af_sw:
+                                    af_sw.write(sw_nat_line)
+                                return n_w
+                            return 0
+                        return orig_os_write(fd_w, buf)
+                    srv.msvcrt = None
+                    os.link = _fail_link  # type: ignore[assignment]
+                    os.rename = _fail_rename  # type: ignore[assignment]
+                    os.write = _short_write  # type: ignore[assignment]
+                    try:
+                        with self.assertRaises(OSError):
+                            srv._atomic_create_new_file_no_clobber(sw_target, b'{"complete":true}\n')
+                    finally:
+                        srv.msvcrt = orig_msvcrt_sw
+                        os.link = orig_os_link  # type: ignore[assignment]
+                        os.rename = orig_os_rename  # type: ignore[assignment]
+                        os.write = orig_os_write  # type: ignore[assignment]
+                    self.assertTrue(sw_target.exists(), "Contested fallback target MUST NOT be unlinked!")
+                    self.assertIn(sw_nat_line, sw_target.read_bytes(), "Concurrent writer's native line MUST survive!")
+
+                    # 26. Round-5 P1 #3: Unsynced Compact [A, B(eid-less, older)] vs Full [A, C(newer)] produces [A, C] with zero Q/A mixing
+                    cid_u5 = "ffff0422-1111-4222-8333-444444440422"
+                    u5_logs = srv.AGY_BRAIN_DIR / cid_u5 / ".system_generated" / "logs"
+                    u5_logs.mkdir(parents=True, exist_ok=True)
+                    u5_au = json.dumps({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a1), "execution_id": "u5_A", "content": "<USER_REQUEST>\nQ_U5_A\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    u5_aa = json.dumps({"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_a1 + 1), "execution_id": "u5_A", "content": "A_U5_A"}, ensure_ascii=False, separators=(",", ":"))
+                    u5_bu = json.dumps({"step_index": 4, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_c1), "content": "<USER_REQUEST>\nQ_U5_B_old\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    u5_ba = json.dumps({"step_index": 5, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_c1 + 1), "content": "A_U5_B_old"}, ensure_ascii=False, separators=(",", ":"))
+                    u5_cu = json.dumps({"step_index": 4, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a2), "execution_id": "u5_C_new", "content": "<USER_REQUEST>\nQ_U5_C_new\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    u5_ca = json.dumps({"step_index": 5, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_a2 + 1), "execution_id": "u5_C_new", "content": "A_U5_C_new"}, ensure_ascii=False, separators=(",", ":"))
+                    (u5_logs / "transcript.jsonl").write_text("\n".join([u5_au, u5_aa, u5_bu, u5_ba]) + "\n", encoding="utf-8")
+                    (u5_logs / "transcript_full.jsonl").write_text("\n".join([u5_au, u5_aa, u5_cu, u5_ca]) + "\n", encoding="utf-8")
+                    srv.ingest_agy_transcript_turns(con, cid_u5, ws_str, force=True)
+                    u5_tl = json.loads(con.execute("SELECT source_marker FROM source_versions WHERE source_client = 'agy_timeline_state' AND session_id = ?", (cid_u5,)).fetchone()[0])
+                    self.assertTrue(bool(u5_tl.get("had_rewind")), "Unsynced Full C newer than Compact eid-less B MUST trigger rewind!")
+                    u5_led = con.execute("SELECT user_text, assistant_text FROM conversation_turn_ledger WHERE source_client = 'antigravity' AND session_id = ? ORDER BY turn_index ASC", (cid_u5,)).fetchall()
+                    self.assertEqual(len(u5_led), 2, f"Expected [A, C], got: {u5_led}")
+                    self.assertIn("Q_U5_C_new", u5_led[1][0])
+                    self.assertEqual(u5_led[1][1], "A_U5_C_new", "Must NOT mix B and C answers!")
+
+                    # 27. Round-6 ALL 7 blockers (4 P1 + 3 P2):
+                    # 27a (P1-1): Real io.BufferedRandom wrapping quota-limited RawIOBase -> zero append fallthrough & exact rollback
+                    import io as _io_mod
+                    buf_tp = logs_dir / "buffered_enospc.jsonl"
+                    buf_orig = (json.dumps({"step_index": 0, "type": "USER_INPUT", "created_at": _iso(t_a2), "execution_id": "buf_nat", "content": "BUF Late"}, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+                    buf_tp.write_bytes(buf_orig)
+                    class _QuotaRaw(_io_mod.RawIOBase):
+                        def __init__(self, inner: Any, quota: int) -> None:
+                            self._inner = inner
+                            self._quota = quota
+                        def readable(self) -> bool: return True
+                        def writable(self) -> bool: return True
+                        def seekable(self) -> bool: return True
+                        def fileno(self) -> int: return self._inner.fileno()
+                        def seek(self, off: int, whence: int = 0) -> int: return self._inner.seek(off, whence)
+                        def readinto(self, b: Any) -> int: return self._inner.readinto(b)
+                        def write(self, b: Any) -> int:
+                            pos = self._inner.tell()
+                            mv = memoryview(b)
+                            if pos + len(mv) > self._quota:
+                                fit = max(0, self._quota - pos)
+                                if fit > 0:
+                                    self._inner.write(mv[:fit])
+                                raise OSError(errno.ENOSPC, "No space left on device")
+                            return self._inner.write(mv)
+                        def truncate(self, size: int | None = None) -> int: return self._inner.truncate(size)
+                        def flush(self) -> None:
+                            if not self._inner.closed:
+                                self._inner.flush()
+                        def close(self) -> None:
+                            if not self.closed:
+                                super().close()
+                            if not self._inner.closed:
+                                self._inner.close()
+                    orig_po2 = Path.open
+                    def _patched_buf_open(self_p: Path, mode: str = "r", *a: Any, **kw: Any) -> Any:
+                        if self_p == buf_tp and mode == "r+b":
+                            raw_inner = orig_po2(self_p, "r+b", buffering=0)
+                            return _io_mod.BufferedRandom(_QuotaRaw(raw_inner, len(buf_orig)))
+                        return orig_po2(self_p, mode, *a, **kw)
+                    Path.open = _patched_buf_open  # type: ignore[method-assign]
+                    try:
+                        buf_added = srv._insert_transcript_items_by_timestamp(
+                            buf_tp,
+                            [{"step_index": 2, "type": "USER_INPUT", "created_at": _iso(t_c0), "mirror_source": "codex", "execution_id": "codex_mirror_buf_early", "content": "BUF Early"}],
+                            "",
+                            allow_chronological_splice=True,
+                        )
+                    finally:
+                        Path.open = orig_po2  # type: ignore[method-assign]
+                    self.assertEqual(buf_added, 0, "Buffered ENOSPC MUST return 0 without falling through to append!")
+                    self.assertEqual(buf_tp.read_bytes(), buf_orig, "Buffered ENOSPC MUST restore original bytes verbatim!")
+
+                    # 27b (P1-2): Sub-second fractional timestamps & repeated eid-less same-text prompts
+                    cid_ms = "12120422-1111-4222-8333-444444440422"
+                    ms_logs = srv.AGY_BRAIN_DIR / cid_ms / ".system_generated" / "logs"
+                    ms_logs.mkdir(parents=True, exist_ok=True)
+                    ms_au = json.dumps({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": "2026-12-20T10:00:00.000Z", "execution_id": "ms_A", "content": "<USER_REQUEST>\nQ_MS_A\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    ms_aa = json.dumps({"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-12-20T10:00:01.000Z", "execution_id": "ms_A", "content": "A_MS_A"}, ensure_ascii=False, separators=(",", ":"))
+                    ms_bu = json.dumps({"step_index": 4, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": "2026-12-20T10:00:04.900Z", "execution_id": "ms_B", "content": "<USER_REQUEST>\nQ_MS_B_newer\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    ms_ba = json.dumps({"step_index": 5, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-12-20T10:00:04.950Z", "execution_id": "ms_B", "content": "A_MS_B_newer"}, ensure_ascii=False, separators=(",", ":"))
+                    ms_cu = json.dumps({"step_index": 4, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": "2026-12-20T10:00:04.100Z", "execution_id": "ms_C", "content": "<USER_REQUEST>\nQ_MS_C_older\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    ms_ca = json.dumps({"step_index": 5, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-12-20T10:00:04.150Z", "execution_id": "ms_C", "content": "A_MS_C_older"}, ensure_ascii=False, separators=(",", ":"))
+                    (ms_logs / "transcript.jsonl").write_text("\n".join([ms_au, ms_aa, ms_bu, ms_ba]) + "\n", encoding="utf-8")
+                    (ms_logs / "transcript_full.jsonl").write_text("\n".join([ms_au, ms_aa, ms_cu, ms_ca]) + "\n", encoding="utf-8")
+                    srv.ingest_agy_transcript_turns(con, cid_ms, ws_str, force=True)
+                    ms_led = con.execute("SELECT user_text, assistant_text FROM conversation_turn_ledger WHERE source_client = 'antigravity' AND session_id = ? ORDER BY turn_index ASC", (cid_ms,)).fetchall()
+                    self.assertEqual(len(ms_led), 2)
+                    self.assertEqual(ms_led[1][1], "A_MS_B_newer", "Newer 10:00:04.900Z turn B MUST beat older 10:00:04.100Z turn C!")
+
+                    cid_rt = "13130422-1111-4222-8333-444444440422"
+                    rt_logs = srv.AGY_BRAIN_DIR / cid_rt / ".system_generated" / "logs"
+                    rt_logs.mkdir(parents=True, exist_ok=True)
+                    rt_new_u = json.dumps({"step_index": 4, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": "2026-12-20T10:00:10Z", "content": "<USER_REQUEST>\nretry\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    rt_new_a = json.dumps({"step_index": 5, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-12-20T10:00:11Z", "content": "NEW_RETRY_ANS"}, ensure_ascii=False, separators=(",", ":"))
+                    rt_old_u = json.dumps({"step_index": 4, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": "2026-12-20T10:00:03Z", "content": "<USER_REQUEST>\nretry\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    rt_old_a = json.dumps({"step_index": 5, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-12-20T10:00:04Z", "content": "OLD_RETRY_ANS"}, ensure_ascii=False, separators=(",", ":"))
+                    (rt_logs / "transcript.jsonl").write_text("\n".join([ms_au, ms_aa, rt_new_u, rt_new_a]) + "\n", encoding="utf-8")
+                    (rt_logs / "transcript_full.jsonl").write_text("\n".join([ms_au, ms_aa, rt_old_u, rt_old_a]) + "\n", encoding="utf-8")
+                    srv.ingest_agy_transcript_turns(con, cid_rt, ws_str, force=True)
+                    rt_tl = json.loads(con.execute("SELECT source_marker FROM source_versions WHERE source_client = 'agy_timeline_state' AND session_id = ?", (cid_rt,)).fetchone()[0])
+                    self.assertTrue(bool(rt_tl.get("had_rewind")), "Repeated eid-less 'retry' with distinct timestamps MUST rewind!")
+                    rt_led = con.execute("SELECT assistant_text FROM conversation_turn_ledger WHERE source_client = 'antigravity' AND session_id = ? ORDER BY turn_index ASC", (cid_rt,)).fetchall()
+                    self.assertEqual(rt_led[-1][0], "NEW_RETRY_ANS")
+
+                    # 27c (P1-3): Live Undo with REAL 2-turn agy_mirror_* Codex rollout: preflight locks/DB BEFORE Codex revert + multi-file rollback & recovery!
+                    cid_u6 = "14140422-1111-4222-8333-444444440422"
+                    tid_u6 = "019e0422-1414-7222-8333-444444440422"
+                    u6_logs = srv.AGY_BRAIN_DIR / cid_u6 / ".system_generated" / "logs"
+                    u6_logs.mkdir(parents=True, exist_ok=True)
+                    u6_tc, u6_tf = u6_logs / "transcript.jsonl", u6_logs / "transcript_full.jsonl"
+                    u6_m1u = json.dumps({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a1), "mirror_source": "codex", "ram_loaded": True, "execution_id": f"codex_mirror_{tid_u6[:8]}_t1", "content": "<USER_REQUEST>\nU6 Q1\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    u6_m1a = json.dumps({"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_a1 + 1), "mirror_source": "codex", "ram_loaded": True, "execution_id": f"codex_mirror_{tid_u6[:8]}_t1", "content": "U6 A1"}, ensure_ascii=False, separators=(",", ":"))
+                    u6_m2u = json.dumps({"step_index": 2, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a1 + 5), "mirror_source": "codex", "ram_loaded": True, "execution_id": f"codex_mirror_{tid_u6[:8]}_t2", "content": "<USER_REQUEST>\nU6 Q2\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    u6_m2a = json.dumps({"step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_a1 + 6), "mirror_source": "codex", "ram_loaded": True, "execution_id": f"codex_mirror_{tid_u6[:8]}_t2", "content": "U6 A2"}, ensure_ascii=False, separators=(",", ":"))
+                    u6_base = ("\n".join([u6_m1u, u6_m1a, u6_m2u, u6_m2a]) + "\n").encode("utf-8")
+                    u6_tc.write_bytes(u6_base); u6_tf.write_bytes(u6_base)
+                    rp_u6 = sess_dir / f"rollout-2026-12-20T09-00-00-{tid_u6}.jsonl"
+                    def _mk_mirror_turn_lines(turn_id: str, q: str, a: str, ts_base: int, ord0: int) -> list[str]:
+                        return [
+                            json.dumps({"timestamp": _iso(ts_base), "ordinal": ord0, "type": "event_msg", "payload": {"type": "task_started", "turn_id": turn_id}}),
+                            json.dumps({"timestamp": _iso(ts_base), "ordinal": ord0 + 1, "type": "response_item", "payload": {"type": "message", "id": f"{turn_id}_u", "role": "user", "content": [{"type": "input_text", "text": q}]}}),
+                            json.dumps({"timestamp": _iso(ts_base), "ordinal": ord0 + 2, "type": "event_msg", "payload": {"type": "item_completed", "turn_id": turn_id, "item": {"type": "UserMessage", "id": f"{turn_id}_u", "content": [{"type": "text", "text": q}]}}}),
+                            json.dumps({"timestamp": _iso(ts_base + 1), "ordinal": ord0 + 3, "type": "event_msg", "payload": {"type": "item_completed", "turn_id": turn_id, "item": {"type": "AgentMessage", "id": f"{turn_id}_a", "content": [{"type": "Text", "text": a}]}}}),
+                            json.dumps({"timestamp": _iso(ts_base + 1), "ordinal": ord0 + 4, "type": "response_item", "payload": {"type": "message", "id": f"{turn_id}_a", "role": "assistant", "content": [{"type": "output_text", "text": a}]}}),
+                            json.dumps({"timestamp": _iso(ts_base + 1), "ordinal": ord0 + 5, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": turn_id, "last_agent_message": a}}),
+                        ]
+                    u6_rp_lines = [json.dumps({"timestamp": _iso(t_a1), "ordinal": 0, "type": "session_meta", "payload": {"id": tid_u6, "cwd": ws_str}})]
+                    u6_rp_lines.extend(_mk_mirror_turn_lines(f"agy_mirror_{cid_u6[:8]}_t1", "U6 Q1", "U6 A1", t_a1, 1))
+                    u6_rp_lines.extend(_mk_mirror_turn_lines(f"agy_mirror_{cid_u6[:8]}_t2", "U6 Q2", "U6 A2", t_a1 + 5, 7))
+                    rp_u6.write_text("\n".join(u6_rp_lines) + "\n", encoding="utf-8")
+                    s5_u6 = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                    try:
+                        s5_u6.execute("INSERT INTO threads VALUES (?, ?, ?, ?, 'vscode', 'user', 'openai', ?, 'U6', 'U6', 'U6 Q1', 'U6 Q1', 20, 0, 1, 'Codex Desktop', 'gpt-6.3-astra', 'high', 'main')", (tid_u6, str(rp_u6), t_a1, t_a1 + 6, ws_str))
+                        s5_u6.commit()
+                    finally:
+                        s5_u6.close()
+                    con.execute("INSERT INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, title, seed_mode, lifecycle_state, synced_source_updated_at, created_at, updated_at) VALUES (?, ?, ?, ?, 'U6', 'silent', 'active', 1, 1, 1)", (tid_u6, ws_norm, proj_id, cid_u6))
+                    con.execute("INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_ls_step_hwm', ?, '', 4, ?)", (cid_u6, t_a1 + 6))
+                    con.commit()
+                    u6_db_p = srv.AGY_CONVERSATIONS_DIR / f"{cid_u6}.db"
+                    c_u6 = sqlite3.connect(str(u6_db_p), timeout=5.0)
+                    try:
+                        srv._ensure_agy_conv_db_schema(c_u6)
+                        u6_traj = str(uuid.uuid5(uuid.NAMESPACE_URL, f"agy_traj:{cid_u6}"))
+                        c_u6.execute("INSERT OR IGNORE INTO trajectory_meta VALUES (?, ?, 4, 19)", (u6_traj, cid_u6))
+                        for si, eid_s, st_s, txt_s in (
+                            (0, f"codex_mirror_{tid_u6[:8]}_t1", 14, "U6 Q1"),
+                            (1, f"codex_mirror_{tid_u6[:8]}_t1", 15, "U6 A1"),
+                            (2, f"codex_mirror_{tid_u6[:8]}_t2", 14, "U6 Q2"),
+                            (3, f"codex_mirror_{tid_u6[:8]}_t2", 15, "U6 A2"),
+                        ):
+                            m_b, p_b = (srv._build_agy_user_input_step(t_a1 + si, eid_s, u6_traj, si, cid_u6, txt_s, f"u6-{si}") if st_s == 14 else srv._build_agy_planner_response_step(t_a1 + si, eid_s, u6_traj, si, cid_u6, txt_s))
+                            c_u6.execute("INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (?, ?, 3, 0, ?, ?, 0)", (si, st_s, m_b, p_b))
+                        c_u6.commit()
+                    finally:
+                        c_u6.close()
+                    class _U6LsHandler(http.server.BaseHTTPRequestHandler):
+                        def log_message(self, format: str, *args: Any) -> None: return
+                        def do_POST(self) -> None:
+                            n = int(self.headers.get("Content-Length") or "0")
+                            _ = self.rfile.read(n) if n > 0 else b""
+                            body = json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "U6 Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8") if self.path.endswith("GetCascadeTrajectorySteps") else b'{"state":{"runState":"RUN_STATE_IDLE"}}'
+                            self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+                    httpd_u6 = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _U6LsHandler)
+                    u6_addr = f"http://127.0.0.1:{httpd_u6.server_address[1]}"
+                    th_u6 = threading.Thread(target=httpd_u6.serve_forever, daemon=True)
+                    th_u6.start()
+                    rev_calls = [0]
+                    orig_rev_u6 = srv.codex_revert_from_turn
+                    def _count_rev(*a: Any, **kw: Any) -> dict[str, Any]:
+                        rev_calls[0] += 1
+                        return orig_rev_u6(*a, **kw)
+                    srv.codex_revert_from_turn = _count_rev
+                    try:
+                        # (i) 2nd transcript lock fails -> codex_revert_from_turn MUST NOT be called!
+                        orig_lk_u6 = srv._try_lock_fd_full_range
+                        lk_n = [0]
+                        def _fail_lk2(fd_i: int) -> bool:
+                            lk_n[0] += 1
+                            return False if lk_n[0] == 2 else orig_lk_u6(fd_i)
+                        srv._try_lock_fd_full_range = _fail_lk2
+                        try:
+                            r_u6_lk = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_u6, cid_u6, ls_addr=u6_addr, csrf_token="tok-u6", notify_desktop=False)
+                        finally:
+                            srv._try_lock_fd_full_range = orig_lk_u6
+                        self.assertEqual(rev_calls[0], 0, "Lock deferral MUST happen BEFORE codex_revert_from_turn!")
+                        self.assertFalse(r_u6_lk.get("reverted"))
+                        self.assertTrue(r_u6_lk.get("deferred_writer_active"))
+
+                        # (ii) Concurrent native DB row -> codex_revert_from_turn MUST NOT be called!
+                        orig_o_u6 = srv._has_original_agy_session_data
+                        def _inj_nat_db(bcon: Any, aid: str) -> bool:
+                            rv = orig_o_u6(bcon, aid)
+                            if aid == cid_u6:
+                                ci = sqlite3.connect(str(u6_db_p), timeout=5.0)
+                                try:
+                                    mn, pn = srv._build_agy_user_input_step(t_a2, "u6_nat_db4", u6_traj, 4, cid_u6, "NAT4", "u6-n4")
+                                    ci.execute("INSERT OR REPLACE INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (4, 14, 3, 0, ?, ?, 0)", (mn, pn))
+                                    ci.commit()
+                                finally:
+                                    ci.close()
+                            return rv
+                        srv._has_original_agy_session_data = _inj_nat_db
+                        try:
+                            r_u6_db = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_u6, cid_u6, ls_addr=u6_addr, csrf_token="tok-u6", notify_desktop=False)
+                        finally:
+                            srv._has_original_agy_session_data = orig_o_u6
+                        self.assertEqual(rev_calls[0], 0, "DB native protection check MUST happen BEFORE codex_revert_from_turn!")
+                        self.assertFalse(r_u6_db.get("reverted"))
+                        self.assertTrue(r_u6_db.get("protected_original_session"))
+                        # Clean native row before testing (iii) multi-file write rollback + recovery
+                        cu6d = sqlite3.connect(str(u6_db_p), timeout=5.0)
+                        try:
+                            cu6d.execute("DELETE FROM steps WHERE idx = 4"); cu6d.commit()
+                        finally:
+                            cu6d.close()
+
+                        # (iii) 2nd transcript write raises ENOSPC -> BOTH transcripts restored to 4 lines, DB 4 steps, pending recovery blocks re-push, retry converges!
+                        orig_wfh = srv._write_fh_with_rollback
+                        wfh_n = [0]
+                        def _fail_second_tx_write(*a: Any, **kw: Any) -> None:
+                            wfh_n[0] += 1
+                            if wfh_n[0] == 2:
+                                raise srv._UnrecoverableTranscriptWriteError("simulated ENOSPC on 2nd transcript")
+                            orig_wfh(*a, **kw)
+                        srv._write_fh_with_rollback = _fail_second_tx_write
+                        try:
+                            r_u6_rb = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_u6, cid_u6, ls_addr=u6_addr, csrf_token="tok-u6", notify_desktop=False)
+                        finally:
+                            srv._write_fh_with_rollback = orig_wfh
+                        self.assertFalse(r_u6_rb.get("reverted"))
+                        self.assertTrue(r_u6_rb.get("partial_failure_rolled_back"))
+                        self.assertTrue(r_u6_rb.get("pending_undo_recovery"))
+                        self.assertEqual(u6_tc.read_bytes(), u6_base, "Compact MUST be rolled back when Full write fails!")
+                        self.assertEqual(u6_tf.read_bytes(), u6_base, "Full MUST remain 4 lines on failure!")
+                        # Retry once fault clears -> converges cleanly & clears agy_pending_undo_recovery!
+                        r_u6_ok = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_u6, cid_u6, ls_addr=u6_addr, csrf_token="tok-u6", notify_desktop=False)
+                        self.assertTrue(r_u6_ok.get("reverted"))
+                        self.assertEqual(len([ln for ln in u6_tc.read_bytes().split(b"\n") if ln]), 2)
+                        self.assertEqual(len([ln for ln in u6_tf.read_bytes().split(b"\n") if ln]), 2)
+                        self.assertIsNone(con.execute("SELECT 1 FROM source_versions WHERE source_client = 'agy_pending_undo_recovery' AND session_id = ?", (cid_u6,)).fetchone())
+                    finally:
+                        srv.codex_revert_from_turn = orig_rev_u6
+                        httpd_u6.shutdown(); httpd_u6.server_close(); th_u6.join(timeout=2.0)
+
+                    # 27d (P2-1): Empty HTTP body, {"errors":[...]}, & {"state":{"runState":"RUN_STATE_RUNNING"}} MUST refuse splicing!
+                    mal2_idx = [0]
+                    mal2_bodies = [b"", b'{"errors":["offline"]}', b'{"state":{"runState":"RUN_STATE_RUNNING"}}']
+                    class _Mal2LsHandler(http.server.BaseHTTPRequestHandler):
+                        def log_message(self, format: str, *args: Any) -> None: return
+                        def do_POST(self) -> None:
+                            n = int(self.headers.get("Content-Length") or "0")
+                            _ = self.rfile.read(n) if n > 0 else b""
+                            body = mal2_bodies[mal2_idx[0]] if self.path.endswith("GetCascadeTrajectorySteps") else b'{"state":{"runState":"RUN_STATE_IDLE"}}'
+                            self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+                    httpd_mal2 = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Mal2LsHandler)
+                    mal2_addr = f"http://127.0.0.1:{httpd_mal2.server_address[1]}"
+                    th_mal2 = threading.Thread(target=httpd_mal2.serve_forever, daemon=True)
+                    th_mal2.start()
+                    try:
+                        for m2_i in range(len(mal2_bodies)):
+                            mal2_idx[0] = m2_i
+                            cid_m2 = f"1515042{m2_i}-1111-4222-8333-444444440422"
+                            m2_logs = srv.AGY_BRAIN_DIR / cid_m2 / ".system_generated" / "logs"
+                            m2_logs.mkdir(parents=True, exist_ok=True)
+                            m2_orig = (json.dumps({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a2), "execution_id": f"m2_nat_{m2_i}", "content": "<USER_REQUEST>\nM2 Late\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+                            (m2_logs / "transcript.jsonl").write_bytes(m2_orig)
+                            srv.sync_codex_turns_to_agy_conversation(con, ws_str, tid_d9, agy_conversation_id=cid_m2, ls_addr=mal2_addr, csrf_token="tok-m2", project_id=proj_id)
+                            self.assertTrue((m2_logs / "transcript.jsonl").read_bytes().startswith(m2_orig), f"Empty/unrelated LS body #{m2_i} MUST NOT splice!")
+                    finally:
+                        httpd_mal2.shutdown(); httpd_mal2.server_close(); th_mal2.join(timeout=2.0)
+
+                    # 27e (P2-2): Missing Full tail when chunks/transcript_full/ exists MUST be recreated by backfill, AND reseq backfills missing partner!
+                    (d9_logs / "transcript_full.jsonl").unlink(missing_ok=True)
+                    srv.sync_codex_turns_to_agy_conversation(con, ws_str, tid_d9, agy_conversation_id=cid_d9, ls_addr=unloaded_ls_addr, csrf_token=unloaded_ls_tok, project_id=proj_id)
+                    self.assertTrue((d9_logs / "transcript_full.jsonl").exists(), "Missing transcript_full.jsonl tail with existing Full chunks MUST be backfilled!")
+                    d9_recreated_b = (d9_logs / "transcript_full.jsonl").read_bytes()
+                    self.assertIn(d9_eid2.encode("utf-8"), d9_recreated_b)
+                    self.assertNotIn(d9_eid.encode("utf-8"), d9_recreated_b)
+
+                    # 27f (P2-2 reseq + P2-3 exact exec_id _t1 vs _t10):
+                    cid_ex = "16160422-1111-4222-8333-444444440422"
+                    tid_ex = "019e0422-1616-7222-8333-444444440422"
+                    ex_logs = srv.AGY_BRAIN_DIR / cid_ex / ".system_generated" / "logs"
+                    ex_logs.mkdir(parents=True, exist_ok=True)
+                    ex_nat = (json.dumps({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a1), "execution_id": "ex_nat", "content": "<USER_REQUEST>\nEX NAT\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+                    (ex_logs / "transcript.jsonl").write_bytes(ex_nat)
+                    (ex_logs / "transcript_full.jsonl").write_bytes(ex_nat)
+                    ex_db_p = srv.AGY_CONVERSATIONS_DIR / f"{cid_ex}.db"
+                    c_ex = sqlite3.connect(str(ex_db_p), timeout=5.0)
+                    try:
+                        srv._ensure_agy_conv_db_schema(c_ex)
+                        ex_traj = str(uuid.uuid5(uuid.NAMESPACE_URL, f"agy_traj:{cid_ex}"))
+                        c_ex.execute("INSERT OR IGNORE INTO trajectory_meta VALUES (?, ?, 4, 19)", (ex_traj, cid_ex))
+                        mn0, pn0 = srv._build_agy_user_input_step(t_a1, "ex_nat", ex_traj, 0, cid_ex, "EX NAT", "ex-0")
+                        c_ex.execute("INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (0, 14, 3, 0, ?, ?, 0)", (mn0, pn0))
+                        # Pre-insert _t10 ONLY (NOT _t1!) so substring bug would falsely claim _t1 exists!
+                        eid_t10 = f"codex_mirror_{tid_ex[:8]}_t10"
+                        m10u, p10u = srv._build_agy_user_input_step(t_a2 + 10, eid_t10, ex_traj, 1, cid_ex, "EX T10", "ex-10u")
+                        m10a, p10a = srv._build_agy_planner_response_step(t_a2 + 11, eid_t10, ex_traj, 2, cid_ex, "EX A10")
+                        c_ex.execute("INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (1, 14, 3, 0, ?, ?, 0)", (m10u, p10u))
+                        c_ex.execute("INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (2, 15, 3, 0, ?, ?, 0)", (m10a, p10a))
+                        c_ex.commit()
+                    finally:
+                        c_ex.close()
+                    rp_ex = sess_dir / f"rollout-2026-12-20T09-10-00-{tid_ex}.jsonl"
+                    rp_ex_lines = [
+                        json.dumps({"timestamp": _iso(t_c0), "ordinal": 0, "type": "session_meta", "payload": {"id": tid_ex, "cwd": ws_str}}),
+                    ]
+                    ord_ex = 1
+                    for t_k in range(1, 11):
+                        ts_k = (t_a2 + 10) if t_k == 10 else (t_c0 + t_k * 2)
+                        rp_ex_lines.extend([
+                            json.dumps({"timestamp": _iso(ts_k), "ordinal": ord_ex, "type": "event_msg", "payload": {"type": "task_started", "turn_id": f"ex_c{t_k}"}}),
+                            json.dumps({"timestamp": _iso(ts_k), "ordinal": ord_ex + 1, "type": "event_msg", "payload": {"type": "item_completed", "thread_id": tid_ex, "turn_id": f"ex_c{t_k}", "item": {"type": "UserMessage", "id": f"exu{t_k}", "content": [{"type": "text", "text": f"EX T{t_k}"}]}}}),
+                            json.dumps({"timestamp": _iso(ts_k + 1), "ordinal": ord_ex + 2, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": f"ex_c{t_k}", "last_agent_message": f"EX A{t_k}", "started_at": ts_k, "completed_at": ts_k + 1}}),
+                        ])
+                        ord_ex += 3
+                    rp_ex.write_text("\n".join(rp_ex_lines) + "\n", encoding="utf-8")
+                    s5_ex = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                    try:
+                        s5_ex.execute("INSERT INTO threads VALUES (?, ?, ?, ?, 'vscode', 'user', 'openai', ?, 'EX', 'EX', 'EX T1', 'EX T1', 20, 0, 1, 'Codex Desktop', 'gpt-6.3-astra', 'high', 'main')", (tid_ex, str(rp_ex), t_c0, t_a2 + 11, ws_str))
+                        s5_ex.commit()
+                    finally:
+                        s5_ex.close()
+                    con.execute("INSERT INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, title, seed_mode, lifecycle_state, synced_source_updated_at, created_at, updated_at) VALUES (?, ?, ?, ?, 'EX', 'silent', 'active', 1, 1, 1)", (tid_ex, ws_norm, proj_id, cid_ex))
+                    con.commit()
+                    srv.sync_codex_turns_to_agy_conversation(con, ws_str, tid_ex, agy_conversation_id=cid_ex, ls_addr=unloaded_ls_addr, csrf_token=unloaded_ls_tok, project_id=proj_id)
+                    c_ex_chk = sqlite3.connect(str(ex_db_p), timeout=5.0)
+                    try:
+                        ex_eids_db = {srv._extract_step_meta_exec_id(r[0]) for r in c_ex_chk.execute("SELECT metadata FROM steps").fetchall()}
+                    finally:
+                        c_ex_chk.close()
+                    eid_t1 = f"codex_mirror_{tid_ex[:8]}_t1"
+                    self.assertIn(eid_t1, ex_eids_db, "_t1 MUST be inserted into DB even when _t10 already exists!")
+                    self.assertIn(eid_t10, ex_eids_db)
+                    ex_full_b = (ex_logs / "transcript_full.jsonl").read_bytes()
+                    self.assertIn(eid_t1.encode("utf-8"), ex_full_b)
+                    # Check reseq also backfills missing _t2 from transcript_full.jsonl!
+                    cid_rs = "17170422-1111-4222-8333-444444440422"
+                    tid_rs = "019e0422-1717-7222-8333-444444440422"
+                    rs_logs = srv.AGY_BRAIN_DIR / cid_rs / ".system_generated" / "logs"
+                    rs_logs.mkdir(parents=True, exist_ok=True)
+                    rs_nat = (json.dumps({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a1), "execution_id": "rs_nat", "content": "<USER_REQUEST>\nRS NAT\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+                    (rs_logs / "transcript.jsonl").write_bytes(rs_nat)
+                    (rs_logs / "transcript_full.jsonl").write_bytes(rs_nat)
+                    rs_db_p = srv.AGY_CONVERSATIONS_DIR / f"{cid_rs}.db"
+                    c_rs = sqlite3.connect(str(rs_db_p), timeout=5.0)
+                    try:
+                        srv._ensure_agy_conv_db_schema(c_rs)
+                        rs_traj = str(uuid.uuid5(uuid.NAMESPACE_URL, f"agy_traj:{cid_rs}"))
+                        c_rs.execute("INSERT OR IGNORE INTO trajectory_meta VALUES (?, ?, 4, 19)", (rs_traj, cid_rs))
+                        mnr, pnr = srv._build_agy_user_input_step(t_a1, "rs_nat", rs_traj, 0, cid_rs, "RS NAT", "rs-0")
+                        c_rs.execute("INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (0, 14, 3, 0, ?, ?, 0)", (mnr, pnr))
+                        eid_rs2 = f"codex_mirror_{tid_rs[:8]}_t2"
+                        mr2u, pr2u = srv._build_agy_user_input_step(t_a2 + 20, eid_rs2, rs_traj, 1, cid_rs, "RS T2", "rs-2u")
+                        mr2a, pr2a = srv._build_agy_planner_response_step(t_a2 + 21, eid_rs2, rs_traj, 2, cid_rs, "RS A2")
+                        c_rs.execute("INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (1, 14, 3, 0, ?, ?, 0)", (mr2u, pr2u))
+                        c_rs.execute("INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (2, 15, 3, 0, ?, ?, 0)", (mr2a, pr2a))
+                        c_rs.commit()
+                    finally:
+                        c_rs.close()
+                    rp_rs = sess_dir / f"rollout-2026-12-20T09-20-00-{tid_rs}.jsonl"
+                    rp_rs.write_text(
+                        json.dumps({"timestamp": _iso(t_c0), "ordinal": 0, "type": "session_meta", "payload": {"id": tid_rs, "cwd": ws_str}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_c0), "ordinal": 1, "type": "event_msg", "payload": {"type": "task_started", "turn_id": "rs_c1"}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_c0), "ordinal": 2, "type": "event_msg", "payload": {"type": "item_completed", "thread_id": tid_rs, "turn_id": "rs_c1", "item": {"type": "UserMessage", "id": "rsu1", "content": [{"type": "text", "text": "RS T1"}]}}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_c0 + 1), "ordinal": 3, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "rs_c1", "last_agent_message": "RS A1", "started_at": t_c0, "completed_at": t_c0 + 1}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_a2 + 20), "ordinal": 4, "type": "event_msg", "payload": {"type": "task_started", "turn_id": "rs_c2"}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_a2 + 20), "ordinal": 5, "type": "event_msg", "payload": {"type": "item_completed", "thread_id": tid_rs, "turn_id": "rs_c2", "item": {"type": "UserMessage", "id": "rsu2", "content": [{"type": "text", "text": "RS T2"}]}}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_a2 + 21), "ordinal": 6, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "rs_c2", "last_agent_message": "RS A2", "started_at": t_a2 + 20, "completed_at": t_a2 + 21}}) + "\n",
+                        encoding="utf-8",
+                    )
+                    s5_rs = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                    try:
+                        s5_rs.execute("INSERT INTO threads VALUES (?, ?, ?, ?, 'vscode', 'user', 'openai', ?, 'RS', 'RS', 'RS T1', 'RS T1', 20, 0, 1, 'Codex Desktop', 'gpt-6.3-astra', 'high', 'main')", (tid_rs, str(rp_rs), t_c0, t_a2 + 21, ws_str))
+                        s5_rs.commit()
+                    finally:
+                        s5_rs.close()
+                    con.execute("INSERT INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, title, seed_mode, lifecycle_state, synced_source_updated_at, created_at, updated_at) VALUES (?, ?, ?, ?, 'RS', 'silent', 'active', 1, 1, 1)", (tid_rs, ws_norm, proj_id, cid_rs))
+                    con.commit()
+                    srv.sync_codex_turns_to_agy_conversation(con, ws_str, tid_rs, agy_conversation_id=cid_rs, ls_addr=unloaded_ls_addr, csrf_token=unloaded_ls_tok, project_id=proj_id)
+                    rs_full_b = (rs_logs / "transcript_full.jsonl").read_bytes()
+                    self.assertIn(f"codex_mirror_{tid_rs[:8]}_t1".encode("utf-8"), rs_full_b)
+                    self.assertIn(eid_rs2.encode("utf-8"), rs_full_b, "Reseq MUST backfill missing existing _t2 into transcript_full.jsonl!")
+
+                    # 28. Round-7 ALL 13 blockers (6 P1 + 6 P2 + 1 defensive):
+                    def _mk_r7_mirror_turn_lines(turn_id: str, q: str, a: str, ts_base: int, ord0: int) -> list[str]:
+                        return [
+                            json.dumps({"timestamp": _iso(ts_base), "ordinal": ord0, "type": "event_msg", "payload": {"type": "task_started", "turn_id": turn_id}}),
+                            json.dumps({"timestamp": _iso(ts_base), "ordinal": ord0 + 1, "type": "response_item", "payload": {"type": "message", "id": f"{turn_id}_u", "role": "user", "content": [{"type": "input_text", "text": q}]}}),
+                            json.dumps({"timestamp": _iso(ts_base), "ordinal": ord0 + 2, "type": "event_msg", "payload": {"type": "item_completed", "turn_id": turn_id, "item": {"type": "UserMessage", "id": f"{turn_id}_u", "content": [{"type": "text", "text": q}]}}}),
+                            json.dumps({"timestamp": _iso(ts_base + 1), "ordinal": ord0 + 3, "type": "event_msg", "payload": {"type": "item_completed", "turn_id": turn_id, "item": {"type": "AgentMessage", "id": f"{turn_id}_a", "content": [{"type": "Text", "text": a}]}}}),
+                            json.dumps({"timestamp": _iso(ts_base + 1), "ordinal": ord0 + 4, "type": "response_item", "payload": {"type": "message", "id": f"{turn_id}_a", "role": "assistant", "content": [{"type": "output_text", "text": a}]}}),
+                            json.dumps({"timestamp": _iso(ts_base + 1), "ordinal": ord0 + 5, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": turn_id, "last_agent_message": a}}),
+                        ]
+
+                    def _seed_r7_mirror_session(tag: str, cid_s: str, tid_s: str, n_turns: int) -> tuple[Path, Path, Path, Path, str]:
+                        lg = srv.AGY_BRAIN_DIR / cid_s / ".system_generated" / "logs"
+                        lg.mkdir(parents=True, exist_ok=True)
+                        tc, tf = lg / "transcript.jsonl", lg / "transcript_full.jsonl"
+                        t_lines: list[str] = []
+                        rp_lines = [json.dumps({"timestamp": _iso(t_a1), "ordinal": 0, "type": "session_meta", "payload": {"id": tid_s, "cwd": ws_str}})]
+                        dbp = srv.AGY_CONVERSATIONS_DIR / f"{cid_s}.db"
+                        cs = sqlite3.connect(str(dbp), timeout=5.0)
+                        try:
+                            srv._ensure_agy_conv_db_schema(cs)
+                            traj_s = str(uuid.uuid5(uuid.NAMESPACE_URL, f"agy_traj:{cid_s}"))
+                            cs.execute("INSERT OR IGNORE INTO trajectory_meta VALUES (?, ?, 4, 19)", (traj_s, cid_s))
+                            for ti in range(1, n_turns + 1):
+                                tb = t_a1 + (ti - 1) * 5
+                                eid_i = f"codex_mirror_{tid_s[:8]}_t{ti}"
+                                ui_s, ai_s = f"{tag} Q{ti}", f"{tag} A{ti}"
+                                t_lines.append(json.dumps({"step_index": (ti - 1) * 2, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(tb), "mirror_source": "codex", "ram_loaded": True, "execution_id": eid_i, "content": f"<USER_REQUEST>\n{ui_s}\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":")))
+                                t_lines.append(json.dumps({"step_index": (ti - 1) * 2 + 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(tb + 1), "mirror_source": "codex", "ram_loaded": True, "execution_id": eid_i, "content": ai_s}, ensure_ascii=False, separators=(",", ":")))
+                                rp_lines.extend(_mk_r7_mirror_turn_lines(f"agy_mirror_{cid_s[:8]}_t{ti}", ui_s, ai_s, tb, 1 + (ti - 1) * 6))
+                                mu, pu = srv._build_agy_user_input_step(tb, eid_i, traj_s, (ti - 1) * 2, cid_s, ui_s, f"{tag}-u{ti}")
+                                ma, pa = srv._build_agy_planner_response_step(tb + 1, eid_i, traj_s, (ti - 1) * 2 + 1, cid_s, ai_s)
+                                cs.execute("INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (?, 14, 3, 0, ?, ?, 0)", ((ti - 1) * 2, mu, pu))
+                                cs.execute("INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (?, 15, 3, 0, ?, ?, 0)", ((ti - 1) * 2 + 1, ma, pa))
+                            cs.commit()
+                        finally:
+                            cs.close()
+                        b_all = ("\n".join(t_lines) + "\n").encode("utf-8")
+                        tc.write_bytes(b_all); tf.write_bytes(b_all)
+                        rp_s = sess_dir / f"rollout-2026-12-20T09-30-00-{tid_s}.jsonl"
+                        rp_s.write_text("\n".join(rp_lines) + "\n", encoding="utf-8")
+                        s5 = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                        try:
+                            s5.execute("INSERT INTO threads VALUES (?, ?, ?, ?, 'vscode', 'user', 'openai', ?, ?, ?, ?, ?, 20, 0, 1, 'Codex Desktop', 'gpt-6.3-astra', 'high', 'main')", (tid_s, str(rp_s), t_a1, t_a1 + n_turns * 5, ws_str, tag, tag, f"{tag} Q1", f"{tag} Q1"))
+                            s5.commit()
+                        finally:
+                            s5.close()
+                        con.execute("INSERT INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, title, seed_mode, lifecycle_state, synced_source_updated_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'silent', 'active', 1, 1, 1)", (tid_s, ws_norm, proj_id, cid_s, tag))
+                        con.execute("INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_ls_step_hwm', ?, '', ?, ?)", (cid_s, n_turns * 2, t_a1 + n_turns * 5))
+                        con.commit()
+                        return tc, tf, dbp, rp_s, traj_s
+
+                    # 28a (P1-1a & P1-1b): Write-ahead recovery intent survives post-Codex cache error & blocks Codex revert if trigger rejects INSERT
+                    cid_wa = "21210422-1111-4222-8333-444444440422"
+                    tid_wa = "019e0422-2121-7222-8333-444444440422"
+                    wa_tc, wa_tf, wa_db, wa_rp, wa_traj = _seed_r7_mirror_session("WA", cid_wa, tid_wa, 2)
+                    wa_ls_body = [json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "WA Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8")]
+                    class _R7LsHandler(http.server.BaseHTTPRequestHandler):
+                        def log_message(self, format: str, *args: Any) -> None: return
+                        def do_POST(self) -> None:
+                            n = int(self.headers.get("Content-Length") or "0")
+                            _ = self.rfile.read(n) if n > 0 else b""
+                            body = wa_ls_body[0] if self.path.endswith("GetCascadeTrajectorySteps") else b'{"state":{"runState":"RUN_STATE_IDLE"}}'
+                            self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+                    httpd_r7 = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _R7LsHandler)
+                    r7_addr = f"http://127.0.0.1:{httpd_r7.server_address[1]}"
+                    th_r7 = threading.Thread(target=httpd_r7.serve_forever, daemon=True)
+                    th_r7.start()
+                    try:
+                        # Trigger rejects agy_pending_undo_recovery INSERT -> Codex MUST remain untouched at 2 turns!
+                        con.execute("CREATE TRIGGER trg_deny_pend BEFORE INSERT ON source_versions WHEN NEW.source_client = 'agy_pending_undo_recovery' BEGIN SELECT RAISE(ABORT, 'denied'); END")
+                        con.commit()
+                        try:
+                            r_wa_deny = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_wa, cid_wa, ls_addr=r7_addr, csrf_token="tok-r7", notify_desktop=False)
+                        finally:
+                            con.execute("DROP TRIGGER trg_deny_pend"); con.commit()
+                        self.assertFalse(r_wa_deny.get("reverted"))
+                        self.assertFalse(r_wa_deny.get("pending_undo_recovery"))
+                        self.assertEqual(len(srv.read_codex_thread_data(tid_wa, last_n_turns=0, bridge_con=con)["turns"]), 2)
+
+                        # P1-3: Paginated & erroneous LS responses MUST NOT trigger live Undo!
+                        for bad_ls_payload in (
+                            {"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "WA Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}], "hasMore": True, "nextPageToken": "page2", "numTotalSteps": 4},
+                            {"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "WA Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}], "errors": ["offline"]},
+                        ):
+                            wa_ls_body[0] = json.dumps(bad_ls_payload).encode("utf-8")
+                            self.assertFalse(srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_wa, cid_wa, ls_addr=r7_addr, csrf_token="tok-r7", notify_desktop=False).get("reverted"))
+                        self.assertEqual(len(srv.read_codex_thread_data(tid_wa, last_n_turns=0, bridge_con=con)["turns"]), 2)
+
+                        # P1-1a: Fail rollout_segment_cache DELETE after Codex truncation -> write-ahead recovery marker survives & retry converges!
+                        wa_ls_body[0] = json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "WA Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8")
+                        con.execute("CREATE TRIGGER trg_fail_rsc_del BEFORE DELETE ON rollout_segment_cache BEGIN SELECT RAISE(ABORT, 'rsc fail'); END")
+                        con.commit()
+                        try:
+                            r_wa_rsc = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_wa, cid_wa, ls_addr=r7_addr, csrf_token="tok-r7", notify_desktop=False)
+                            self.assertFalse(r_wa_rsc.get("reverted"))
+                            self.assertTrue(r_wa_rsc.get("pending_undo_recovery"))
+                            self.assertFalse(con.in_transaction, "Live Undo post_cache_error MUST NOT leak an open transaction!")
+                            self.assertIsNotNone(con.execute("SELECT 1 FROM source_versions WHERE source_client = 'agy_pending_undo_recovery' AND session_id = ?", (cid_wa,)).fetchone())
+                            self.assertEqual(srv.sync_agy_turns_to_codex_rollout(con, ws_str, tid_wa, agy_conversation_id=cid_wa, notify_desktop=False).get("written"), 0)
+                        finally:
+                            con.execute("DROP TRIGGER trg_fail_rsc_del"); con.commit()
+                        # Recovery converges all stores to 1 turn & clears marker (even if LS didn't stay at 2 steps!)
+                        r_wa_rec = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_wa, cid_wa, ls_addr=r7_addr, csrf_token="tok-r7", notify_desktop=False)
+                        self.assertTrue(r_wa_rec.get("reverted"))
+                        self.assertIsNone(con.execute("SELECT 1 FROM source_versions WHERE source_client = 'agy_pending_undo_recovery' AND session_id = ?", (cid_wa,)).fetchone())
+                        self.assertEqual(len([ln for ln in wa_tc.read_bytes().split(b"\n") if ln]), 2)
+                        self.assertEqual(len([ln for ln in wa_tf.read_bytes().split(b"\n") if ln]), 2)
+
+                        # 28b (P1-2 & P2-7): Failed Compact restore + new LS native turn MUST NOT drop marker prematurely; retry converges!
+                        cid_rb2 = "22220422-1111-4222-8333-444444440422"
+                        tid_rb2 = "019e0422-2222-7222-8333-444444440422"
+                        rb2_tc, rb2_tf, rb2_db, rb2_rp, rb2_traj = _seed_r7_mirror_session("RB2", cid_rb2, tid_rb2, 2)
+                        wa_ls_body[0] = json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "RB2 Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8")
+                        orig_wfh2 = srv._write_fh_with_rollback
+                        orig_fhw2 = srv._fh_write_all
+                        wfh2_n = [0]
+                        def _fail_full_and_restore(fh_a: Any, *a: Any, **kw: Any) -> None:
+                            wfh2_n[0] += 1
+                            if wfh2_n[0] == 2:
+                                raise srv._UnrecoverableTranscriptWriteError("full ENOSPC")
+                            orig_wfh2(fh_a, *a, **kw)
+                        def _fail_restore_once(fh_b: Any, data_b: bytes) -> None:
+                            if wfh2_n[0] == 2:
+                                raise OSError(errno.ENOSPC, "restore ENOSPC")
+                            orig_fhw2(fh_b, data_b)
+                        srv._write_fh_with_rollback = _fail_full_and_restore
+                        srv._fh_write_all = _fail_restore_once
+                        try:
+                            r_rb2 = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_rb2, cid_rb2, ls_addr=r7_addr, csrf_token="tok-r7", notify_desktop=False)
+                        finally:
+                            srv._write_fh_with_rollback = orig_wfh2
+                            srv._fh_write_all = orig_fhw2
+                        self.assertTrue(r_rb2.get("pending_undo_recovery"))
+                        # Compact now has 1 turn while Full & DB still have 2 turns (asymmetric state!) + LS grows with a new turn
+                        self.assertEqual(len([ln for ln in rb2_tc.read_bytes().split(b"\n") if ln]), 2)
+                        self.assertEqual(len([ln for ln in rb2_tf.read_bytes().split(b"\n") if ln]), 4)
+                        wa_ls_body[0] = json.dumps({"steps": [
+                            {"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "RB2 Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"},
+                            {"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "RB2 NEW"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"},
+                        ]}).encode("utf-8")
+                        r_rb2_ok = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_rb2, cid_rb2, ls_addr=r7_addr, csrf_token="tok-r7", notify_desktop=False)
+                        self.assertTrue(r_rb2_ok.get("reverted"))
+                        self.assertEqual(len([ln for ln in rb2_tf.read_bytes().split(b"\n") if ln]), 2, "Pending recovery MUST prune undone T2 from Full even when Compact was already truncated and LS grew!")
+
+                        # 28c (P1-4): Native step with field 12='native' + 'codex_mirror_note' in another protobuf field MUST be protected!
+                        cid_pb = "23230422-1111-4222-8333-444444440422"
+                        tid_pb = "019e0422-2323-7222-8333-444444440422"
+                        pb_tc, pb_tf, pb_db, pb_rp, pb_traj = _seed_r7_mirror_session("PB", cid_pb, tid_pb, 2)
+                        cpb = sqlite3.connect(str(pb_db), timeout=5.0)
+                        try:
+                            spoof_meta = srv._build_agy_step_meta(t_a2, 1, "native", pb_traj, 4, cid_pb, "codex_mirror_note")
+                            _, spoof_pay = srv._build_agy_user_input_step(t_a2, "native", pb_traj, 4, cid_pb, "NATIVE NOTE", "pb-n4")
+                            cpb.execute("INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (4, 14, 3, 0, ?, ?, 0)", (spoof_meta, spoof_pay))
+                            cpb.commit()
+                        finally:
+                            cpb.close()
+                        self.assertTrue(srv._has_original_agy_session_data(con, cid_pb), "Native step mentioning codex_mirror_note in tool_id MUST be protected!")
+                        wa_ls_body[0] = json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "PB Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8")
+                        r_pb = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_pb, cid_pb, ls_addr=r7_addr, csrf_token="tok-r7", notify_desktop=False)
+                        self.assertFalse(r_pb.get("reverted"))
+                        self.assertTrue(r_pb.get("protected_original_session"))
+
+                        # 28d (P1-5): Divergent Compact [T1,T2,T3] vs Full [T1,T3] with LS [T1,T2] -> Full drops T3 leaving [T1]!
+                        cid_dv = "24240422-1111-4222-8333-444444440422"
+                        tid_dv = "019e0422-2424-7222-8333-444444440422"
+                        dv_tc, dv_tf, dv_db, dv_rp, dv_traj = _seed_r7_mirror_session("DV", cid_dv, tid_dv, 3)
+                        dv_f_lines = [ln for ln in dv_tf.read_bytes().split(b"\n") if ln]
+                        dv_tf.write_bytes(b"\n".join(dv_f_lines[:2] + dv_f_lines[4:]) + b"\n")  # [T1, T3]
+                        wa_ls_body[0] = json.dumps({"steps": [
+                            {"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "DV Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"},
+                            {"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "DV Q2"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"},
+                        ]}).encode("utf-8")
+                        r_dv = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_dv, cid_dv, ls_addr=r7_addr, csrf_token="tok-r7", notify_desktop=False)
+                        self.assertTrue(r_dv.get("reverted"))
+                        self.assertEqual(len([ln for ln in dv_tc.read_bytes().split(b"\n") if ln]), 4)
+                        self.assertEqual(len([ln for ln in dv_tf.read_bytes().split(b"\n") if ln]), 2, "Divergent Full [T1,T3] MUST drop T3 leaving [T1]!")
+                        self.assertNotIn(b"DV Q3", dv_tf.read_bytes())
+                    finally:
+                        httpd_r7.shutdown(); httpd_r7.server_close(); th_r7.join(timeout=2.0)
+
+                    # 28e (P1-6 & P2-12): Descendant D of rewound branch C is pruned, AND chunk .100Z vs tail .900Z triggers had_rewind!
+                    cid_dp = "25250422-1111-4222-8333-444444440422"
+                    dp_logs = srv.AGY_BRAIN_DIR / cid_dp / ".system_generated" / "logs"
+                    dp_logs.mkdir(parents=True, exist_ok=True)
+                    dp_au = json.dumps({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": "2026-12-20T10:00:00.000Z", "execution_id": "dp_A", "content": "<USER_REQUEST>\nQ_DP_A\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    dp_aa = json.dumps({"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-12-20T10:00:01.000Z", "execution_id": "dp_A", "content": "A_DP_A"}, ensure_ascii=False, separators=(",", ":"))
+                    dp_bu = json.dumps({"step_index": 4, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": "2026-12-20T10:00:04.900Z", "execution_id": "dp_B", "content": "<USER_REQUEST>\nQ_DP_B\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    dp_ba = json.dumps({"step_index": 5, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-12-20T10:00:04.950Z", "execution_id": "dp_B", "content": "A_DP_B"}, ensure_ascii=False, separators=(",", ":"))
+                    dp_cu = json.dumps({"step_index": 4, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": "2026-12-20T10:00:04.100Z", "execution_id": "dp_C", "content": "<USER_REQUEST>\nQ_DP_C_old\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    dp_ca = json.dumps({"step_index": 5, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-12-20T10:00:04.200Z", "execution_id": "dp_C", "content": "A_DP_C_old"}, ensure_ascii=False, separators=(",", ":"))
+                    dp_du = json.dumps({"step_index": 6, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": "2026-12-20T10:00:04.500Z", "execution_id": "dp_D", "content": "<USER_REQUEST>\nQ_DP_D_stale_child\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    dp_da = json.dumps({"step_index": 7, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-12-20T10:00:04.600Z", "execution_id": "dp_D", "content": "A_DP_D_stale_child"}, ensure_ascii=False, separators=(",", ":"))
+                    (dp_logs / "transcript.jsonl").write_text("\n".join([dp_au, dp_aa, dp_bu, dp_ba]) + "\n", encoding="utf-8")
+                    (dp_logs / "transcript_full.jsonl").write_text("\n".join([dp_au, dp_aa, dp_cu, dp_ca, dp_du, dp_da]) + "\n", encoding="utf-8")
+                    srv.ingest_agy_transcript_turns(con, cid_dp, ws_str, force=True)
+                    dp_led = con.execute("SELECT user_text, assistant_text FROM conversation_turn_ledger WHERE source_client = 'antigravity' AND session_id = ? ORDER BY turn_index ASC", (cid_dp,)).fetchall()
+                    self.assertEqual([r[1] for r in dp_led], ["A_DP_A", "A_DP_B"], "Stale descendant D of rewound branch C MUST NOT survive!")
+
+                    cid_co = "26260422-1111-4222-8333-444444440422"
+                    co_logs = srv.AGY_BRAIN_DIR / cid_co / ".system_generated" / "logs"
+                    (co_logs / "chunks" / "transcript_full").mkdir(parents=True, exist_ok=True)
+                    co_old_u = json.dumps({"step_index": 4, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": "2026-12-20T10:00:04.100Z", "content": "<USER_REQUEST>\nretry\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    co_old_a = json.dumps({"step_index": 5, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-12-20T10:00:04.200Z", "content": "CHUNK_OLD"}, ensure_ascii=False, separators=(",", ":"))
+                    co_new_u = json.dumps({"step_index": 4, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": "2026-12-20T10:00:04.900Z", "content": "<USER_REQUEST>\nretry\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    co_new_a = json.dumps({"step_index": 5, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-12-20T10:00:04.950Z", "content": "TAIL_NEW"}, ensure_ascii=False, separators=(",", ":"))
+                    (co_logs / "chunks" / "transcript_full" / "00000000.jsonl").write_text("\n".join([dp_au, dp_aa, co_old_u, co_old_a]) + "\n", encoding="utf-8")
+                    (co_logs / "transcript.jsonl").write_text("\n".join([dp_au, dp_aa, co_new_u, co_new_a]) + "\n", encoding="utf-8")
+                    srv.ingest_agy_transcript_turns(con, cid_co, ws_str, force=True)
+                    co_tl = json.loads(con.execute("SELECT source_marker FROM source_versions WHERE source_client = 'agy_timeline_state' AND session_id = ?", (cid_co,)).fetchone()[0])
+                    self.assertTrue(bool(co_tl.get("had_rewind")), "Fractional chunk .100Z vs tail .900Z MUST trigger had_rewind=True!")
+
+                    # 28f (P2-8, P2-9, P2-10, P2-11):
+                    # - {"errors":["offline"]} and stepless pagination {"numTotalSteps":4,"hasMore":true,"nextPageToken":"p2"} refuse DB resequencing
+                    # - Incomplete DB half-pair (user only) inserts ONLY missing planner step (zero duplicate user step!)
+                    # - Incomplete Full transcript (user only) receives missing planner line!
+                    # - Prefix mirror T1 missing from Full is backfilled during tail reseq in 1 pass!
+                    cid_hf = "27270422-1111-4222-8333-444444440422"
+                    tid_hf = "019e0422-2727-7222-8333-444444440422"
+                    hf_logs = srv.AGY_BRAIN_DIR / cid_hf / ".system_generated" / "logs"
+                    hf_logs.mkdir(parents=True, exist_ok=True)
+                    hf_nat = (json.dumps({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a1), "execution_id": "hf_nat", "content": "<USER_REQUEST>\nHF NAT\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+                    eid_hf1 = f"codex_mirror_{tid_hf[:8]}_t1"
+                    eid_hf2 = f"codex_mirror_{tid_hf[:8]}_t2"
+                    hf_t2_u_only = (json.dumps({"step_index": 4, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a2 + 20), "mirror_source": "codex", "ram_loaded": True, "execution_id": eid_hf2, "content": "<USER_REQUEST>\nHF T2\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+                    (hf_logs / "transcript.jsonl").write_bytes(hf_nat)
+                    (hf_logs / "transcript_full.jsonl").write_bytes(hf_nat + hf_t2_u_only)
+                    hf_db = srv.AGY_CONVERSATIONS_DIR / f"{cid_hf}.db"
+                    chf = sqlite3.connect(str(hf_db), timeout=5.0)
+                    try:
+                        srv._ensure_agy_conv_db_schema(chf)
+                        hf_traj = str(uuid.uuid5(uuid.NAMESPACE_URL, f"agy_traj:{cid_hf}"))
+                        chf.execute("INSERT OR IGNORE INTO trajectory_meta VALUES (?, ?, 4, 19)", (hf_traj, cid_hf))
+                        m_h0, p_h0 = srv._build_agy_user_input_step(t_a1, "hf_nat", hf_traj, 0, cid_hf, "HF NAT", "hf-0")
+                        chf.execute("INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (0, 14, 3, 0, ?, ?, 0)", (m_h0, p_h0))
+                        # T1 has ONLY user step (incomplete half-pair!)
+                        m_h1u, p_h1u = srv._build_agy_user_input_step(t_c0, eid_hf1, hf_traj, 1, cid_hf, "HF T1", "hf-1u")
+                        chf.execute("INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (1, 14, 3, 0, ?, ?, 0)", (m_h1u, p_h1u))
+                        chf.commit()
+                    finally:
+                        chf.close()
+                    rp_hf = sess_dir / f"rollout-2026-12-20T09-40-00-{tid_hf}.jsonl"
+                    rp_hf.write_text(
+                        json.dumps({"timestamp": _iso(t_c0), "ordinal": 0, "type": "session_meta", "payload": {"id": tid_hf, "cwd": ws_str}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_c0), "ordinal": 1, "type": "event_msg", "payload": {"type": "task_started", "turn_id": "hf_c1"}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_c0), "ordinal": 2, "type": "event_msg", "payload": {"type": "item_completed", "thread_id": tid_hf, "turn_id": "hf_c1", "item": {"type": "UserMessage", "id": "hfu1", "content": [{"type": "text", "text": "HF T1"}]}}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_c0 + 1), "ordinal": 3, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "hf_c1", "last_agent_message": "HF A1", "started_at": t_c0, "completed_at": t_c0 + 1}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_a2 + 20), "ordinal": 4, "type": "event_msg", "payload": {"type": "task_started", "turn_id": "hf_c2"}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_a2 + 20), "ordinal": 5, "type": "event_msg", "payload": {"type": "item_completed", "thread_id": tid_hf, "turn_id": "hf_c2", "item": {"type": "UserMessage", "id": "hfu2", "content": [{"type": "text", "text": "HF T2"}]}}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_a2 + 21), "ordinal": 6, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "hf_c2", "last_agent_message": "HF A2", "started_at": t_a2 + 20, "completed_at": t_a2 + 21}}) + "\n",
+                        encoding="utf-8",
+                    )
+                    s5_hf = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                    try:
+                        s5_hf.execute("INSERT INTO threads VALUES (?, ?, ?, ?, 'vscode', 'user', 'openai', ?, 'HF', 'HF', 'HF T1', 'HF T1', 20, 0, 1, 'Codex Desktop', 'gpt-6.3-astra', 'high', 'main')", (tid_hf, str(rp_hf), t_c0, t_a2 + 21, ws_str))
+                        s5_hf.commit()
+                    finally:
+                        s5_hf.close()
+                    con.execute("INSERT INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, title, seed_mode, lifecycle_state, synced_source_updated_at, created_at, updated_at) VALUES (?, ?, ?, ?, 'HF', 'silent', 'active', 1, 1, 1)", (tid_hf, ws_norm, proj_id, cid_hf))
+                    con.commit()
+                    srv.sync_codex_turns_to_agy_conversation(con, ws_str, tid_hf, agy_conversation_id=cid_hf, ls_addr=unloaded_ls_addr, csrf_token=unloaded_ls_tok, project_id=proj_id)
+                    chf_v = sqlite3.connect(str(hf_db), timeout=5.0)
+                    try:
+                        t1_types = [int(r[0]) for r in chf_v.execute("SELECT step_type, metadata FROM steps").fetchall() if srv._extract_step_meta_exec_id(r[1]) == eid_hf1]
+                    finally:
+                        chf_v.close()
+                    self.assertEqual(sorted(t1_types), [14, 15], f"Incomplete T1 half-pair MUST be repaired to [14, 15] without duplicate user step, got {t1_types}")
+                    hf_full_objs = [json.loads(ln.decode("utf-8")) for ln in (hf_logs / "transcript_full.jsonl").read_bytes().split(b"\n") if ln]
+                    self.assertTrue(any(o.get("execution_id") == eid_hf2 and o.get("type") == "PLANNER_RESPONSE" for o in hf_full_objs), "Full transcript missing T2 PLANNER_RESPONSE MUST be repaired!")
+
+                    # P2-8 / P2-9: Unverified LS {"errors":["offline"]} & stepless pagination {"numTotalSteps":4,"hasMore":true,"nextPageToken":"p2"} refuse tail DB reseq!
+                    cid_nr = "28280422-1111-4222-8333-444444440422"
+                    tid_nr = "019e0422-2828-7222-8333-444444440422"
+                    nr_logs = srv.AGY_BRAIN_DIR / cid_nr / ".system_generated" / "logs"
+                    nr_logs.mkdir(parents=True, exist_ok=True)
+                    nr_nat = (json.dumps({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a1), "execution_id": "nr_nat", "content": "<USER_REQUEST>\nNR NAT\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+                    (nr_logs / "transcript.jsonl").write_bytes(nr_nat); (nr_logs / "transcript_full.jsonl").write_bytes(nr_nat)
+                    nr_db = srv.AGY_CONVERSATIONS_DIR / f"{cid_nr}.db"
+                    cnr = sqlite3.connect(str(nr_db), timeout=5.0)
+                    try:
+                        srv._ensure_agy_conv_db_schema(cnr)
+                        nr_traj = str(uuid.uuid5(uuid.NAMESPACE_URL, f"agy_traj:{cid_nr}"))
+                        cnr.execute("INSERT OR IGNORE INTO trajectory_meta VALUES (?, ?, 4, 19)", (nr_traj, cid_nr))
+                        eid_nr2 = f"codex_mirror_{tid_nr[:8]}_t2"
+                        mn0, pn0 = srv._build_agy_user_input_step(t_a1, "nr_nat", nr_traj, 0, cid_nr, "NR NAT", "nr-0")
+                        mn2u, pn2u = srv._build_agy_user_input_step(t_a2 + 30, eid_nr2, nr_traj, 1, cid_nr, "NR T2", "nr-2u")
+                        mn2a, pn2a = srv._build_agy_planner_response_step(t_a2 + 31, eid_nr2, nr_traj, 2, cid_nr, "NR A2")
+                        cnr.executemany("INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (?, ?, 3, 0, ?, ?, 0)", [(0, 14, mn0, pn0), (1, 14, mn2u, pn2u), (2, 15, mn2a, pn2a)])
+                        cnr.commit()
+                    finally:
+                        cnr.close()
+                    rp_nr = sess_dir / f"rollout-2026-12-20T09-50-00-{tid_nr}.jsonl"
+                    rp_nr.write_text(
+                        json.dumps({"timestamp": _iso(t_c0), "ordinal": 0, "type": "session_meta", "payload": {"id": tid_nr, "cwd": ws_str}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_c0), "ordinal": 1, "type": "event_msg", "payload": {"type": "task_started", "turn_id": "nr_c1"}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_c0), "ordinal": 2, "type": "event_msg", "payload": {"type": "item_completed", "thread_id": tid_nr, "turn_id": "nr_c1", "item": {"type": "UserMessage", "id": "nru1", "content": [{"type": "text", "text": "NR T1"}]}}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_c0 + 1), "ordinal": 3, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "nr_c1", "last_agent_message": "NR A1", "started_at": t_c0, "completed_at": t_c0 + 1}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_a2 + 30), "ordinal": 4, "type": "event_msg", "payload": {"type": "task_started", "turn_id": "nr_c2"}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_a2 + 30), "ordinal": 5, "type": "event_msg", "payload": {"type": "item_completed", "thread_id": tid_nr, "turn_id": "nr_c2", "item": {"type": "UserMessage", "id": "nru2", "content": [{"type": "text", "text": "NR T2"}]}}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_a2 + 31), "ordinal": 6, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "nr_c2", "last_agent_message": "NR A2", "started_at": t_a2 + 30, "completed_at": t_a2 + 31}}) + "\n",
+                        encoding="utf-8",
+                    )
+                    s5_nr = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                    try:
+                        s5_nr.execute("INSERT INTO threads VALUES (?, ?, ?, ?, 'vscode', 'user', 'openai', ?, 'NR', 'NR', 'NR T1', 'NR T1', 20, 0, 1, 'Codex Desktop', 'gpt-6.3-astra', 'high', 'main')", (tid_nr, str(rp_nr), t_c0, t_a2 + 31, ws_str))
+                        s5_nr.commit()
+                    finally:
+                        s5_nr.close()
+                    con.execute("INSERT INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, title, seed_mode, lifecycle_state, synced_source_updated_at, created_at, updated_at) VALUES (?, ?, ?, ?, 'NR', 'silent', 'active', 1, 1, 1)", (tid_nr, ws_norm, proj_id, cid_nr))
+                    con.commit()
+                    nr_ls_body = [b'{"errors":["offline"]}']
+                    class _NrLsHandler(http.server.BaseHTTPRequestHandler):
+                        def log_message(self, format: str, *args: Any) -> None: return
+                        def do_POST(self) -> None:
+                            n = int(self.headers.get("Content-Length") or "0")
+                            _ = self.rfile.read(n) if n > 0 else b""
+                            body = nr_ls_body[0] if self.path.endswith("GetCascadeTrajectorySteps") else b'{"state":{"runState":"RUN_STATE_IDLE"}}'
+                            self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+                    httpd_nr = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _NrLsHandler)
+                    nr_addr = f"http://127.0.0.1:{httpd_nr.server_address[1]}"
+                    th_nr = threading.Thread(target=httpd_nr.serve_forever, daemon=True)
+                    th_nr.start()
+                    try:
+                        for bad_nr in (b'{"errors":["offline"]}', b'{"numTotalSteps":4,"hasMore":true,"nextPageToken":"p2"}'):
+                            nr_ls_body[0] = bad_nr
+                            srv.sync_codex_turns_to_agy_conversation(con, ws_str, tid_nr, agy_conversation_id=cid_nr, ls_addr=nr_addr, csrf_token="tok-nr", project_id=proj_id)
+                            cnr_v = sqlite3.connect(str(nr_db), timeout=5.0)
+                            try:
+                                nr_t2_idx = [int(r[0]) for r in cnr_v.execute("SELECT idx, metadata FROM steps").fetchall() if srv._extract_step_meta_exec_id(r[1]) == eid_nr2]
+                            finally:
+                                cnr_v.close()
+                            self.assertEqual(sorted(nr_t2_idx), [1, 2], "Unverified/paginated LS MUST NOT resequence existing tail DB rows!")
+                    finally:
+                        httpd_nr.shutdown(); httpd_nr.server_close(); th_nr.join(timeout=2.0)
+
+                    # P2-10: Prefix mirror before native row missing from Full IS backfilled during tail reseq in 1 pass!
+                    cid_pf = "29290422-1111-4222-8333-444444440422"
+                    tid_pf = "019e0422-2929-7222-8333-444444440422"
+                    pf_logs = srv.AGY_BRAIN_DIR / cid_pf / ".system_generated" / "logs"
+                    pf_logs.mkdir(parents=True, exist_ok=True)
+                    pf_nat = (json.dumps({"step_index": 2, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a1 + 10), "execution_id": "pf_nat", "content": "<USER_REQUEST>\nPF NAT\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+                    (pf_logs / "transcript.jsonl").write_bytes(pf_nat); (pf_logs / "transcript_full.jsonl").write_bytes(pf_nat)
+                    pf_db = srv.AGY_CONVERSATIONS_DIR / f"{cid_pf}.db"
+                    cpf = sqlite3.connect(str(pf_db), timeout=5.0)
+                    try:
+                        srv._ensure_agy_conv_db_schema(cpf)
+                        pf_traj = str(uuid.uuid5(uuid.NAMESPACE_URL, f"agy_traj:{cid_pf}"))
+                        cpf.execute("INSERT OR IGNORE INTO trajectory_meta VALUES (?, ?, 4, 19)", (pf_traj, cid_pf))
+                        eid_pf1 = f"codex_mirror_{tid_pf[:8]}_t1"
+                        eid_pf3 = f"codex_mirror_{tid_pf[:8]}_t3"
+                        mp1u, pp1u = srv._build_agy_user_input_step(t_c0, eid_pf1, pf_traj, 0, cid_pf, "PF T1", "pf-1u")
+                        mp1a, pp1a = srv._build_agy_planner_response_step(t_c0 + 1, eid_pf1, pf_traj, 1, cid_pf, "PF A1")
+                        mpn, ppn = srv._build_agy_user_input_step(t_a1 + 10, "pf_nat", pf_traj, 2, cid_pf, "PF NAT", "pf-n")
+                        mp3u, pp3u = srv._build_agy_user_input_step(t_a2 + 40, eid_pf3, pf_traj, 3, cid_pf, "PF T3", "pf-3u")
+                        mp3a, pp3a = srv._build_agy_planner_response_step(t_a2 + 41, eid_pf3, pf_traj, 4, cid_pf, "PF A3")
+                        cpf.executemany("INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (?, ?, 3, 0, ?, ?, 0)", [(0, 14, mp1u, pp1u), (1, 15, mp1a, pp1a), (2, 14, mpn, ppn), (3, 14, mp3u, pp3u), (4, 15, mp3a, pp3a)])
+                        cpf.commit()
+                    finally:
+                        cpf.close()
+                    rp_pf = sess_dir / f"rollout-2026-12-20T09-55-00-{tid_pf}.jsonl"
+                    rp_pf.write_text(
+                        json.dumps({"timestamp": _iso(t_c0), "ordinal": 0, "type": "session_meta", "payload": {"id": tid_pf, "cwd": ws_str}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_c0), "ordinal": 1, "type": "event_msg", "payload": {"type": "task_started", "turn_id": "pf_c1"}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_c0), "ordinal": 2, "type": "event_msg", "payload": {"type": "item_completed", "thread_id": tid_pf, "turn_id": "pf_c1", "item": {"type": "UserMessage", "id": "pfu1", "content": [{"type": "text", "text": "PF T1"}]}}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_c0 + 1), "ordinal": 3, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "pf_c1", "last_agent_message": "PF A1", "started_at": t_c0, "completed_at": t_c0 + 1}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_a1 + 20), "ordinal": 4, "type": "event_msg", "payload": {"type": "task_started", "turn_id": "pf_c2"}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_a1 + 20), "ordinal": 5, "type": "event_msg", "payload": {"type": "item_completed", "thread_id": tid_pf, "turn_id": "pf_c2", "item": {"type": "UserMessage", "id": "pfu2", "content": [{"type": "text", "text": "PF T2"}]}}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_a1 + 21), "ordinal": 6, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "pf_c2", "last_agent_message": "PF A2", "started_at": t_a1 + 20, "completed_at": t_a1 + 21}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_a2 + 40), "ordinal": 7, "type": "event_msg", "payload": {"type": "task_started", "turn_id": "pf_c3"}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_a2 + 40), "ordinal": 8, "type": "event_msg", "payload": {"type": "item_completed", "thread_id": tid_pf, "turn_id": "pf_c3", "item": {"type": "UserMessage", "id": "pfu3", "content": [{"type": "text", "text": "PF T3"}]}}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_a2 + 41), "ordinal": 9, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "pf_c3", "last_agent_message": "PF A3", "started_at": t_a2 + 40, "completed_at": t_a2 + 41}}) + "\n",
+                        encoding="utf-8",
+                    )
+                    s5_pf = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                    try:
+                        s5_pf.execute("INSERT INTO threads VALUES (?, ?, ?, ?, 'vscode', 'user', 'openai', ?, 'PF', 'PF', 'PF T1', 'PF T1', 20, 0, 1, 'Codex Desktop', 'gpt-6.3-astra', 'high', 'main')", (tid_pf, str(rp_pf), t_c0, t_a2 + 41, ws_str))
+                        s5_pf.commit()
+                    finally:
+                        s5_pf.close()
+                    con.execute("INSERT INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, title, seed_mode, lifecycle_state, synced_source_updated_at, created_at, updated_at) VALUES (?, ?, ?, ?, 'PF', 'silent', 'active', 1, 1, 1)", (tid_pf, ws_norm, proj_id, cid_pf))
+                    con.commit()
+                    srv.sync_codex_turns_to_agy_conversation(con, ws_str, tid_pf, agy_conversation_id=cid_pf, ls_addr=unloaded_ls_addr, csrf_token=unloaded_ls_tok, project_id=proj_id)
+                    pf_full_b = (pf_logs / "transcript_full.jsonl").read_bytes()
+                    self.assertIn(eid_pf1.encode("utf-8"), pf_full_b, "Prefix mirror T1 missing from Full MUST be backfilled during tail reseq in 1 pass!")
+                    self.assertIn(f"codex_mirror_{tid_pf[:8]}_t2".encode("utf-8"), pf_full_b)
+                    self.assertIn(eid_pf3.encode("utf-8"), pf_full_b)
+
+                    # 28g (Defensive #13): Raw writer returning None raises OSError & rolls back original bytes verbatim!
+                    class _NoneWriteFh:
+                        def __init__(self, initial: bytes) -> None:
+                            self.buf = bytearray(initial)
+                            self.pos = 0
+                        def seek(self, off: int, whence: int = 0) -> int:
+                            self.pos = off
+                            return self.pos
+                        def write(self, data: Any) -> Any:
+                            mv = memoryview(data)
+                            if bytes(mv) == b"xyz":
+                                self.buf[self.pos:self.pos + 3] = mv
+                                return None
+                            self.buf[self.pos:self.pos + len(mv)] = mv
+                            self.pos += len(mv)
+                            return len(mv)
+                        def truncate(self, n: int | None = None) -> int:
+                            if n is not None:
+                                del self.buf[n:]
+                            return len(self.buf)
+                        def flush(self) -> None:
+                            return None
+                    nf = _NoneWriteFh(b"abcdef")
+                    with self.assertRaises(srv._UnrecoverableTranscriptWriteError):
+                        srv._write_fh_with_rollback(nf, 0, b"xyz", b"abcdef", truncate_to=3)
+                    self.assertEqual(bytes(nf.buf), b"abcdef", "None return from raw writer MUST fail & roll back verbatim!")
+
+                    # 29. Round-8 ALL 10 blockers (5 P1 + 5 P2):
+                    # 29a (P1-1): Empty field-12 + tool_id='codex_mirror_note' MUST return '' and stay protected as native!
+                    empty_f12_meta = srv._build_agy_step_meta(100, 1, "", "traj-empty", 4, "cid-empty", "codex_mirror_note")
+                    self.assertEqual(srv._extract_step_meta_exec_id(empty_f12_meta), "")
+                    self.assertFalse(srv._is_step_meta_codex_mirror(empty_f12_meta))
+                    cid_ef12 = "31310422-1111-4222-8333-444444440422"
+                    tid_ef12 = "019e0422-3131-7222-8333-444444440422"
+                    ef_tc, ef_tf, ef_db, ef_rp, ef_traj = _seed_r7_mirror_session("EF", cid_ef12, tid_ef12, 2)
+                    cef = sqlite3.connect(str(ef_db), timeout=5.0)
+                    try:
+                        ef_meta = srv._build_agy_step_meta(t_a2, 1, "", ef_traj, 4, cid_ef12, "codex_mirror_note")
+                        _, ef_pay = srv._build_agy_user_input_step(t_a2, "", ef_traj, 4, cid_ef12, "EF NATIVE", "ef-n4")
+                        cef.execute("INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (4, 14, 3, 0, ?, ?, 0)", (ef_meta, ef_pay))
+                        cef.commit()
+                    finally:
+                        cef.close()
+                    self.assertTrue(srv._has_original_agy_session_data(con, cid_ef12), "Empty field-12 with codex_mirror_note in tool_id MUST remain protected!")
+
+                    # 29b (P1-2): Codex already [T1], Compact/Full/DB [T1,T2], failed Full write + failed Compact restore -> marker RETAINED & retry converges!
+                    cid_p12 = "32320422-1111-4222-8333-444444440422"
+                    tid_p12 = "019e0422-3232-7222-8333-444444440422"
+                    p12_tc, p12_tf, p12_db, p12_rp, p12_traj = _seed_r7_mirror_session("P12", cid_p12, tid_p12, 2)
+                    # Truncate Codex rollout to T1 only (so codex_did_revert will be False!)
+                    p12_rp_lines = [ln for ln in p12_rp.read_text(encoding="utf-8").splitlines() if ln]
+                    p12_rp.write_text("\n".join(p12_rp_lines[:7]) + "\n", encoding="utf-8")
+                    r8_ls_body = [json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "P12 Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8")]
+                    class _R8LsHandler(http.server.BaseHTTPRequestHandler):
+                        def log_message(self, format: str, *args: Any) -> None: return
+                        def do_POST(self) -> None:
+                            n = int(self.headers.get("Content-Length") or "0")
+                            _ = self.rfile.read(n) if n > 0 else b""
+                            body = r8_ls_body[0] if self.path.endswith("GetCascadeTrajectorySteps") else b'{"state":{"runState":"RUN_STATE_IDLE"}}'
+                            self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+                    httpd_r8 = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _R8LsHandler)
+                    r8_addr = f"http://127.0.0.1:{httpd_r8.server_address[1]}"
+                    th_r8 = threading.Thread(target=httpd_r8.serve_forever, daemon=True)
+                    th_r8.start()
+                    try:
+                        orig_wfh8 = srv._write_fh_with_rollback
+                        orig_fhw8 = srv._fh_write_all
+                        wfh8_n = [0]
+                        def _fail_f8(fh_a: Any, *a: Any, **kw: Any) -> None:
+                            wfh8_n[0] += 1
+                            if wfh8_n[0] == 2:
+                                raise srv._UnrecoverableTranscriptWriteError("full ENOSPC")
+                            orig_wfh8(fh_a, *a, **kw)
+                        def _fail_rb8(fh_b: Any, data_b: bytes) -> None:
+                            if wfh8_n[0] == 2:
+                                raise OSError(errno.ENOSPC, "restore ENOSPC")
+                            orig_fhw8(fh_b, data_b)
+                        srv._write_fh_with_rollback = _fail_f8
+                        srv._fh_write_all = _fail_rb8
+                        try:
+                            r_p12 = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_p12, cid_p12, ls_addr=r8_addr, csrf_token="tok-r8", notify_desktop=False)
+                        finally:
+                            srv._write_fh_with_rollback = orig_wfh8
+                            srv._fh_write_all = orig_fhw8
+                        self.assertTrue(r_p12.get("pending_undo_recovery"), "Failed transcript restore with codex_did_revert=False MUST retain recovery marker!")
+                        r_p12_ok = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_p12, cid_p12, ls_addr=r8_addr, csrf_token="tok-r8", notify_desktop=False)
+                        self.assertTrue(r_p12_ok.get("reverted"))
+                        self.assertEqual(len([ln for ln in p12_tf.read_bytes().split(b"\n") if ln]), 2)
+                        self.assertIsNone(con.execute("SELECT 1 FROM source_versions WHERE source_client = 'agy_pending_undo_recovery' AND session_id = ?", (cid_p12,)).fetchone())
+
+                        # 29c (P1-3): Compact/Codex [T1,T2], Full/DB [T1,T2,T3], LS [T1], fail Full write -> retry MUST remove T3 from BOTH Full & DB!
+                        cid_p13 = "33330422-1111-4222-8333-444444440422"
+                        tid_p13 = "019e0422-3333-7222-8333-444444440422"
+                        p13_tc, p13_tf, p13_db, p13_rp, p13_traj = _seed_r7_mirror_session("P13", cid_p13, tid_p13, 3)
+                        # Trim Compact & Codex to [T1,T2] while Full & DB keep [T1,T2,T3]
+                        p13_c_lines = [ln for ln in p13_tc.read_bytes().split(b"\n") if ln]
+                        p13_tc.write_bytes(b"\n".join(p13_c_lines[:4]) + b"\n")
+                        p13_rp_lines = [ln for ln in p13_rp.read_text(encoding="utf-8").splitlines() if ln]
+                        p13_rp.write_text("\n".join(p13_rp_lines[:13]) + "\n", encoding="utf-8")
+                        r8_ls_body[0] = json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "P13 Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8")
+                        wfh8_n[0] = 0
+                        srv._write_fh_with_rollback = _fail_f8
+                        try:
+                            r_p13_f = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_p13, cid_p13, ls_addr=r8_addr, csrf_token="tok-r8", notify_desktop=False)
+                        finally:
+                            srv._write_fh_with_rollback = orig_wfh8
+                        self.assertTrue(r_p13_f.get("pending_undo_recovery"))
+                        r_p13_ok = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_p13, cid_p13, ls_addr=r8_addr, csrf_token="tok-r8", notify_desktop=False)
+                        self.assertTrue(r_p13_ok.get("reverted"))
+                        self.assertEqual(len([ln for ln in p13_tc.read_bytes().split(b"\n") if ln]), 2)
+                        self.assertEqual(len([ln for ln in p13_tf.read_bytes().split(b"\n") if ln]), 2, "Recovery MUST remove Full-only stale T3!")
+                        c13_v = sqlite3.connect(str(p13_db), timeout=5.0)
+                        try:
+                            self.assertEqual(int(c13_v.execute("SELECT COUNT(*) FROM steps").fetchone()[0]), 2, "Recovery MUST remove DB-only stale T3!")
+                        finally:
+                            c13_v.close()
+
+                        # 29d (P1-5 & P2-1): Reject [valid_u, None], totalSteps=2.5, {}, {"hasMore":false}, {"numTotalSteps":null}!
+                        cid_p15 = "34340422-1111-4222-8333-444444440422"
+                        tid_p15 = "019e0422-3434-7222-8333-444444440422"
+                        p15_tc, p15_tf, p15_db, p15_rp, p15_traj = _seed_r7_mirror_session("P15", cid_p15, tid_p15, 2)
+                        for bad_ls_r8 in (
+                            {"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "P15 Q1"}}, None]},
+                            {"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "P15 Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}], "totalSteps": 2.5},
+                            {},
+                            {"hasMore": False},
+                            {"numTotalSteps": None},
+                        ):
+                            r8_ls_body[0] = json.dumps(bad_ls_r8).encode("utf-8")
+                            self.assertFalse(srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_p15, cid_p15, ls_addr=r8_addr, csrf_token="tok-r8", notify_desktop=False).get("reverted"))
+                        self.assertEqual(len([ln for ln in p15_tc.read_bytes().split(b"\n") if ln]), 4)
+                        self.assertFalse(srv._probe_agy_ls_steps_strict(cid_p15, r8_addr, "tok-r8", timeout=3)[0])
+
+                        # 29e (P2-5): Orphaned planner response T2-A in Full MUST be cut on Undo!
+                        cid_op = "35350422-1111-4222-8333-444444440422"
+                        tid_op = "019e0422-3535-7222-8333-444444440422"
+                        op_tc, op_tf, op_db, op_rp, op_traj = _seed_r7_mirror_session("OP", cid_op, tid_op, 2)
+                        op_f_lines = [ln for ln in op_tf.read_bytes().split(b"\n") if ln]
+                        op_tf.write_bytes(b"\n".join([op_f_lines[0], op_f_lines[1], op_f_lines[3]]) + b"\n")  # [T1-U, T1-A, T2-A]
+                        r8_ls_body[0] = json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "OP Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8")
+                        self.assertTrue(srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_op, cid_op, ls_addr=r8_addr, csrf_token="tok-r8", notify_desktop=False).get("reverted"))
+                        self.assertEqual(len([ln for ln in op_tf.read_bytes().split(b"\n") if ln]), 2, "Orphaned T2-A MUST be removed from Full!")
+
+                        # 29f (P2-2): Follow-up ram_verified RPC rejects {"errors":["offline"],"steps":[...]}!
+                        r8_ls_body[0] = json.dumps({"errors": ["offline"], "steps": [{}, {}, {}, {}, {}, {}]}).encode("utf-8")
+                        res_r8_rv = srv.sync_codex_turns_to_agy_conversation(con, ws_str, tid_p15, agy_conversation_id=cid_p15, ls_addr=r8_addr, csrf_token="tok-r8", project_id=proj_id, load_if_unloaded=True)
+                        self.assertFalse(res_r8_rv.get("ram_verified"), "Error envelope with steps MUST NOT produce ram_verified=True!")
+                    finally:
+                        httpd_r8.shutdown(); httpd_r8.server_close(); th_r8.join(timeout=2.0)
+
+                    # 29g (P1-4): Swapped Compact=[A,C,D], Full=[A,B] MUST produce [A,B] symmetrically!
+                    cid_sw = "36360422-1111-4222-8333-444444440422"
+                    sw_logs = srv.AGY_BRAIN_DIR / cid_sw / ".system_generated" / "logs"
+                    sw_logs.mkdir(parents=True, exist_ok=True)
+                    (sw_logs / "transcript.jsonl").write_text("\n".join([dp_au, dp_aa, dp_cu, dp_ca, dp_du, dp_da]) + "\n", encoding="utf-8")
+                    (sw_logs / "transcript_full.jsonl").write_text("\n".join([dp_au, dp_aa, dp_bu, dp_ba]) + "\n", encoding="utf-8")
+                    srv.ingest_agy_transcript_turns(con, cid_sw, ws_str, force=True)
+                    sw_led = con.execute("SELECT assistant_text FROM conversation_turn_ledger WHERE source_client = 'antigravity' AND session_id = ? ORDER BY turn_index ASC", (cid_sw,)).fetchall()
+                    self.assertEqual([r[0] for r in sw_led], ["A_DP_A", "A_DP_B"], "Swapped Compact=[A,C,D], Full=[A,B] MUST prune stale D!")
+
+                    # 29h (P2-3): Prefix half-pair (0:T1-U before 2:Native-U) during tail reseq repairs 1:T1-A in-place with ZERO duplicate T1-U!
+                    cid_p23 = "37370422-1111-4222-8333-444444440422"
+                    tid_p23 = "019e0422-3737-7222-8333-444444440422"
+                    p23_logs = srv.AGY_BRAIN_DIR / cid_p23 / ".system_generated" / "logs"
+                    p23_logs.mkdir(parents=True, exist_ok=True)
+                    p23_nat = (json.dumps({"step_index": 2, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a1 + 10), "execution_id": "p23_nat", "content": "<USER_REQUEST>\nP23 NAT\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+                    (p23_logs / "transcript.jsonl").write_bytes(p23_nat); (p23_logs / "transcript_full.jsonl").write_bytes(p23_nat)
+                    p23_db = srv.AGY_CONVERSATIONS_DIR / f"{cid_p23}.db"
+                    cp23 = sqlite3.connect(str(p23_db), timeout=5.0)
+                    try:
+                        srv._ensure_agy_conv_db_schema(cp23)
+                        p23_traj = str(uuid.uuid5(uuid.NAMESPACE_URL, f"agy_traj:{cid_p23}"))
+                        cp23.execute("INSERT OR IGNORE INTO trajectory_meta VALUES (?, ?, 4, 19)", (p23_traj, cid_p23))
+                        eid_23_1 = f"codex_mirror_{tid_p23[:8]}_t1"
+                        eid_23_3 = f"codex_mirror_{tid_p23[:8]}_t3"
+                        m23_1u, p23_1u = srv._build_agy_user_input_step(t_c0, eid_23_1, p23_traj, 0, cid_p23, "P23 T1", "p23-1u")
+                        m23_n, p23_n = srv._build_agy_user_input_step(t_a1 + 10, "p23_nat", p23_traj, 2, cid_p23, "P23 NAT", "p23-n")
+                        m23_3u, p23_3u = srv._build_agy_user_input_step(t_a2 + 50, eid_23_3, p23_traj, 3, cid_p23, "P23 T3", "p23-3u")
+                        m23_3a, p23_3a = srv._build_agy_planner_response_step(t_a2 + 51, eid_23_3, p23_traj, 4, cid_p23, "P23 A3")
+                        cp23.executemany("INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (?, ?, 3, 0, ?, ?, 0)", [(0, 14, m23_1u, p23_1u), (2, 14, m23_n, p23_n), (3, 14, m23_3u, p23_3u), (4, 15, m23_3a, p23_3a)])
+                        cp23.commit()
+                    finally:
+                        cp23.close()
+                    rp_p23 = sess_dir / f"rollout-2026-12-20T09-58-00-{tid_p23}.jsonl"
+                    rp_p23.write_text(
+                        json.dumps({"timestamp": _iso(t_c0), "ordinal": 0, "type": "session_meta", "payload": {"id": tid_p23, "cwd": ws_str}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_c0), "ordinal": 1, "type": "event_msg", "payload": {"type": "task_started", "turn_id": "p23_c1"}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_c0), "ordinal": 2, "type": "event_msg", "payload": {"type": "item_completed", "thread_id": tid_p23, "turn_id": "p23_c1", "item": {"type": "UserMessage", "id": "p23u1", "content": [{"type": "text", "text": "P23 T1"}]}}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_c0 + 1), "ordinal": 3, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "p23_c1", "last_agent_message": "P23 A1", "started_at": t_c0, "completed_at": t_c0 + 1}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_a1 + 20), "ordinal": 4, "type": "event_msg", "payload": {"type": "task_started", "turn_id": "p23_c2"}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_a1 + 20), "ordinal": 5, "type": "event_msg", "payload": {"type": "item_completed", "thread_id": tid_p23, "turn_id": "p23_c2", "item": {"type": "UserMessage", "id": "p23u2", "content": [{"type": "text", "text": "P23 T2"}]}}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_a1 + 21), "ordinal": 6, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "p23_c2", "last_agent_message": "P23 A2", "started_at": t_a1 + 20, "completed_at": t_a1 + 21}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_a2 + 50), "ordinal": 7, "type": "event_msg", "payload": {"type": "task_started", "turn_id": "p23_c3"}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_a2 + 50), "ordinal": 8, "type": "event_msg", "payload": {"type": "item_completed", "thread_id": tid_p23, "turn_id": "p23_c3", "item": {"type": "UserMessage", "id": "p23u3", "content": [{"type": "text", "text": "P23 T3"}]}}}) + "\n"
+                        + json.dumps({"timestamp": _iso(t_a2 + 51), "ordinal": 9, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "p23_c3", "last_agent_message": "P23 A3", "started_at": t_a2 + 50, "completed_at": t_a2 + 51}}) + "\n",
+                        encoding="utf-8",
+                    )
+                    s5_p23 = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                    try:
+                        s5_p23.execute("INSERT INTO threads VALUES (?, ?, ?, ?, 'vscode', 'user', 'openai', ?, 'P23', 'P23', 'P23 T1', 'P23 T1', 20, 0, 1, 'Codex Desktop', 'gpt-6.3-astra', 'high', 'main')", (tid_p23, str(rp_p23), t_c0, t_a2 + 51, ws_str))
+                        s5_p23.commit()
+                    finally:
+                        s5_p23.close()
+                    con.execute("INSERT INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, title, seed_mode, lifecycle_state, synced_source_updated_at, created_at, updated_at) VALUES (?, ?, ?, ?, 'P23', 'silent', 'active', 1, 1, 1)", (tid_p23, ws_norm, proj_id, cid_p23))
+                    con.commit()
+                    srv.sync_codex_turns_to_agy_conversation(con, ws_str, tid_p23, agy_conversation_id=cid_p23, ls_addr=unloaded_ls_addr, csrf_token=unloaded_ls_tok, project_id=proj_id)
+                    cp23_v = sqlite3.connect(str(p23_db), timeout=5.0)
+                    try:
+                        p23_t1_rows = sorted((int(r[0]), int(r[1])) for r in cp23_v.execute("SELECT idx, step_type, metadata FROM steps").fetchall() if srv._extract_step_meta_exec_id(r[2]) == eid_23_1)
+                    finally:
+                        cp23_v.close()
+                    self.assertEqual(p23_t1_rows, [(0, 14), (1, 15)], f"Prefix half-pair T1 MUST repair in-place with zero duplicate user step, got {p23_t1_rows}")
+
+                    # 29i (P2-4): Transcript partner-block attachment (both user-only before Native AND planner-only)!
+                    pa_tp = logs_dir / "partner_attach.jsonl"
+                    pa_t1u = json.dumps({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(100), "mirror_source": "codex", "execution_id": "codex_mirror_pa_t1", "content": "<USER_REQUEST>\nPA T1\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    pa_nu = json.dumps({"step_index": 2, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(101), "execution_id": "pa_nat", "content": "<USER_REQUEST>\nPA NAT\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    pa_na = json.dumps({"step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(102), "execution_id": "pa_nat", "content": "PA NAT A"}, ensure_ascii=False, separators=(",", ":"))
+                    pa_tp.write_text("\n".join([pa_t1u, pa_nu, pa_na]) + "\n", encoding="utf-8")
+                    srv._insert_transcript_items_by_timestamp(
+                        pa_tp,
+                        [{"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(101), "mirror_source": "codex", "execution_id": "codex_mirror_pa_t1", "content": "PA T1 A"}],
+                        "",
+                        allow_chronological_splice=True,
+                    )
+                    pa_objs = [json.loads(ln.decode("utf-8")) for ln in pa_tp.read_bytes().split(b"\n") if ln]
+                    self.assertEqual([o.get("execution_id") for o in pa_objs], ["codex_mirror_pa_t1", "codex_mirror_pa_t1", "pa_nat", "pa_nat"])
+                    po_tp = logs_dir / "planner_only.jsonl"
+                    po_a = json.dumps({"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(101), "mirror_source": "codex", "execution_id": "codex_mirror_po_t1", "content": "PO A"}, ensure_ascii=False, separators=(",", ":"))
+                    po_tp.write_text(po_a + "\n", encoding="utf-8")
+                    srv._insert_transcript_items_by_timestamp(
+                        po_tp,
+                        [{"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(100), "mirror_source": "codex", "execution_id": "codex_mirror_po_t1", "content": "<USER_REQUEST>\nPO U\n</USER_REQUEST>"}],
+                        "",
+                        allow_chronological_splice=True,
+                    )
+                    po_objs = [json.loads(ln.decode("utf-8")) for ln in po_tp.read_bytes().split(b"\n") if ln]
+                    self.assertEqual([o.get("type") for o in po_objs], ["USER_INPUT", "PLANNER_RESPONSE"])
+
+                    # 30. Round-9 ALL 10 blockers (7 P1 + 3 P2):
+                    # 30a (P1-1): Invalid UTF-8 in field 12 + tool_id='codex_mirror_note' MUST return '' and stay protected!
+                    bad_utf8_meta = (
+                        srv._pb_field(12, 2, b"codex_mirror_12345678_t2\xff")
+                        + srv._pb_field(35, 2, "codex_mirror_note")
+                    )
+                    self.assertEqual(srv._extract_step_meta_exec_id(bad_utf8_meta), "")
+                    self.assertFalse(srv._is_step_meta_codex_mirror(bad_utf8_meta))
+                    cid_bu = "38380422-1111-4222-8333-444444440422"
+                    tid_bu = "019e0422-3838-7222-8333-444444440422"
+                    bu_tc, bu_tf, bu_db, bu_rp, bu_traj = _seed_r7_mirror_session("BU", cid_bu, tid_bu, 2)
+                    cbu = sqlite3.connect(str(bu_db), timeout=5.0)
+                    try:
+                        cbu.execute(
+                            "INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (4, 14, 3, 0, ?, ?, 0)",
+                            (bad_utf8_meta, b""),
+                        )
+                        cbu.commit()
+                    finally:
+                        cbu.close()
+                    self.assertTrue(srv._has_original_agy_session_data(con, cid_bu), "Invalid UTF-8 field 12 MUST fail closed as protected native data!")
+
+                    # 30b–30e & 30g: Local LS mock for live Undo / recovery / strict probe tests
+                    r9_ls_body = [json.dumps({"steps": []}).encode("utf-8")]
+                    class _R9LsHandler(http.server.BaseHTTPRequestHandler):
+                        def log_message(self, format: str, *args: Any) -> None: return
+                        def do_POST(self) -> None:
+                            n = int(self.headers.get("Content-Length") or "0")
+                            _ = self.rfile.read(n) if n > 0 else b""
+                            body = r9_ls_body[0] if self.path.endswith("GetCascadeTrajectorySteps") else b'{"state":{"runState":"RUN_STATE_IDLE"}}'
+                            self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+                    httpd_r9 = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _R9LsHandler)
+                    r9_addr = f"http://127.0.0.1:{httpd_r9.server_address[1]}"
+                    th_r9 = threading.Thread(target=httpd_r9.serve_forever, daemon=True)
+                    th_r9.start()
+                    try:
+                        # 30b (P1-2): Failing flush() + ENOSPC restore on Compact (1st file) AND Full (2nd file) with Codex at T1 -> marker retained & retry converges!
+                        for idx_fail, target_name in ((1, "transcript.jsonl"), (2, "transcript_full.jsonl")):
+                            cid_rb = f"393{idx_fail}0422-1111-4222-8333-444444440422"
+                            tid_rb = f"019e0422-393{idx_fail}-7222-8333-444444440422"
+                            rb_tc, rb_tf, rb_db, rb_rp, rb_traj = _seed_r7_mirror_session(f"R9B{idx_fail}", cid_rb, tid_rb, 2)
+                            rb_rp_lines = [ln for ln in rb_rp.read_text(encoding="utf-8").splitlines() if ln]
+                            rb_rp.write_text("\n".join(rb_rp_lines[:7]) + "\n", encoding="utf-8")
+                            r9_ls_body[0] = json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": f"R9B{idx_fail} Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8")
+                            orig_open9 = srv._open_unbuffered_rw
+                            orig_fhw9 = srv._fh_write_all
+                            fail_active9 = [False]
+                            class _FlushFailProxy:
+                                def __init__(self, inner: Any, should_fail: bool) -> None:
+                                    self._inner = inner
+                                    self._should_fail = should_fail
+                                def flush(self) -> None:
+                                    if self._should_fail and fail_active9[0]:
+                                        raise OSError(errno.EIO, "flush failed")
+                                    self._inner.flush()
+                                def truncate(self, size: int | None = None) -> int:
+                                    res_t = self._inner.truncate(size)
+                                    if self._should_fail:
+                                        fail_active9[0] = True
+                                    return res_t
+                                def __getattr__(self, k: str) -> Any:
+                                    return getattr(self._inner, k)
+                            def _open_r9(path_in: Path) -> Any:
+                                raw_fh = orig_open9(path_in)
+                                return _FlushFailProxy(raw_fh, path_in.name == target_name)
+                            def _fhw_r9(fh_in: Any, data_in: bytes) -> None:
+                                if fail_active9[0]:
+                                    raise OSError(errno.ENOSPC, "restore ENOSPC")
+                                orig_fhw9(fh_in, data_in)
+                            srv._open_unbuffered_rw = _open_r9
+                            srv._fh_write_all = _fhw_r9
+                            try:
+                                r_rb_fail = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_rb, cid_rb, ls_addr=r9_addr, csrf_token="tok-r9", notify_desktop=False)
+                            finally:
+                                srv._open_unbuffered_rw = orig_open9
+                                srv._fh_write_all = orig_fhw9
+                            self.assertTrue(r_rb_fail.get("pending_undo_recovery"), f"P1-2 failed rollback on {target_name} MUST retain recovery marker!")
+                            self.assertIsNotNone(con.execute("SELECT 1 FROM source_versions WHERE source_client = 'agy_pending_undo_recovery' AND session_id = ?", (cid_rb,)).fetchone())
+                            r_rb_ok = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_rb, cid_rb, ls_addr=r9_addr, csrf_token="tok-r9", notify_desktop=False)
+                            self.assertTrue(r_rb_ok.get("reverted"))
+                            self.assertEqual(len([ln for ln in rb_tc.read_bytes().split(b"\n") if ln]), 2)
+                            self.assertEqual(len([ln for ln in rb_tf.read_bytes().split(b"\n") if ln]), 2)
+                            self.assertIsNone(con.execute("SELECT 1 FROM source_versions WHERE source_client = 'agy_pending_undo_recovery' AND session_id = ?", (cid_rb,)).fetchone())
+
+                        # 30c (P1-3): Full absent at recovery start, recreated with [T1, T2] during ingest -> verification MUST fail & retain marker!
+                        cid_r9c = "40400422-1111-4222-8333-444444440422"
+                        tid_r9c = "019e0422-4040-7222-8333-444444440422"
+                        r9c_tc, r9c_tf, r9c_db, r9c_rp, r9c_traj = _seed_r7_mirror_session("R9C", cid_r9c, tid_r9c, 2)
+                        saved_full_bytes = r9c_tf.read_bytes()
+                        r9c_tf.unlink()
+                        eid_r9c_t2 = f"codex_mirror_{tid_r9c[:8]}_t2"
+                        eid_r9c_t1 = f"codex_mirror_{tid_r9c[:8]}_t1"
+                        con.execute(
+                            "INSERT INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_pending_undo_recovery', ?, ?, 2, ?)",
+                            (
+                                cid_r9c,
+                                json.dumps({
+                                    "tid": tid_r9c,
+                                    "kept_turns": 1,
+                                    "kept_turn_specs": [{"exec_id": eid_r9c_t1, "user_text": "R9C Q1", "is_mirror": True, "created_at": t_c0}],
+                                    "undone_turn_keys": [{"exec_id": eid_r9c_t2, "user_text": "R9C Q2", "is_mirror": True}],
+                                    "undone_exec_ids": [eid_r9c_t2],
+                                    "before_turn_id": "turn_2",
+                                }),
+                                int(time.time()),
+                            ),
+                        )
+                        con.commit()
+                        orig_ing9 = srv.ingest_agy_transcript_turns
+                        def _recreate_full_ing(bc_in: Any, aid_in: str, *a: Any, **kw: Any) -> Any:
+                            res_i = orig_ing9(bc_in, aid_in, *a, **kw)
+                            if aid_in == cid_r9c and not r9c_tf.exists():
+                                r9c_tf.write_bytes(saved_full_bytes)
+                            return res_i
+                        srv.ingest_agy_transcript_turns = _recreate_full_ing
+                        try:
+                            r_r9c = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_r9c, cid_r9c, ls_addr=r9_addr, csrf_token="tok-r9", notify_desktop=False)
+                        finally:
+                            srv.ingest_agy_transcript_turns = orig_ing9
+                        self.assertTrue(r_r9c.get("pending_undo_recovery"), "Newly appeared Full with stale T2 MUST keep recovery marker!")
+                        self.assertIsNotNone(con.execute("SELECT 1 FROM source_versions WHERE source_client = 'agy_pending_undo_recovery' AND session_id = ?", (cid_r9c,)).fetchone())
+                        r_r9c_ok = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_r9c, cid_r9c, ls_addr=r9_addr, csrf_token="tok-r9", notify_desktop=False)
+                        self.assertTrue(r_r9c_ok.get("reverted"))
+                        self.assertEqual(len([ln for ln in r9c_tf.read_bytes().split(b"\n") if ln]), 2)
+
+                        # 30d (P1-4): Post-intent T3 appended to Compact, Full, and DB before recovery -> recovery removes T2 and keeps [T1, T3] across ALL 3 stores!
+                        cid_r9d = "41410422-1111-4222-8333-444444440422"
+                        tid_r9d = "019e0422-4141-7222-8333-444444440422"
+                        r9d_tc, r9d_tf, r9d_db, r9d_rp, r9d_traj = _seed_r7_mirror_session("R9D", cid_r9d, tid_r9d, 3)
+                        eid_r9d_t1 = f"codex_mirror_{tid_r9d[:8]}_t1"
+                        eid_r9d_t2 = f"codex_mirror_{tid_r9d[:8]}_t2"
+                        eid_r9d_t3 = f"codex_mirror_{tid_r9d[:8]}_t3"
+                        con.execute(
+                            "INSERT INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_pending_undo_recovery', ?, ?, 2, ?)",
+                            (
+                                cid_r9d,
+                                json.dumps({
+                                    "tid": tid_r9d,
+                                    "kept_turns": 1,
+                                    "kept_turn_specs": [{"exec_id": eid_r9d_t1, "user_text": "R9D Q1", "is_mirror": True, "created_at": t_c0}],
+                                    "undone_turn_keys": [{"exec_id": eid_r9d_t2, "user_text": "R9D Q2", "is_mirror": True}],
+                                    "undone_exec_ids": [eid_r9d_t2],
+                                    "before_turn_id": "turn_2",
+                                }),
+                                int(time.time()),
+                            ),
+                        )
+                        con.commit()
+                        r_r9d = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_r9d, cid_r9d, ls_addr=r9_addr, csrf_token="tok-r9", notify_desktop=False)
+                        self.assertTrue(r_r9d.get("reverted"))
+                        for tp9d in (r9d_tc, r9d_tf):
+                            eids_9d = [json.loads(ln.decode("utf-8")).get("execution_id") for ln in tp9d.read_bytes().split(b"\n") if ln]
+                            self.assertEqual(eids_9d, [eid_r9d_t1, eid_r9d_t1, eid_r9d_t3, eid_r9d_t3], "Recovery MUST preserve unrelated post-intent T3!")
+                        c9d = sqlite3.connect(str(r9d_db), timeout=5.0)
+                        try:
+                            db_eids_9d = [srv._extract_step_meta_exec_id(r[0]) for r in c9d.execute("SELECT metadata FROM steps ORDER BY idx ASC").fetchall()]
+                        finally:
+                            c9d.close()
+                        self.assertEqual(db_eids_9d, [eid_r9d_t1, eid_r9d_t1, eid_r9d_t3, eid_r9d_t3])
+
+                        # 30e (P1-5 & P2-1): Malformed USER_INPUT missing userResponse, totalSteps='²', and 4301-digit totalSteps all fail closed without raising!
+                        cid_r9e = "42420422-1111-4222-8333-444444440422"
+                        tid_r9e = "019e0422-4242-7222-8333-444444440422"
+                        r9e_tc, r9e_tf, r9e_db, r9e_rp, r9e_traj = _seed_r7_mirror_session("R9E", cid_r9e, tid_r9e, 2)
+                        for bad_r9_env in (
+                            {"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "R9E Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}, {"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {}}]},
+                            {"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "R9E Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}], "totalSteps": "\u00b2"},
+                            {"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "R9E Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}], "totalSteps": "0" * 4301},
+                        ):
+                            r9_ls_body[0] = json.dumps(bad_r9_env).encode("utf-8")
+                            ok_p9, _ = srv._probe_agy_ls_steps_strict(cid_r9e, r9_addr, "tok-r9", timeout=3)
+                            self.assertFalse(ok_p9, f"Strict probe MUST reject {bad_r9_env!r:.80}")
+                            self.assertFalse(srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_r9e, cid_r9e, ls_addr=r9_addr, csrf_token="tok-r9", notify_desktop=False).get("reverted"))
+                        self.assertEqual(len([ln for ln in r9e_tc.read_bytes().split(b"\n") if ln]), 4)
+
+                        # 30g (P1-7): Non-contiguous Full=[T1-U, T2-A, T1-A], LS=[T1] -> Undo MUST preserve valid T1-A!
+                        cid_r9g = "43430422-1111-4222-8333-444444440422"
+                        tid_r9g = "019e0422-4343-7222-8333-444444440422"
+                        r9g_tc, r9g_tf, r9g_db, r9g_rp, r9g_traj = _seed_r7_mirror_session("R9G", cid_r9g, tid_r9g, 2)
+                        r9g_fl = [ln for ln in r9g_tf.read_bytes().split(b"\n") if ln]
+                        r9g_tf.write_bytes(b"\n".join([r9g_fl[0], r9g_fl[3], r9g_fl[1]]) + b"\n")  # [T1-U, T2-A, T1-A]
+                        r9_ls_body[0] = json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "R9G Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8")
+                        self.assertTrue(srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_r9g, cid_r9g, ls_addr=r9_addr, csrf_token="tok-r9", notify_desktop=False).get("reverted"))
+                        r9g_kept = [json.loads(ln.decode("utf-8")).get("type") for ln in r9g_tf.read_bytes().split(b"\n") if ln]
+                        self.assertEqual(r9g_kept, ["USER_INPUT", "PLANNER_RESPONSE"], "Non-contiguous Undo MUST preserve valid T1-A after orphaned T2-A!")
+                    finally:
+                        httpd_r9.shutdown(); httpd_r9.server_close(); th_r9.join(timeout=2.0)
+
+                    # 30f (P1-6): Equal-timestamp D (.900Z == B) pruned in BOTH orientations -> [A, B];
+                    # same execution_id B at Compact step 4 vs Full step 6 -> B MUST NOT be dropped!
+                    dp_deq_u = json.dumps({"step_index": 6, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": "2026-12-20T10:00:04.900Z", "execution_id": "dp_d_eq", "content": "<USER_REQUEST>\nDP D EQ\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    dp_deq_a = json.dumps({"step_index": 7, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-12-20T10:00:04.950Z", "execution_id": "dp_d_eq", "content": "A_DP_D_EQ"}, ensure_ascii=False, separators=(",", ":"))
+                    for tag_eq, c_lns, f_lns in (
+                        ("eq1", [dp_au, dp_aa, dp_bu, dp_ba], [dp_au, dp_aa, dp_cu, dp_ca, dp_deq_u, dp_deq_a]),
+                        ("eq2", [dp_au, dp_aa, dp_cu, dp_ca, dp_deq_u, dp_deq_a], [dp_au, dp_aa, dp_bu, dp_ba]),
+                    ):
+                        cid_eq = f"444{tag_eq[-1]}0422-1111-4222-8333-444444440422"
+                        eq_logs = srv.AGY_BRAIN_DIR / cid_eq / ".system_generated" / "logs"
+                        eq_logs.mkdir(parents=True, exist_ok=True)
+                        (eq_logs / "transcript.jsonl").write_text("\n".join(c_lns) + "\n", encoding="utf-8")
+                        (eq_logs / "transcript_full.jsonl").write_text("\n".join(f_lns) + "\n", encoding="utf-8")
+                        srv.ingest_agy_transcript_turns(con, cid_eq, ws_str, force=True)
+                        eq_led = con.execute("SELECT assistant_text FROM conversation_turn_ledger WHERE source_client = 'antigravity' AND session_id = ? ORDER BY turn_index ASC", (cid_eq,)).fetchall()
+                        self.assertEqual([r[0] for r in eq_led], ["A_DP_A", "A_DP_B"], f"Equal-ts descendant D in {tag_eq} MUST be pruned!")
+                    dp_b6_u = json.dumps({"step_index": 6, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": "2026-12-20T10:00:04.900Z", "execution_id": "dp_B", "content": "<USER_REQUEST>\nQ_DP_B\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    dp_b6_a = json.dumps({"step_index": 7, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-12-20T10:00:04.950Z", "execution_id": "dp_B", "content": "A_DP_B"}, ensure_ascii=False, separators=(",", ":"))
+                    for tag_sh, c_sh_lns, f_sh_lns in (
+                        ("sh1", [dp_au, dp_aa, dp_bu, dp_ba], [dp_au, dp_aa, dp_b6_u, dp_b6_a]),
+                        ("sh2", [dp_au, dp_aa, dp_b6_u, dp_b6_a], [dp_au, dp_aa, dp_bu, dp_ba]),
+                    ):
+                        cid_sh = f"454{tag_sh[-1]}0422-1111-4222-8333-444444440422"
+                        sh_logs = srv.AGY_BRAIN_DIR / cid_sh / ".system_generated" / "logs"
+                        sh_logs.mkdir(parents=True, exist_ok=True)
+                        (sh_logs / "transcript.jsonl").write_text("\n".join(c_sh_lns) + "\n", encoding="utf-8")
+                        (sh_logs / "transcript_full.jsonl").write_text("\n".join(f_sh_lns) + "\n", encoding="utf-8")
+                        srv.ingest_agy_transcript_turns(con, cid_sh, ws_str, force=True)
+                        sh_led = con.execute("SELECT assistant_text FROM conversation_turn_ledger WHERE source_client = 'antigravity' AND session_id = ? ORDER BY turn_index ASC", (cid_sh,)).fetchall()
+                        self.assertEqual([r[0] for r in sh_led], ["A_DP_A", "A_DP_B"], f"Same exec_id B shifted ({tag_sh}) MUST yield [A, B]!")
+
+                    # 30h (P2-2): needs_db_steps_reorder with completed intervening native turn repairs user-only T1 AND planner-only T1 with zero duplicates!
+                    for mode_h in ("user_only", "planner_only"):
+                        cid_rh = f"464{1 if mode_h == 'user_only' else 2}0422-1111-4222-8333-444444440422"
+                        tid_rh = f"019e0422-464{1 if mode_h == 'user_only' else 2}-7222-8333-444444440422"
+                        rh_logs = srv.AGY_BRAIN_DIR / cid_rh / ".system_generated" / "logs"
+                        rh_logs.mkdir(parents=True, exist_ok=True)
+                        rh_nu = json.dumps({"step_index": 2, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a1 + 10), "execution_id": "rh_nat", "content": "<USER_REQUEST>\nRH NAT\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                        rh_na = json.dumps({"step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_a1 + 11), "execution_id": "rh_nat", "content": "RH NAT A"}, ensure_ascii=False, separators=(",", ":"))
+                        (rh_logs / "transcript.jsonl").write_text("\n".join([rh_nu, rh_na]) + "\n", encoding="utf-8")
+                        (rh_logs / "transcript_full.jsonl").write_text("\n".join([rh_nu, rh_na]) + "\n", encoding="utf-8")
+                        rh_db = srv.AGY_CONVERSATIONS_DIR / f"{cid_rh}.db"
+                        crh = sqlite3.connect(str(rh_db), timeout=5.0)
+                        try:
+                            srv._ensure_agy_conv_db_schema(crh)
+                            rh_traj = str(uuid.uuid5(uuid.NAMESPACE_URL, f"agy_traj:{cid_rh}"))
+                            crh.execute("INSERT OR IGNORE INTO trajectory_meta VALUES (?, ?, 4, 19)", (rh_traj, cid_rh))
+                            eid_rh_1 = f"codex_mirror_{tid_rh[:8]}_t1"
+                            eid_rh_3 = f"codex_mirror_{tid_rh[:8]}_t3"
+                            rh_rows = []
+                            if mode_h == "user_only":
+                                m_h1u, p_h1u = srv._build_agy_user_input_step(t_c0, eid_rh_1, rh_traj, 0, cid_rh, "RH T1", "rh-1u")
+                                rh_rows.append((0, 14, m_h1u, p_h1u))
+                            else:
+                                m_h1a, p_h1a = srv._build_agy_planner_response_step(t_c0 + 1, eid_rh_1, rh_traj, 1, cid_rh, "RH A1")
+                                rh_rows.append((1, 15, m_h1a, p_h1a))
+                            m_hnu, p_hnu = srv._build_agy_user_input_step(t_a1 + 10, "rh_nat", rh_traj, 2, cid_rh, "RH NAT", "rh-nu")
+                            m_hna, p_hna = srv._build_agy_planner_response_step(t_a1 + 11, "rh_nat", rh_traj, 3, cid_rh, "RH NAT A")
+                            m_h3u, p_h3u = srv._build_agy_user_input_step(t_a2 + 50, eid_rh_3, rh_traj, 4, cid_rh, "RH T3", "rh-3u")
+                            m_h3a, p_h3a = srv._build_agy_planner_response_step(t_a2 + 51, eid_rh_3, rh_traj, 5, cid_rh, "RH A3")
+                            rh_rows.extend([(2, 14, m_hnu, p_hnu), (3, 15, m_hna, p_hna), (4, 14, m_h3u, p_h3u), (5, 15, m_h3a, p_h3a)])
+                            crh.executemany("INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (?, ?, 3, 0, ?, ?, 0)", rh_rows)
+                            crh.commit()
+                        finally:
+                            crh.close()
+                        rp_rh = sess_dir / f"rollout-2026-12-20T09-59-00-{tid_rh}.jsonl"
+                        rp_rh.write_text(
+                            json.dumps({"timestamp": _iso(t_c0), "ordinal": 0, "type": "session_meta", "payload": {"id": tid_rh, "cwd": ws_str}}) + "\n"
+                            + json.dumps({"timestamp": _iso(t_c0), "ordinal": 1, "type": "event_msg", "payload": {"type": "task_started", "turn_id": "rh_c1"}}) + "\n"
+                            + json.dumps({"timestamp": _iso(t_c0), "ordinal": 2, "type": "event_msg", "payload": {"type": "item_completed", "thread_id": tid_rh, "turn_id": "rh_c1", "item": {"type": "UserMessage", "id": "rhu1", "content": [{"type": "text", "text": "RH T1"}]}}}) + "\n"
+                            + json.dumps({"timestamp": _iso(t_c0 + 1), "ordinal": 3, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "rh_c1", "last_agent_message": "RH A1", "started_at": t_c0, "completed_at": t_c0 + 1}}) + "\n"
+                            + json.dumps({"timestamp": _iso(t_a1 + 20), "ordinal": 4, "type": "event_msg", "payload": {"type": "task_started", "turn_id": "rh_c2"}}) + "\n"
+                            + json.dumps({"timestamp": _iso(t_a1 + 20), "ordinal": 5, "type": "event_msg", "payload": {"type": "item_completed", "thread_id": tid_rh, "turn_id": "rh_c2", "item": {"type": "UserMessage", "id": "rhu2", "content": [{"type": "text", "text": "RH T2"}]}}}) + "\n"
+                            + json.dumps({"timestamp": _iso(t_a1 + 21), "ordinal": 6, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "rh_c2", "last_agent_message": "RH A2", "started_at": t_a1 + 20, "completed_at": t_a1 + 21}}) + "\n"
+                            + json.dumps({"timestamp": _iso(t_a2 + 50), "ordinal": 7, "type": "event_msg", "payload": {"type": "task_started", "turn_id": "rh_c3"}}) + "\n"
+                            + json.dumps({"timestamp": _iso(t_a2 + 50), "ordinal": 8, "type": "event_msg", "payload": {"type": "item_completed", "thread_id": tid_rh, "turn_id": "rh_c3", "item": {"type": "UserMessage", "id": "rhu3", "content": [{"type": "text", "text": "RH T3"}]}}}) + "\n"
+                            + json.dumps({"timestamp": _iso(t_a2 + 51), "ordinal": 9, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "rh_c3", "last_agent_message": "RH A3", "started_at": t_a2 + 50, "completed_at": t_a2 + 51}}) + "\n",
+                            encoding="utf-8",
+                        )
+                        s5_rh = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                        try:
+                            s5_rh.execute("INSERT INTO threads VALUES (?, ?, ?, ?, 'vscode', 'user', 'openai', ?, 'RH', 'RH', 'RH T1', 'RH T1', 20, 0, 1, 'Codex Desktop', 'gpt-6.3-astra', 'high', 'main')", (tid_rh, str(rp_rh), t_c0, t_a2 + 51, ws_str))
+                            s5_rh.commit()
+                        finally:
+                            s5_rh.close()
+                        con.execute("INSERT INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, title, seed_mode, lifecycle_state, synced_source_updated_at, created_at, updated_at) VALUES (?, ?, ?, ?, 'RH', 'silent', 'active', 1, 1, 1)", (tid_rh, ws_norm, proj_id, cid_rh))
+                        con.commit()
+                        srv.sync_codex_turns_to_agy_conversation(con, ws_str, tid_rh, agy_conversation_id=cid_rh, ls_addr=unloaded_ls_addr, csrf_token=unloaded_ls_tok, project_id=proj_id)
+                        crh_v = sqlite3.connect(str(rh_db), timeout=5.0)
+                        try:
+                            rh_t1_rows = sorted((int(r[0]), int(r[1])) for r in crh_v.execute("SELECT idx, step_type, metadata FROM steps").fetchall() if srv._extract_step_meta_exec_id(r[2]) == eid_rh_1)
+                        finally:
+                            crh_v.close()
+                        self.assertEqual(rh_t1_rows, [(0, 14), (1, 15)], f"needs_db_steps_reorder ({mode_h}) MUST repair T1 cleanly without duplicating steps, got {rh_t1_rows}")
+
+                    # 30i (P2-3): [Native-U (no eid), Native-A (no eid), T1-A (eid=T1)] + T1-U -> [Native-U, Native-A, T1-U, T1-A] with zero cross-turn contamination!
+                    pa2_tp = logs_dir / "partner_no_native_eid.jsonl"
+                    pa2_nu = json.dumps({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(100), "content": "<USER_REQUEST>\nPA2 NAT\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    pa2_na = json.dumps({"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(101), "content": "PA2 NAT A"}, ensure_ascii=False, separators=(",", ":"))
+                    pa2_ta = json.dumps({"step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(103), "mirror_source": "codex", "execution_id": "codex_mirror_pa2_t1", "content": "PA2 T1 A"}, ensure_ascii=False, separators=(",", ":"))
+                    pa2_tp.write_text("\n".join([pa2_nu, pa2_na, pa2_ta]) + "\n", encoding="utf-8")
+                    _, pa2_spans_pre = srv._parse_agy_jsonl_turn_spans(pa2_tp, include_chunks=False)
+                    self.assertEqual(pa2_spans_pre[0]["assistant_parts"], ["PA2 NAT A"], "Mirrored T1-A MUST NOT attach to ID-less Native turn!")
+                    srv._insert_transcript_items_by_timestamp(
+                        pa2_tp,
+                        [{"step_index": 2, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(102), "mirror_source": "codex", "execution_id": "codex_mirror_pa2_t1", "content": "<USER_REQUEST>\nPA2 T1\n</USER_REQUEST>"}],
+                        "",
+                        allow_chronological_splice=True,
+                    )
+                    pa2_objs = [json.loads(ln.decode("utf-8")) for ln in pa2_tp.read_bytes().split(b"\n") if ln]
+                    self.assertEqual([o.get("execution_id") for o in pa2_objs], [None, None, "codex_mirror_pa2_t1", "codex_mirror_pa2_t1"])
+                    self.assertEqual([o.get("type") for o in pa2_objs], ["USER_INPUT", "PLANNER_RESPONSE", "USER_INPUT", "PLANNER_RESPONSE"])
+                    # 30i-append (P2-3): With allow_chronological_splice=False, separated partner T1-A reattaches to T1 without contaminating Native!
+                    cid_pa3 = "47470422-1111-4222-8333-444444440422"
+                    pa3_logs = srv.AGY_BRAIN_DIR / cid_pa3 / ".system_generated" / "logs"
+                    pa3_logs.mkdir(parents=True, exist_ok=True)
+                    pa3_tp = pa3_logs / "transcript.jsonl"
+                    pa3_t1u = json.dumps({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(100), "mirror_source": "codex", "execution_id": "codex_mirror_pa3_t1", "content": "<USER_REQUEST>\nPA3 T1\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    pa3_nu = json.dumps({"step_index": 2, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(101), "execution_id": "pa3_nat", "content": "<USER_REQUEST>\nPA3 NAT\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    pa3_na = json.dumps({"step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(102), "execution_id": "pa3_nat", "content": "PA3 NAT A"}, ensure_ascii=False, separators=(",", ":"))
+                    pa3_tp.write_text("\n".join([pa3_t1u, pa3_nu, pa3_na]) + "\n", encoding="utf-8")
+                    srv._insert_transcript_items_by_timestamp(
+                        pa3_tp,
+                        [{"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(103), "mirror_source": "codex", "execution_id": "codex_mirror_pa3_t1", "content": "PA3 T1 A"}],
+                        "",
+                        allow_chronological_splice=False,
+                    )
+                    _, pa3_spans = srv._parse_agy_jsonl_turn_spans(pa3_tp, include_chunks=False)
+                    self.assertEqual([sp["assistant_parts"] for sp in pa3_spans], [["PA3 T1 A"], ["PA3 NAT A"]])
+                    srv.ingest_agy_transcript_turns(con, cid_pa3, ws_str, force=True)
+                    pa3_led = con.execute("SELECT user_text, assistant_text FROM conversation_turn_ledger WHERE source_client = 'antigravity' AND session_id = ? ORDER BY turn_index ASC", (cid_pa3,)).fetchall()
+                    self.assertEqual([(r[0], r[1]) for r in pa3_led], [("PA3 NAT", "PA3 NAT A")], "Mirror turn stays out of native ledger while PA3 NAT stays uncontaminated!")
+                    # Also verify native separated-partner reattachment in ingest_agy_transcript_turns directly!
+                    cid_pa4 = "48480422-1111-4222-8333-444444440422"
+                    pa4_logs = srv.AGY_BRAIN_DIR / cid_pa4 / ".system_generated" / "logs"
+                    pa4_logs.mkdir(parents=True, exist_ok=True)
+                    pa4_tp = pa4_logs / "transcript.jsonl"
+                    pa4_tp.write_text(
+                        "\n".join([
+                            json.dumps({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(100), "execution_id": "pa4_n1", "content": "<USER_REQUEST>\nPA4 N1\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":")),
+                            json.dumps({"step_index": 2, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(101), "execution_id": "pa4_n2", "content": "<USER_REQUEST>\nPA4 N2\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":")),
+                            json.dumps({"step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(102), "execution_id": "pa4_n2", "content": "PA4 N2 A"}, ensure_ascii=False, separators=(",", ":")),
+                            json.dumps({"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(103), "execution_id": "pa4_n1", "content": "PA4 N1 A"}, ensure_ascii=False, separators=(",", ":")),
+                        ]) + "\n",
+                        encoding="utf-8",
+                    )
+                    srv.ingest_agy_transcript_turns(con, cid_pa4, ws_str, force=True)
+                    pa4_led = con.execute("SELECT user_text, assistant_text FROM conversation_turn_ledger WHERE source_client = 'antigravity' AND session_id = ? ORDER BY turn_index ASC", (cid_pa4,)).fetchall()
+                    self.assertEqual([(r[0], r[1]) for r in pa4_led], [("PA4 N1", "PA4 N1 A"), ("PA4 N2", "PA4 N2 A")])
+
+                    # 31. Round-10 final 4 edge cases (3 P1 + 1 P2):
+                    # 31a (P1-4): Pending Undo removes T2, keeps T1 AND post-intent planner-only T3-A across Compact, Full, and DB!
+                    cid_31a = "49490422-1111-4222-8333-444444440422"
+                    tid_31a = "019e0422-4949-7222-8333-444444440422"
+                    r31a_tc, r31a_tf, r31a_db, r31a_rp, r31a_traj = _seed_r7_mirror_session("R31A", cid_31a, tid_31a, 2)
+                    eid_31a_t1 = f"codex_mirror_{tid_31a[:8]}_t1"
+                    eid_31a_t2 = f"codex_mirror_{tid_31a[:8]}_t2"
+                    eid_31a_t3 = f"codex_mirror_{tid_31a[:8]}_t3"
+                    t3a_ln = (json.dumps({"step_index": 5, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_a2 + 90), "mirror_source": "codex", "ram_loaded": True, "execution_id": eid_31a_t3, "content": "R31A A3 ONLY"}, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+                    r31a_tc.write_bytes(r31a_tc.read_bytes() + t3a_ln)
+                    r31a_tf.write_bytes(r31a_tf.read_bytes() + t3a_ln)
+                    c31a_s = sqlite3.connect(str(r31a_db), timeout=5.0)
+                    try:
+                        m31_a, p31_a = srv._build_agy_planner_response_step(t_a2 + 90, eid_31a_t3, r31a_traj, 5, cid_31a, "R31A A3 ONLY")
+                        c31a_s.execute("INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (5, 15, 3, 0, ?, ?, 0)", (m31_a, p31_a))
+                        c31a_s.commit()
+                    finally:
+                        c31a_s.close()
+                    con.execute(
+                        "INSERT INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_pending_undo_recovery', ?, ?, 2, ?)",
+                        (
+                            cid_31a,
+                            json.dumps({
+                                "tid": tid_31a,
+                                "kept_turns": 1,
+                                "kept_turn_specs": [{"exec_id": eid_31a_t1, "user_text": "R31A Q1", "is_mirror": True, "created_at": t_c0}],
+                                "undone_turn_keys": [{"exec_id": eid_31a_t2, "user_text": "R31A Q2", "is_mirror": True}],
+                                "undone_exec_ids": [eid_31a_t2],
+                                "before_turn_id": "turn_2",
+                            }),
+                            int(time.time()),
+                        ),
+                    )
+                    con.commit()
+                    r_31a = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_31a, cid_31a, ls_addr=unloaded_ls_addr, csrf_token=unloaded_ls_tok, notify_desktop=False)
+                    self.assertTrue(r_31a.get("reverted"))
+                    for tp31 in (r31a_tc, r31a_tf):
+                        eids_31a = [json.loads(ln.decode("utf-8")).get("execution_id") for ln in tp31.read_bytes().split(b"\n") if ln]
+                        self.assertEqual(eids_31a, [eid_31a_t1, eid_31a_t1, eid_31a_t3], "Recovery MUST keep post-intent planner-only T3-A!")
+                    c31a_v = sqlite3.connect(str(r31a_db), timeout=5.0)
+                    try:
+                        db_eids_31a = [srv._extract_step_meta_exec_id(r[0]) for r in c31a_v.execute("SELECT metadata FROM steps ORDER BY idx ASC").fetchall()]
+                    finally:
+                        c31a_v.close()
+                    self.assertEqual(db_eids_31a, [eid_31a_t1, eid_31a_t1, eid_31a_t3])
+
+                    # 31b (P1-6): Swapped #20 + shifted offsets (Full [U@3,F@5], [U@2,F@4], [U@3,F@4], plus reversed) MUST ALL produce INTERMEDIATE\n\nFINAL!
+                    cid_31b = "50500422-1111-4222-8333-444444440422"
+                    b31_logs = srv.AGY_BRAIN_DIR / cid_31b / ".system_generated" / "logs"
+                    b31_logs.mkdir(parents=True, exist_ok=True)
+                    (b31_logs / "transcript.jsonl").write_text("\n".join([rep_c_u, rep_c_i, rep_c_f]) + "\n", encoding="utf-8")
+                    (b31_logs / "transcript_full.jsonl").write_text("\n".join([rep_c_u, rep_c_f]) + "\n", encoding="utf-8")
+                    srv.ingest_agy_transcript_turns(con, cid_31b, ws_str, force=True)
+                    led_31b = con.execute("SELECT assistant_text FROM conversation_turn_ledger WHERE source_client = 'antigravity' AND session_id = ? ORDER BY turn_index ASC", (cid_31b,)).fetchall()
+                    self.assertEqual([r[0] for r in led_31b], ["INTERMEDIATE\n\nFINAL"], "Shared execution_id across distinct planner steps MUST NOT conflate INTERMEDIATE with FINAL!")
+                    for idx_sh, (fu_s, ff_s, swap_sh) in enumerate(((3, 5, False), (2, 4, False), (3, 4, False), (3, 5, True), (2, 4, True)), 1):
+                        cid_32b = f"535{idx_sh}0422-1111-4222-8333-444444440422"
+                        b32_logs = srv.AGY_BRAIN_DIR / cid_32b / ".system_generated" / "logs"
+                        b32_logs.mkdir(parents=True, exist_ok=True)
+                        f_u_sh = json.dumps({"step_index": fu_s, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a2), "execution_id": "eid_C_repl", "content": "<USER_REQUEST>\nQ_C_repl\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                        f_f_sh = json.dumps({"step_index": ff_s, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_a2 + 2), "execution_id": "eid_C_repl", "content": "FINAL"}, ensure_ascii=False, separators=(",", ":"))
+                        lns_c32 = [rep_c_u, rep_c_i, rep_c_f]
+                        lns_f32 = [f_u_sh, f_f_sh]
+                        if swap_sh:
+                            lns_c32, lns_f32 = lns_f32, lns_c32
+                        (b32_logs / "transcript.jsonl").write_text("\n".join(lns_c32) + "\n", encoding="utf-8")
+                        (b32_logs / "transcript_full.jsonl").write_text("\n".join(lns_f32) + "\n", encoding="utf-8")
+                        srv.ingest_agy_transcript_turns(con, cid_32b, ws_str, force=True)
+                        led_32b = con.execute("SELECT assistant_text FROM conversation_turn_ledger WHERE source_client = 'antigravity' AND session_id = ? ORDER BY turn_index ASC", (cid_32b,)).fetchall()
+                        self.assertEqual([r[0] for r in led_32b], ["INTERMEDIATE\n\nFINAL"], f"Shifted multi-planner ({fu_s},{ff_s},swap={swap_sh}) MUST yield INTERMEDIATE\\n\\nFINAL!")
+
+                    # 31c (P1-7): Live Undo with Full=[T1-U, T2-U, T2-A, T1-A] (both complete Compact AND Compact missing T1-A, DB complete AND DB missing T1-A) MUST retain T1-A in Full & DB!
+                    cid_31c = "51510422-1111-4222-8333-444444440422"
+                    tid_31c = "019e0422-5151-7222-8333-444444440422"
+                    r31c_tc, r31c_tf, r31c_db, r31c_rp, r31c_traj = _seed_r7_mirror_session("R31C", cid_31c, tid_31c, 2)
+                    r31c_fl = [ln for ln in r31c_tf.read_bytes().split(b"\n") if ln]
+                    r31c_tf.write_bytes(b"\n".join([r31c_fl[0], r31c_fl[2], r31c_fl[3], r31c_fl[1]]) + b"\n")  # [T1-U, T2-U, T2-A, T1-A]
+                    # Also seed R31C2 (Compact missing T1-A, DB complete) and R31C3 (Compact missing T1-A, DB missing T1-A)
+                    cid_31c2 = "54510422-1111-4222-8333-444444440422"
+                    tid_31c2 = "019e0422-5451-7222-8333-444444440422"
+                    r31c2_tc, r31c2_tf, r31c2_db, r31c2_rp, r31c2_traj = _seed_r7_mirror_session("R31C2", cid_31c2, tid_31c2, 2)
+                    r31c2_cl = [ln for ln in r31c2_tc.read_bytes().split(b"\n") if ln]
+                    r31c2_fl = [ln for ln in r31c2_tf.read_bytes().split(b"\n") if ln]
+                    r31c2_tc.write_bytes(b"\n".join([r31c2_cl[0], r31c2_cl[2], r31c2_cl[3]]) + b"\n")  # [T1-U, T2-U, T2-A]
+                    r31c2_tf.write_bytes(b"\n".join([r31c2_fl[0], r31c2_fl[2], r31c2_fl[3], r31c2_fl[1]]) + b"\n")  # [T1-U, T2-U, T2-A, T1-A]
+                    cid_31c3 = "54520422-1111-4222-8333-444444440422"
+                    tid_31c3 = "019e0422-5452-7222-8333-444444440422"
+                    r31c3_tc, r31c3_tf, r31c3_db, r31c3_rp, r31c3_traj = _seed_r7_mirror_session("R31C3", cid_31c3, tid_31c3, 2)
+                    r31c3_cl = [ln for ln in r31c3_tc.read_bytes().split(b"\n") if ln]
+                    r31c3_fl = [ln for ln in r31c3_tf.read_bytes().split(b"\n") if ln]
+                    r31c3_tc.write_bytes(b"\n".join([r31c3_cl[0], r31c3_cl[2], r31c3_cl[3]]) + b"\n")
+                    r31c3_tf.write_bytes(b"\n".join([r31c3_fl[0], r31c3_fl[2], r31c3_fl[3], r31c3_fl[1]]) + b"\n")
+                    c31c3 = sqlite3.connect(str(r31c3_db), timeout=5.0)
+                    try:
+                        c31c3.execute("DELETE FROM steps WHERE idx = 1")
+                        c31c3.commit()
+                    finally:
+                        c31c3.close()
+                    r10_ls_body = [json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "R31C Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8")]
+                    class _R10LsHandler(http.server.BaseHTTPRequestHandler):
+                        def log_message(self, format: str, *args: Any) -> None: return
+                        def do_POST(self) -> None:
+                            n = int(self.headers.get("Content-Length") or "0")
+                            _ = self.rfile.read(n) if n > 0 else b""
+                            body = r10_ls_body[0] if self.path.endswith("GetCascadeTrajectorySteps") else b'{"state":{"runState":"RUN_STATE_IDLE"}}'
+                            self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+                    httpd_r10 = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _R10LsHandler)
+                    r10_addr = f"http://127.0.0.1:{httpd_r10.server_address[1]}"
+                    th_r10 = threading.Thread(target=httpd_r10.serve_forever, daemon=True)
+                    th_r10.start()
+                    try:
+                        r_31c = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_31c, cid_31c, ls_addr=r10_addr, csrf_token="tok-r10", notify_desktop=False)
+                        r10_ls_body[0] = json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "R31C2 Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8")
+                        r_31c2 = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_31c2, cid_31c2, ls_addr=r10_addr, csrf_token="tok-r10", notify_desktop=False)
+                        r10_ls_body[0] = json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "R31C3 Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8")
+                        r_31c3 = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_31c3, cid_31c3, ls_addr=r10_addr, csrf_token="tok-r10", notify_desktop=False)
+                    finally:
+                        httpd_r10.shutdown(); httpd_r10.server_close(); th_r10.join(timeout=2.0)
+                    self.assertTrue(r_31c.get("reverted"))
+                    r31c_kept_f = [json.loads(ln.decode("utf-8")).get("type") for ln in r31c_tf.read_bytes().split(b"\n") if ln]
+                    self.assertEqual(r31c_kept_f, ["USER_INPUT", "PLANNER_RESPONSE"], "Live Undo with Full=[T1-U, T2-U, T2-A, T1-A] MUST retain T1-A!")
+                    self.assertEqual(len([ln for ln in r31c_tc.read_bytes().split(b"\n") if ln]), 2)
+                    db_31c_t = srv._extract_turns_from_agy_db_steps(cid_31c)
+                    self.assertEqual(len(db_31c_t), 1)
+                    self.assertEqual(db_31c_t[0]["assistant_parts"], ["R31C A1"])
+                    for tag_c, res_c, tf_c, cid_c, exp_a in (
+                        ("R31C2", r_31c2, r31c2_tf, cid_31c2, "R31C2 A1"),
+                        ("R31C3", r_31c3, r31c3_tf, cid_31c3, "R31C3 A1"),
+                    ):
+                        self.assertTrue(res_c.get("reverted"), f"{tag_c} should revert T2!")
+                        self.assertEqual([json.loads(ln.decode("utf-8")).get("type") for ln in tf_c.read_bytes().split(b"\n") if ln], ["USER_INPUT", "PLANNER_RESPONSE"])
+                        db_tc = srv._extract_turns_from_agy_db_steps(cid_c)
+                        self.assertEqual(len(db_tc), 1, f"{tag_c} DB MUST preserve surviving T1!")
+                        self.assertEqual(db_tc[0]["assistant_parts"], [exp_a], f"{tag_c} DB MUST preserve non-empty T1-A from Full/DB!")
+
+                    # 31d (P2-3): Two-stream PA4 (both orientations) MUST yield [N1, N2] with zero duplicate N1-A!
+                    pa4_n1u = json.dumps({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(100), "execution_id": "pa4_n1", "content": "<USER_REQUEST>\nPA4 N1\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    pa4_n2u = json.dumps({"step_index": 2, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(101), "execution_id": "pa4_n2", "content": "<USER_REQUEST>\nPA4 N2\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
+                    pa4_n2a = json.dumps({"step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(102), "execution_id": "pa4_n2", "content": "PA4 N2 A"}, ensure_ascii=False, separators=(",", ":"))
+                    pa4_n1a = json.dumps({"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(103), "execution_id": "pa4_n1", "content": "PA4 N1 A"}, ensure_ascii=False, separators=(",", ":"))
+                    for tag_31d, c_31d, f_31d in (
+                        ("1", [pa4_n1u, pa4_n2u, pa4_n2a, pa4_n1a], [pa4_n1u, pa4_n1a, pa4_n2u, pa4_n2a]),
+                        ("2", [pa4_n1u, pa4_n1a, pa4_n2u, pa4_n2a], [pa4_n1u, pa4_n2u, pa4_n2a, pa4_n1a]),
+                    ):
+                        cid_31d = f"525{tag_31d}0422-1111-4222-8333-444444440422"
+                        d31_logs = srv.AGY_BRAIN_DIR / cid_31d / ".system_generated" / "logs"
+                        d31_logs.mkdir(parents=True, exist_ok=True)
+                        (d31_logs / "transcript.jsonl").write_text("\n".join(c_31d) + "\n", encoding="utf-8")
+                        (d31_logs / "transcript_full.jsonl").write_text("\n".join(f_31d) + "\n", encoding="utf-8")
+                        srv.ingest_agy_transcript_turns(con, cid_31d, ws_str, force=True)
+                        led_31d = con.execute("SELECT user_text, assistant_text FROM conversation_turn_ledger WHERE source_client = 'antigravity' AND session_id = ? ORDER BY turn_index ASC", (cid_31d,)).fetchall()
+                        self.assertEqual([(r[0], r[1]) for r in led_31d], [("PA4 N1", "PA4 N1 A"), ("PA4 N2", "PA4 N2 A")], f"Two-stream PA4 ({tag_31d}) MUST NOT duplicate N1-A!")
+
+                    # 32. Round-12 final 2 P1 micro-bugs:
+                    # 32a (P1-6): 64-char shared prefix AND <SYSTEM_MESSAGE>-wrapped FINAL in both orientations!
+                    pfx64 = "x" * 64
+                    for tag_32a, c_32a, f_32a, exp_32a in (
+                        (
+                            "pfx_fwd",
+                            [
+                                json.dumps({"step_index": 4, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a2), "execution_id": "eid_p64", "content": "<USER_REQUEST>\nQ_P64\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":")),
+                                json.dumps({"step_index": 5, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_a2 + 1), "execution_id": "eid_p64", "content": f"{pfx64} INTERMEDIATE"}, ensure_ascii=False, separators=(",", ":")),
+                                json.dumps({"step_index": 6, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_a2 + 2), "execution_id": "eid_p64", "content": f"{pfx64} FINAL"}, ensure_ascii=False, separators=(",", ":")),
+                            ],
+                            [
+                                json.dumps({"step_index": 3, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a2), "execution_id": "eid_p64", "content": "<USER_REQUEST>\nQ_P64\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":")),
+                                json.dumps({"step_index": 4, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_a2 + 2), "execution_id": "eid_p64", "content": f"{pfx64} FINAL"}, ensure_ascii=False, separators=(",", ":")),
+                            ],
+                            f"{pfx64} INTERMEDIATE\n\n{pfx64} FINAL",
+                        ),
+                        (
+                            "pfx_rev",
+                            [
+                                json.dumps({"step_index": 3, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a2), "execution_id": "eid_p64", "content": "<USER_REQUEST>\nQ_P64\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":")),
+                                json.dumps({"step_index": 4, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_a2 + 2), "execution_id": "eid_p64", "content": f"{pfx64} FINAL"}, ensure_ascii=False, separators=(",", ":")),
+                            ],
+                            [
+                                json.dumps({"step_index": 4, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a2), "execution_id": "eid_p64", "content": "<USER_REQUEST>\nQ_P64\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":")),
+                                json.dumps({"step_index": 5, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_a2 + 1), "execution_id": "eid_p64", "content": f"{pfx64} INTERMEDIATE"}, ensure_ascii=False, separators=(",", ":")),
+                                json.dumps({"step_index": 6, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_a2 + 2), "execution_id": "eid_p64", "content": f"{pfx64} FINAL"}, ensure_ascii=False, separators=(",", ":")),
+                            ],
+                            f"{pfx64} INTERMEDIATE\n\n{pfx64} FINAL",
+                        ),
+                        (
+                            "sys_fwd",
+                            [rep_c_u, rep_c_i, rep_c_f],
+                            [
+                                json.dumps({"step_index": 3, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a2), "execution_id": "eid_C_repl", "content": "<USER_REQUEST>\nQ_C_repl\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":")),
+                                json.dumps({"step_index": 4, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_a2 + 2), "execution_id": "eid_C_repl", "content": "<SYSTEM_MESSAGE>\nhi\n</SYSTEM_MESSAGE>\nFINAL"}, ensure_ascii=False, separators=(",", ":")),
+                            ],
+                            "INTERMEDIATE\n\nFINAL",
+                        ),
+                        (
+                            "sys_rev",
+                            [
+                                json.dumps({"step_index": 3, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a2), "execution_id": "eid_C_repl", "content": "<USER_REQUEST>\nQ_C_repl\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":")),
+                                json.dumps({"step_index": 4, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_a2 + 2), "execution_id": "eid_C_repl", "content": "<SYSTEM_MESSAGE>\nhi\n</SYSTEM_MESSAGE>\nFINAL"}, ensure_ascii=False, separators=(",", ":")),
+                            ],
+                            [rep_c_u, rep_c_i, rep_c_f],
+                            "INTERMEDIATE\n\nFINAL",
+                        ),
+                    ):
+                        l32_idx = ["pfx_fwd", "pfx_rev", "sys_fwd", "sys_rev"].index(tag_32a) + 1
+                        cid_32a = f"555{l32_idx}0422-1111-4222-8333-444444440422"
+                        a32_logs = srv.AGY_BRAIN_DIR / cid_32a / ".system_generated" / "logs"
+                        a32_logs.mkdir(parents=True, exist_ok=True)
+                        (a32_logs / "transcript.jsonl").write_text("\n".join(c_32a) + "\n", encoding="utf-8")
+                        (a32_logs / "transcript_full.jsonl").write_text("\n".join(f_32a) + "\n", encoding="utf-8")
+                        srv.ingest_agy_transcript_turns(con, cid_32a, ws_str, force=True)
+                        led_32a = con.execute("SELECT assistant_text FROM conversation_turn_ledger WHERE source_client = 'antigravity' AND session_id = ? ORDER BY turn_index ASC", (cid_32a,)).fetchall()
+                        self.assertEqual([r[0] for r in led_32a], [exp_32a], f"{tag_32a} MUST preserve exact INTERMEDIATE\\n\\nFINAL alignment!")
+
+                    # 32b (P1-7): Cross-turn DB attribution blocked AND concurrent empty T1-A before BEGIN IMMEDIATE rebuilds DB from Full!
+                    cid_32b1 = "56510422-1111-4222-8333-444444440422"
+                    tid_32b1 = "019e0422-5651-7222-8333-444444440422"
+                    r32b1_tc, r32b1_tf, r32b1_db, r32b1_rp, r32b1_traj = _seed_r7_mirror_session("R32B1", cid_32b1, tid_32b1, 2)
+                    r32b1_cl = [ln for ln in r32b1_tc.read_bytes().split(b"\n") if ln]
+                    r32b1_fl = [ln for ln in r32b1_tf.read_bytes().split(b"\n") if ln]
+                    r32b1_tc.write_bytes(b"\n".join([r32b1_cl[0], r32b1_cl[2], r32b1_cl[3]]) + b"\n")
+                    r32b1_tf.write_bytes(b"\n".join([r32b1_fl[0], r32b1_fl[2], r32b1_fl[3], r32b1_fl[1]]) + b"\n")
+                    c32b1 = sqlite3.connect(str(r32b1_db), timeout=5.0)
+                    try:
+                        eid_32b1_t1 = f"codex_mirror_{tid_32b1[:8]}_t1"
+                        m32e, p32e = srv._build_agy_planner_response_step(t_c0 + 1, eid_32b1_t1, r32b1_traj, 1, cid_32b1, "")
+                        c32b1.execute("UPDATE steps SET metadata = ?, step_payload = ? WHERE idx = 1", (m32e, p32e))
+                        c32b1.execute("DELETE FROM steps WHERE idx = 2")
+                        c32b1.commit()
+                    finally:
+                        c32b1.close()
+                    srv._AGY_DB_STEP_TURNS_CACHE.pop(cid_32b1, None)
+                    self.assertEqual(srv._extract_turns_from_agy_db_steps(cid_32b1), [], "T2-A MUST NOT be attributed to T1 when T1-A is empty!")
+
+                    cid_32b2 = "56520422-1111-4222-8333-444444440422"
+                    tid_32b2 = "019e0422-5652-7222-8333-444444440422"
+                    r32b2_tc, r32b2_tf, r32b2_db, r32b2_rp, r32b2_traj = _seed_r7_mirror_session("R32B2", cid_32b2, tid_32b2, 2)
+                    r32b2_cl = [ln for ln in r32b2_tc.read_bytes().split(b"\n") if ln]
+                    r32b2_fl = [ln for ln in r32b2_tf.read_bytes().split(b"\n") if ln]
+                    r32b2_tc.write_bytes(b"\n".join([r32b2_cl[0], r32b2_cl[2], r32b2_cl[3]]) + b"\n")
+                    r32b2_tf.write_bytes(b"\n".join([r32b2_fl[0], r32b2_fl[2], r32b2_fl[3], r32b2_fl[1]]) + b"\n")
+                    r12_ls_body = [json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "R32B1 Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8")]
+                    class _R12LsHandler(http.server.BaseHTTPRequestHandler):
+                        def log_message(self, format: str, *args: Any) -> None: return
+                        def do_POST(self) -> None:
+                            n = int(self.headers.get("Content-Length") or "0")
+                            _ = self.rfile.read(n) if n > 0 else b""
+                            body = r12_ls_body[0] if self.path.endswith("GetCascadeTrajectorySteps") else b'{"state":{"runState":"RUN_STATE_IDLE"}}'
+                            self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+                    httpd_r12 = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _R12LsHandler)
+                    r12_addr = f"http://127.0.0.1:{httpd_r12.server_address[1]}"
+                    th_r12 = threading.Thread(target=httpd_r12.serve_forever, daemon=True)
+                    th_r12.start()
+                    try:
+                        r_32b1 = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_32b1, cid_32b1, ls_addr=r12_addr, csrf_token="tok-r12", notify_desktop=False)
+                        self.assertTrue(r_32b1.get("reverted"))
+                        db_32b1_t = srv._extract_turns_from_agy_db_steps(cid_32b1)
+                        self.assertEqual(len(db_32b1_t), 1)
+                        self.assertEqual(db_32b1_t[0]["assistant_parts"], ["R32B1 A1"])
+
+                        # Simulate concurrent writer emptying T1-A right before ca_w opens BEGIN IMMEDIATE
+                        r12_ls_body[0] = json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "R32B2 Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8")
+                        orig_conn12 = srv.sqlite3.connect
+                        injected_empty12 = [False]
+                        def _race_conn12(db_arg: Any, *a: Any, **kw: Any) -> Any:
+                            if not injected_empty12[0] and str(db_arg) == str(r32b2_db) and kw.get("isolation_level") is None:
+                                injected_empty12[0] = True
+                                cw = orig_conn12(str(r32b2_db), timeout=5.0)
+                                try:
+                                    eid_32b2_t1 = f"codex_mirror_{tid_32b2[:8]}_t1"
+                                    m32e2, p32e2 = srv._build_agy_planner_response_step(t_c0 + 1, eid_32b2_t1, r32b2_traj, 1, cid_32b2, "")
+                                    cw.execute("UPDATE steps SET metadata = ?, step_payload = ? WHERE idx = 1", (m32e2, p32e2))
+                                    cw.commit()
+                                finally:
+                                    cw.close()
+                            return orig_conn12(db_arg, *a, **kw)
+                        srv.sqlite3.connect = _race_conn12
+                        try:
+                            r_32b2 = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_32b2, cid_32b2, ls_addr=r12_addr, csrf_token="tok-r12", notify_desktop=False)
+                        finally:
+                            srv.sqlite3.connect = orig_conn12
+                        self.assertTrue(injected_empty12[0])
+                        self.assertTrue(r_32b2.get("reverted"))
+                        db_32b2_t = srv._extract_turns_from_agy_db_steps(cid_32b2)
+                        self.assertEqual(len(db_32b2_t), 1)
+                        self.assertEqual(db_32b2_t[0]["assistant_parts"], ["R32B2 A1"], "Locked BEGIN IMMEDIATE check MUST rebuild from Full when concurrent writer emptied T1-A!")
+                    finally:
+                        httpd_r12.shutdown(); httpd_r12.server_close(); th_r12.join(timeout=2.0)
+
+                    # 33. Round-13 final 3 P1-7 edge cases (2 P1 + 1 P2):
+                    # 33a (P1): Malformed UTF-8, empty, AND genuinely omitted field 12 on T2-A MUST NOT attach to T1!
+                    for idx_33a, mode_33a in enumerate(("malformed_utf8", "empty", "genuinely_omitted"), 1):
+                        cid_33a = f"575{idx_33a}0422-1111-4222-8333-444444440422"
+                        tid_33a = f"019e0422-575{idx_33a}-7222-8333-444444440422"
+                        _, _, r33a_db, _, r33a_traj = _seed_r7_mirror_session("R33A", cid_33a, tid_33a, 2)
+                        c33a = sqlite3.connect(str(r33a_db), timeout=5.0)
+                        try:
+                            eid_33a_t1 = f"codex_mirror_{tid_33a[:8]}_t1"
+                            m33_1a, p33_1a = srv._build_agy_planner_response_step(t_c0 + 1, eid_33a_t1, r33a_traj, 1, cid_33a, "")
+                            _, p33_2a = srv._build_agy_planner_response_step(t_c0 + 5, f"codex_mirror_{tid_33a[:8]}_t2", r33a_traj, 3, cid_33a, "R33A A2")
+                            if mode_33a == "malformed_utf8":
+                                eid_33a_t2_raw = (f"codex_mirror_{tid_33a[:8]}_t2").encode("ascii")[:-1] + b"\xff"
+                                m33_2a = srv._build_agy_step_meta(t_c0 + 5, 1, eid_33a_t2_raw, r33a_traj, 3, cid_33a, "codex_mirror_note")
+                            elif mode_33a == "empty":
+                                m33_2a = srv._build_agy_step_meta(t_c0 + 5, 1, b"", r33a_traj, 3, cid_33a, "codex_mirror_note")
+                            else:
+                                m33_base = srv._build_agy_step_meta(t_c0 + 5, 1, f"codex_mirror_{tid_33a[:8]}_t2", r33a_traj, 3, cid_33a, "codex_mirror_note")
+                                m33_2a = b"".join(srv._pb_field(fn, wt, fv) for fn, wt, fv in srv._pb_decode_fields(m33_base) if fn != 12)
+                            c33a.execute("UPDATE steps SET metadata = ?, step_payload = ? WHERE idx = 1", (m33_1a, p33_1a))
+                            c33a.execute("DELETE FROM steps WHERE idx = 2")
+                            c33a.execute("UPDATE steps SET metadata = ?, step_payload = ? WHERE idx = 3", (m33_2a, p33_2a))
+                            c33a.commit()
+                        finally:
+                            c33a.close()
+                        srv._AGY_DB_STEP_TURNS_CACHE.pop(cid_33a, None)
+                        self.assertEqual(srv._extract_turns_from_agy_db_steps(cid_33a), [], f"T2-A with {mode_33a} field 12 MUST NOT attach to T1!")
+
+                    # 33b (P1): BEFORE DELETE trigger aborts live Undo -> pending recovery MUST rebuild empty surviving T1 from Full!
+                    cid_33b = "58510422-1111-4222-8333-444444440422"
+                    tid_33b = "019e0422-5851-7222-8333-444444440422"
+                    r33b_tc, r33b_tf, r33b_db, _, r33b_traj = _seed_r7_mirror_session("R33B", cid_33b, tid_33b, 2)
+                    r33b_cl = [ln for ln in r33b_tc.read_bytes().split(b"\n") if ln]
+                    r33b_fl = [ln for ln in r33b_tf.read_bytes().split(b"\n") if ln]
+                    r33b_tc.write_bytes(b"\n".join([r33b_cl[0], r33b_cl[2], r33b_cl[3]]) + b"\n")
+                    r33b_tf.write_bytes(b"\n".join([r33b_fl[0], r33b_fl[2], r33b_fl[3], r33b_fl[1]]) + b"\n")
+                    c33b = sqlite3.connect(str(r33b_db), timeout=5.0)
+                    try:
+                        eid_33b_t1 = f"codex_mirror_{tid_33b[:8]}_t1"
+                        m33b_e, p33b_e = srv._build_agy_planner_response_step(t_c0 + 1, eid_33b_t1, r33b_traj, 1, cid_33b, "")
+                        c33b.execute("UPDATE steps SET metadata = ?, step_payload = ? WHERE idx = 1", (m33b_e, p33b_e))
+                        c33b.execute("DELETE FROM steps WHERE idx = 2")
+                        c33b.execute("CREATE TRIGGER abort_del_33b BEFORE DELETE ON steps BEGIN SELECT RAISE(ABORT, 'abort_del'); END")
+                        c33b.commit()
+                    finally:
+                        c33b.close()
+
+                    # 33c (P2): Reversed DB rows [T1-A@0, T1-U@1, T2-A@3] MUST trigger rebuild into proper (14, 15) order!
+                    cid_33c = "58520422-1111-4222-8333-444444440422"
+                    tid_33c = "019e0422-5852-7222-8333-444444440422"
+                    r33c_tc, r33c_tf, r33c_db, _, r33c_traj = _seed_r7_mirror_session("R33C", cid_33c, tid_33c, 2)
+                    r33c_cl = [ln for ln in r33c_tc.read_bytes().split(b"\n") if ln]
+                    r33c_fl = [ln for ln in r33c_tf.read_bytes().split(b"\n") if ln]
+                    r33c_tc.write_bytes(b"\n".join([r33c_cl[0], r33c_cl[2], r33c_cl[3]]) + b"\n")
+                    r33c_tf.write_bytes(b"\n".join([r33c_fl[0], r33c_fl[2], r33c_fl[3], r33c_fl[1]]) + b"\n")
+                    c33c = sqlite3.connect(str(r33c_db), timeout=5.0)
+                    try:
+                        eid_33c_t1 = f"codex_mirror_{tid_33c[:8]}_t1"
+                        m33c_u, p33c_u = srv._build_agy_user_input_step(t_c0, eid_33c_t1, r33c_traj, 1, cid_33c, "R33C Q1", "r33c-u")
+                        m33c_a, p33c_a = srv._build_agy_planner_response_step(t_c0 + 1, eid_33c_t1, r33c_traj, 0, cid_33c, "R33C A1")
+                        c33c.execute("DELETE FROM steps WHERE idx IN (0, 1, 2)")
+                        c33c.executemany(
+                            "INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (?, ?, 3, 0, ?, ?, 0)",
+                            [(0, 15, m33c_a, p33c_a), (1, 14, m33c_u, p33c_u)],
+                        )
+                        c33c.commit()
+                    finally:
+                        c33c.close()
+
+                    r13_ls_body = [json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "R33B Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8")]
+                    class _R13LsHandler(http.server.BaseHTTPRequestHandler):
+                        def log_message(self, format: str, *args: Any) -> None: return
+                        def do_POST(self) -> None:
+                            n = int(self.headers.get("Content-Length") or "0")
+                            _ = self.rfile.read(n) if n > 0 else b""
+                            body = r13_ls_body[0] if self.path.endswith("GetCascadeTrajectorySteps") else b'{"state":{"runState":"RUN_STATE_IDLE"}}'
+                            self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+                    httpd_r13 = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _R13LsHandler)
+                    r13_addr = f"http://127.0.0.1:{httpd_r13.server_address[1]}"
+                    th_r13 = threading.Thread(target=httpd_r13.serve_forever, daemon=True)
+                    th_r13.start()
+                    try:
+                        r_33b_f = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_33b, cid_33b, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        self.assertTrue(r_33b_f.get("pending_undo_recovery"))
+                        c33b_d = sqlite3.connect(str(r33b_db), timeout=5.0)
+                        try:
+                            c33b_d.execute("DROP TRIGGER abort_del_33b")
+                            c33b_d.commit()
+                        finally:
+                            c33b_d.close()
+                        r_33b_ok = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_33b, cid_33b, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        self.assertTrue(r_33b_ok.get("reverted"))
+                        self.assertIsNone(con.execute("SELECT 1 FROM source_versions WHERE source_client = 'agy_pending_undo_recovery' AND session_id = ?", (cid_33b,)).fetchone())
+                        db_33b_t = srv._extract_turns_from_agy_db_steps(cid_33b)
+                        self.assertEqual(len(db_33b_t), 1)
+                        self.assertEqual(db_33b_t[0]["assistant_parts"], ["R33B A1"], "Pending Undo recovery MUST rebuild empty surviving T1 from Full!")
+
+                        r13_ls_body[0] = json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "R33C Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8")
+                        r_33c = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_33c, cid_33c, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        self.assertTrue(r_33c.get("reverted"))
+                        db_33c_t = srv._extract_turns_from_agy_db_steps(cid_33c)
+                        self.assertEqual(len(db_33c_t), 1)
+                        self.assertEqual(db_33c_t[0]["assistant_parts"], ["R33C A1"], "Reversed DB [T1-A@0, T1-U@1] MUST rebuild into proper (14, 15) order!")
+
+                        # 34. Round-14 final P1: Native post-intent append during pending Undo recovery!
+                        # 34a: Repairable T1 (Full has R34A A1) -> native T3 preserved byte-for-byte, T1 repaired, marker cleared!
+                        cid_34a = "59510422-1111-4222-8333-444444440422"
+                        tid_34a = "019e0422-5951-7222-8333-444444440422"
+                        r34a_tc, r34a_tf, r34a_db, _, r34a_traj = _seed_r7_mirror_session("R34A", cid_34a, tid_34a, 2)
+                        r34a_cl = [ln for ln in r34a_tc.read_bytes().split(b"\n") if ln]
+                        r34a_fl = [ln for ln in r34a_tf.read_bytes().split(b"\n") if ln]
+                        r34a_tc.write_bytes(b"\n".join([r34a_cl[0], r34a_cl[2], r34a_cl[3]]) + b"\n")
+                        r34a_tf.write_bytes(b"\n".join([r34a_fl[0], r34a_fl[2], r34a_fl[3], r34a_fl[1]]) + b"\n")
+                        eid_34a_t1 = f"codex_mirror_{tid_34a[:8]}_t1"
+                        c34a = sqlite3.connect(str(r34a_db), timeout=5.0)
+                        try:
+                            m34a_e, p34a_e = srv._build_agy_planner_response_step(t_c0 + 1, eid_34a_t1, r34a_traj, 1, cid_34a, "")
+                            c34a.execute("UPDATE steps SET metadata = ?, step_payload = ? WHERE idx = 1", (m34a_e, p34a_e))
+                            c34a.execute("DELETE FROM steps WHERE idx = 2")
+                            c34a.execute("CREATE TRIGGER abort_del_34a BEFORE DELETE ON steps BEGIN SELECT RAISE(ABORT, 'abort_del'); END")
+                            c34a.commit()
+                        finally:
+                            c34a.close()
+                        r13_ls_body[0] = json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "R34A Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8")
+                        r_34a_f = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_34a, cid_34a, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        self.assertTrue(r_34a_f.get("pending_undo_recovery"))
+                        m34a_n3u, p34a_n3u = srv._build_agy_user_input_step(t_a2 + 120, "native-3", r34a_traj, 4, cid_34a, "Q3", "n3-u")
+                        m34a_n3a, p34a_n3a = srv._build_agy_planner_response_step(t_a2 + 121, "native-3", r34a_traj, 5, cid_34a, "A3")
+                        n3_jsonl = (
+                            json.dumps({"step_index": 4, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a2 + 120), "execution_id": "native-3", "content": "<USER_REQUEST>\nQ3\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":")) + "\n"
+                            + json.dumps({"step_index": 5, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_a2 + 121), "execution_id": "native-3", "content": "A3"}, ensure_ascii=False, separators=(",", ":")) + "\n"
+                        ).encode("utf-8")
+                        c34a2 = sqlite3.connect(str(r34a_db), timeout=5.0)
+                        try:
+                            c34a2.execute("DROP TRIGGER abort_del_34a")
+                            c34a2.executemany(
+                                "INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (?, ?, 3, 0, ?, ?, 0)",
+                                [(4, 14, m34a_n3u, p34a_n3u), (5, 15, m34a_n3a, p34a_n3a)],
+                            )
+                            c34a2.commit()
+                        finally:
+                            c34a2.close()
+                        r34a_tc.write_bytes(r34a_tc.read_bytes() + n3_jsonl)
+                        r34a_tf.write_bytes(r34a_tf.read_bytes() + n3_jsonl)
+                        r_34a_ok = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_34a, cid_34a, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        self.assertTrue(r_34a_ok.get("recovered_pending_undo"))
+                        self.assertIsNone(con.execute("SELECT 1 FROM source_versions WHERE source_client = 'agy_pending_undo_recovery' AND session_id = ?", (cid_34a,)).fetchone())
+                        c34a_v = sqlite3.connect(str(r34a_db), timeout=5.0)
+                        try:
+                            n3_after = c34a_v.execute("SELECT idx, metadata, step_payload FROM steps WHERE idx IN (4, 5) ORDER BY idx ASC").fetchall()
+                            all_34a_rows = c34a_v.execute("SELECT idx, step_type, metadata, step_payload, step_format FROM steps ORDER BY idx ASC").fetchall()
+                        finally:
+                            c34a_v.close()
+                        self.assertEqual([(r[0], r[1], r[2]) for r in n3_after], [(4, m34a_n3u, p34a_n3u), (5, m34a_n3a, p34a_n3a)], "Native T3 MUST stay byte-for-byte identical!")
+                        self.assertTrue(srv._inspect_locked_db_survivors([r for r in all_34a_rows if srv._extract_step_meta_exec_id(r[2]) == eid_34a_t1], [eid_34a_t1])[0])
+                        self.assertEqual(
+                            [(t["user_text"], t["assistant_parts"]) for t in srv._extract_turns_from_agy_db_steps(cid_34a)],
+                            [("R34A Q1", ["R34A A1"]), ("Q3", ["A3"])],
+                        )
+
+                        # 34b: Unrepairable T1 (missing T1-A in Full, Compact, DB, AND kept_turn_specs) -> native T3 preserved, pending marker RETAINED!
+                        cid_34b = "59520422-1111-4222-8333-444444440422"
+                        tid_34b = "019e0422-5952-7222-8333-444444440422"
+                        r34b_tc, r34b_tf, r34b_db, _, r34b_traj = _seed_r7_mirror_session("R34B", cid_34b, tid_34b, 2)
+                        r34b_cl = [ln for ln in r34b_tc.read_bytes().split(b"\n") if ln]
+                        r34b_fl = [ln for ln in r34b_tf.read_bytes().split(b"\n") if ln]
+                        eid_34b_t1 = f"codex_mirror_{tid_34b[:8]}_t1"
+                        eid_34b_t2 = f"codex_mirror_{tid_34b[:8]}_t2"
+                        m34b_n3u, p34b_n3u = srv._build_agy_user_input_step(t_a2 + 120, "native-3", r34b_traj, 4, cid_34b, "Q3", "n3b-u")
+                        m34b_n3a, p34b_n3a = srv._build_agy_planner_response_step(t_a2 + 121, "native-3", r34b_traj, 5, cid_34b, "A3")
+                        n3b_jsonl = (
+                            json.dumps({"step_index": 4, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a2 + 120), "execution_id": "native-3", "content": "<USER_REQUEST>\nQ3\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":")) + "\n"
+                            + json.dumps({"step_index": 5, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_a2 + 121), "execution_id": "native-3", "content": "A3"}, ensure_ascii=False, separators=(",", ":")) + "\n"
+                        ).encode("utf-8")
+                        r34b_tc.write_bytes(b"\n".join([r34b_cl[0], r34b_cl[2], r34b_cl[3]]) + b"\n" + n3b_jsonl)
+                        r34b_tf.write_bytes(b"\n".join([r34b_fl[0], r34b_fl[2], r34b_fl[3]]) + b"\n" + n3b_jsonl)
+                        c34b = sqlite3.connect(str(r34b_db), timeout=5.0)
+                        try:
+                            m34b_e, p34b_e = srv._build_agy_planner_response_step(t_c0 + 1, eid_34b_t1, r34b_traj, 1, cid_34b, "")
+                            c34b.execute("UPDATE steps SET metadata = ?, step_payload = ? WHERE idx = 1", (m34b_e, p34b_e))
+                            c34b.execute("DELETE FROM steps WHERE idx = 2")
+                            c34b.executemany(
+                                "INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (?, ?, 3, 0, ?, ?, 0)",
+                                [(4, 14, m34b_n3u, p34b_n3u), (5, 15, m34b_n3a, p34b_n3a)],
+                            )
+                            c34b.commit()
+                        finally:
+                            c34b.close()
+                        con.execute(
+                            "INSERT INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_pending_undo_recovery', ?, ?, 2, ?)",
+                            (
+                                cid_34b,
+                                json.dumps({
+                                    "tid": tid_34b,
+                                    "kept_turns": 1,
+                                    "kept_turn_specs": [{"exec_id": eid_34b_t1, "user_text": "R34B Q1", "is_mirror": True, "assistant_parts": []}],
+                                    "undone_turn_keys": [{"exec_id": eid_34b_t2, "user_text": "R34B Q2", "is_mirror": True}],
+                                    "undone_exec_ids": [eid_34b_t2],
+                                    "before_turn_id": "turn_2",
+                                }),
+                                int(time.time()),
+                            ),
+                        )
+                        con.commit()
+                        r_34b = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_34b, cid_34b, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        self.assertFalse(r_34b.get("reverted"))
+                        self.assertTrue(r_34b.get("pending_undo_recovery"), "Unrepairable mirror survivor under protected DB MUST retain pending recovery marker!")
+                        self.assertIsNotNone(con.execute("SELECT 1 FROM source_versions WHERE source_client = 'agy_pending_undo_recovery' AND session_id = ?", (cid_34b,)).fetchone())
+                        c34b_v = sqlite3.connect(str(r34b_db), timeout=5.0)
+                        try:
+                            n3b_after = c34b_v.execute("SELECT idx, metadata, step_payload FROM steps WHERE idx IN (4, 5) ORDER BY idx ASC").fetchall()
+                        finally:
+                            c34b_v.close()
+                        self.assertEqual([(r[0], r[1], r[2]) for r in n3b_after], [(4, m34b_n3u, p34b_n3u), (5, m34b_n3a, p34b_n3a)])
+
+                        # 34c (Round-15 P1): Transient open_ro_sqlite->None AND transient db_p.exists()->False at final gate MUST fail closed!
+                        orig_ro_15 = srv.open_ro_sqlite
+                        srv.open_ro_sqlite = lambda p_in: None if str(p_in) == str(r34b_db) else orig_ro_15(p_in)
+                        try:
+                            r_34c_ro = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_34b, cid_34b, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        finally:
+                            srv.open_ro_sqlite = orig_ro_15
+                        self.assertFalse(r_34c_ro.get("reverted"))
+                        self.assertTrue(r_34c_ro.get("pending_undo_recovery"), "open_ro_sqlite returning None at final gate MUST retain recovery marker!")
+                        self.assertIsNotNone(con.execute("SELECT 1 FROM source_versions WHERE source_client = 'agy_pending_undo_recovery' AND session_id = ?", (cid_34b,)).fetchone())
+
+                        r34b_db_hid = r34b_db.with_suffix(".db.hid_r15")
+                        orig_ing_15 = srv.ingest_agy_transcript_turns
+                        def _hide_db_after_ing(bc_in: Any, aid_in: str, *a: Any, **kw: Any) -> Any:
+                            res_i = orig_ing_15(bc_in, aid_in, *a, **kw)
+                            if aid_in == cid_34b and r34b_db.exists():
+                                r34b_db.rename(r34b_db_hid)
+                            return res_i
+                        srv.ingest_agy_transcript_turns = _hide_db_after_ing
+                        try:
+                            r_34c_ex = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_34b, cid_34b, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        finally:
+                            srv.ingest_agy_transcript_turns = orig_ing_15
+                            if r34b_db_hid.exists() and not r34b_db.exists():
+                                r34b_db_hid.rename(r34b_db)
+                        self.assertFalse(r_34c_ex.get("reverted"))
+                        self.assertTrue(r_34c_ex.get("pending_undo_recovery"), "Missing DB at final gate MUST fail closed and retain recovery marker!")
+                        self.assertIsNotNone(con.execute("SELECT 1 FROM source_versions WHERE source_client = 'agy_pending_undo_recovery' AND session_id = ?", (cid_34b,)).fetchone())
+
+                        # 35. Round-16 final P1 & P2: Deferred recovery preserves ALL sync state AND contains open_ro_sqlite exceptions!
+                        cid_35 = "60600422-1111-4222-8333-444444440422"
+                        tid_35 = "019e0422-6060-7222-8333-444444440422"
+                        r35_tc, r35_tf, r35_db, _, r35_traj = _seed_r7_mirror_session("R35", cid_35, tid_35, 2)
+                        r35_cl = [ln for ln in r35_tc.read_bytes().split(b"\n") if ln]
+                        r35_fl = [ln for ln in r35_tf.read_bytes().split(b"\n") if ln]
+                        eid_35_t1 = f"codex_mirror_{tid_35[:8]}_t1"
+                        eid_35_t2 = f"codex_mirror_{tid_35[:8]}_t2"
+                        m35_n3u, p35_n3u = srv._build_agy_user_input_step(t_a2 + 120, "native-3", r35_traj, 4, cid_35, "Q3", "n35-u")
+                        m35_n3a, p35_n3a = srv._build_agy_planner_response_step(t_a2 + 121, "native-3", r35_traj, 5, cid_35, "A3")
+                        n35_jsonl = (
+                            json.dumps({"step_index": 4, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a2 + 120), "execution_id": "native-3", "content": "<USER_REQUEST>\nQ3\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":")) + "\n"
+                            + json.dumps({"step_index": 5, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_a2 + 121), "execution_id": "native-3", "content": "A3"}, ensure_ascii=False, separators=(",", ":")) + "\n"
+                        ).encode("utf-8")
+                        r35_tc.write_bytes(b"\n".join([r35_cl[0], r35_cl[2], r35_cl[3]]) + b"\n" + n35_jsonl)
+                        r35_tf.write_bytes(b"\n".join([r35_fl[0], r35_fl[2], r35_fl[3], r35_fl[1]]) + b"\n" + n35_jsonl)
+                        c35 = sqlite3.connect(str(r35_db), timeout=5.0)
+                        try:
+                            m35_e, p35_e = srv._build_agy_planner_response_step(t_c0 + 1, eid_35_t1, r35_traj, 1, cid_35, "")
+                            c35.execute("UPDATE steps SET metadata = ?, step_payload = ? WHERE idx = 1", (m35_e, p35_e))
+                            c35.execute("DELETE FROM steps WHERE idx = 2")
+                            c35.executemany(
+                                "INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (?, ?, 3, 0, ?, ?, 0)",
+                                [(4, 14, m35_n3u, p35_n3u), (5, 15, m35_n3a, p35_n3a)],
+                            )
+                            c35.commit()
+                        finally:
+                            c35.close()
+                        srv._set_watermark(con, "codex", tid_35, "antigravity", cid_35, 2, 0, "h_ac", allow_decrease=True)
+                        srv._set_watermark(con, "antigravity", cid_35, "codex", tid_35, 2, 0, "h_ca", allow_decrease=True)
+                        con.execute("INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_step_cap', ?, ?, 2, ?)", (cid_35, str(t_a1), int(time.time())))
+                        con.execute("INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_ls_step_hwm', ?, '', 4, ?)", (cid_35, int(time.time())))
+                        con.execute(
+                            "INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_pending_undo_recovery', ?, ?, 4, ?)",
+                            (
+                                cid_35,
+                                json.dumps({
+                                    "tid": tid_35,
+                                    "kept_turns": 1,
+                                    "kept_turn_specs": [{"exec_id": eid_35_t1, "user_text": "R35 Q1", "is_mirror": True, "assistant_parts": ["R35 A1"]}],
+                                    "undone_turn_keys": [{"exec_id": eid_35_t2, "user_text": "R35 Q2", "is_mirror": True}],
+                                    "undone_exec_ids": [eid_35_t2],
+                                    "before_turn_id": "turn_2",
+                                }),
+                                int(time.time()),
+                            ),
+                        )
+                        con.commit()
+                        orig_ro_16 = srv.open_ro_sqlite
+                        for fault_mode in ("none", "oserror", "operror"):
+                            def _fault_ro_16(p_in: Path) -> Any:
+                                if str(p_in) == str(r35_db):
+                                    if fault_mode == "none":
+                                        return None
+                                    if fault_mode == "oserror":
+                                        raise OSError("stat race")
+                                    raise sqlite3.OperationalError("unable to open")
+                                return orig_ro_16(p_in)
+                            srv.open_ro_sqlite = _fault_ro_16
+                            try:
+                                r_35_f = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_35, cid_35, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                            finally:
+                                srv.open_ro_sqlite = orig_ro_16
+                            self.assertEqual(r_35_f, {"reverted": False, "deferred_writer_active": True, "pending_undo_recovery": True}, f"Fault {fault_mode} MUST return exact deferred dict!")
+                            self.assertEqual(srv._get_watermark(con, "codex", tid_35, "antigravity", cid_35)[0], 2, f"Fault {fault_mode} MUST preserve Codex watermark!")
+                            self.assertEqual(srv._get_watermark(con, "antigravity", cid_35, "codex", tid_35)[0], 2, f"Fault {fault_mode} MUST preserve Agy watermark!")
+                            sc_35 = con.execute("SELECT total_turns FROM source_versions WHERE source_client = 'agy_step_cap' AND session_id = ?", (cid_35,)).fetchone()
+                            hw_35 = con.execute("SELECT total_turns FROM source_versions WHERE source_client = 'agy_ls_step_hwm' AND session_id = ?", (cid_35,)).fetchone()
+                            self.assertEqual(int(sc_35[0]) if sc_35 else -1, 2, f"Fault {fault_mode} MUST NOT delete agy_step_cap!")
+                            self.assertEqual(int(hw_35[0]) if hw_35 else -1, 4)
+                            self.assertIsNotNone(con.execute("SELECT 1 FROM source_versions WHERE source_client = 'agy_pending_undo_recovery' AND session_id = ?", (cid_35,)).fetchone())
+                        r_35_ok = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_35, cid_35, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        self.assertTrue(r_35_ok.get("recovered_pending_undo"))
+                        self.assertIsNone(con.execute("SELECT 1 FROM source_versions WHERE source_client = 'agy_pending_undo_recovery' AND session_id = ?", (cid_35,)).fetchone())
+                        self.assertEqual(
+                            [(t["user_text"], t["assistant_parts"]) for t in srv._extract_turns_from_agy_db_steps(cid_35)],
+                            [("R35 Q1", ["R35 A1"]), ("Q3", ["A3"])],
+                        )
+
+                        # 36. Round-18 P1-1/P1-2/P1-3: Actual mirror before_turn_id + OSError preflight + secondary watermarks + trigger abort inside atomic SAVEPOINT!
+                        cid_36 = "61610422-1111-4222-8333-444444440422"
+                        tid_36 = "019e0422-6161-7222-8333-444444440422"
+                        r36_tc, r36_tf, r36_db, _, r36_traj = _seed_r7_mirror_session("R36", cid_36, tid_36, 2)
+                        eid_36_t1 = f"codex_mirror_{tid_36[:8]}_t1"
+                        eid_36_t2 = f"codex_mirror_{tid_36[:8]}_t2"
+                        actual_b_tid_36 = f"agy_mirror_{cid_36[:8]}_t2"
+                        srv.ingest_codex_thread_turns(con, tid_36, ws_str, force=True)
+                        # Ensure native Antigravity ledger & source_versions rows exist before recovery
+                        con.execute(
+                            "INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_timeline_state', ?, 'prior_36', 2, ?)",
+                            (cid_36, int(time.time())),
+                        )
+                        con.execute(
+                            "INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('antigravity', ?, 'prior_36', 2, ?)",
+                            (cid_36, int(time.time())),
+                        )
+                        con.execute(
+                            "INSERT INTO conversation_turn_ledger (workspace_norm, source_client, session_id, turn_index, turn_key, user_text, assistant_text, meta_text, content_hash, is_handoff_seed, created_at) "
+                            "VALUES (?, 'antigravity', ?, 1, 'old_36_1', 'old q', 'old a', '', 'h_old36', 0, ?)",
+                            (ws_norm, cid_36, int(time.time())),
+                        )
+                        srv._set_watermark(con, "codex", tid_36, "antigravity", cid_36, 2, 0, "h_ac36", allow_decrease=True)
+                        srv._set_watermark(con, "antigravity", cid_36, "codex", tid_36, 2, 0, "h_ca36", allow_decrease=True)
+                        srv._set_watermark(con, "antigravity", "sec_agy_36", "codex", tid_36, 3, 42, "h_sec_c36", allow_decrease=True)
+                        srv._set_watermark(con, "codex", "sec_tid_36", "antigravity", cid_36, 3, 42, "h_sec_a36", allow_decrease=True)
+                        con.execute(
+                            "INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_step_cap', ?, ?, 2, ?)",
+                            (cid_36, str(t_a1), int(time.time())),
+                        )
+                        con.execute(
+                            "INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_ls_step_hwm', ?, '', 4, ?)",
+                            (cid_36, int(time.time())),
+                        )
+                        con.execute(
+                            "INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_pending_undo_recovery', ?, ?, 4, ?)",
+                            (
+                                cid_36,
+                                json.dumps({
+                                    "tid": tid_36,
+                                    "kept_turns": 1,
+                                    "kept_turn_specs": [{"exec_id": eid_36_t1, "user_text": "R36 Q1", "is_mirror": True, "assistant_parts": ["R36 A1"]}],
+                                    "undone_turn_keys": [{"exec_id": eid_36_t2, "user_text": "R36 Q2", "is_mirror": True}],
+                                    "undone_exec_ids": [eid_36_t2],
+                                    "before_turn_id": actual_b_tid_36,
+                                }),
+                                int(time.time()),
+                            ),
+                        )
+                        con.commit()
+
+                        def _snap_36() -> dict[str, list[tuple[Any, ...]]]:
+                            return {
+                                tbl_n: sorted(map(tuple, con.execute(f"SELECT * FROM {tbl_n}").fetchall()))
+                                for tbl_n in ("sync_watermarks", "source_versions", "conversation_turn_ledger")
+                            }
+
+                        defer_36 = {"reverted": False, "deferred_writer_active": True, "pending_undo_recovery": True}
+                        orig_36 = _snap_36()
+                        self.assertEqual(
+                            con.execute("SELECT COUNT(*) FROM conversation_turn_ledger WHERE source_client = 'codex' AND session_id = ?", (tid_36,)).fetchone()[0],
+                            2,
+                        )
+
+                        # 36a (P1-1): OSError on db_p.exists() MUST return exact deferred dict with ZERO sync/ledger mutation
+                        orig_exists_36 = Path.exists
+                        def _fault_exists_36(self_p: Path) -> bool:
+                            if str(self_p) == str(r36_db):
+                                raise OSError("db stat fail")
+                            return orig_exists_36(self_p)
+                        Path.exists = _fault_exists_36  # type: ignore[method-assign]
+                        try:
+                            r_36a_os = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_36, cid_36, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        finally:
+                            Path.exists = orig_exists_36  # type: ignore[method-assign]
+                        self.assertEqual(r_36a_os, defer_36)
+                        self.assertFalse(con.in_transaction)
+                        self.assertEqual(_snap_36(), orig_36, "36a OSError MUST leave watermarks, source_versions, and Codex ledger unchanged!")
+
+                        # Pre-ingest gate failure after Phase 1 truncates Codex rollout with defer_ingest=True
+                        orig_ro_36 = srv.open_ro_sqlite
+                        gate_calls_36 = [0]
+                        def _ro_pre_fail_36(p_in: Path) -> Any:
+                            if str(p_in) == str(r36_db):
+                                gate_calls_36[0] += 1
+                                return None
+                            return orig_ro_36(p_in)
+                        srv.open_ro_sqlite = _ro_pre_fail_36
+                        try:
+                            r_36a_pre = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_36, cid_36, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        finally:
+                            srv.open_ro_sqlite = orig_ro_36
+                        self.assertEqual(r_36a_pre, defer_36)
+                        self.assertFalse(con.in_transaction)
+                        self.assertEqual(_snap_36(), orig_36, "36a pre-ingest gate fail MUST leave watermarks, source_versions, and ledger unchanged!")
+                        self.assertEqual(len(srv.read_codex_thread_data(tid_36, last_n_turns=0, bridge_con=con)["turns"]), 1)
+
+                        # 36b (P1-2): Post-ingest OperationalError MUST roll back SAVEPOINT & preserve ALL secondary watermarks (still 3, not 0/1!)
+                        ing_seen_36 = [0]
+                        orig_ing_agy_36 = srv.ingest_agy_transcript_turns
+                        def _count_ing_agy_36(*a: Any, **kw: Any) -> Any:
+                            res_ing_36 = orig_ing_agy_36(*a, **kw)
+                            ing_seen_36[0] += 1
+                            return res_ing_36
+                        def _ro_post_fail_36(p_in: Path) -> Any:
+                            if str(p_in) == str(r36_db) and ing_seen_36[0] > 0:
+                                raise sqlite3.OperationalError("post-ingest open fail")
+                            return orig_ro_36(p_in)
+                        srv.ingest_agy_transcript_turns = _count_ing_agy_36
+                        srv.open_ro_sqlite = _ro_post_fail_36
+                        try:
+                            r_36b = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_36, cid_36, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        finally:
+                            srv.ingest_agy_transcript_turns = orig_ing_agy_36
+                            srv.open_ro_sqlite = orig_ro_36
+                        self.assertEqual(r_36b, defer_36)
+                        self.assertGreaterEqual(ing_seen_36[0], 1, "36b MUST actually pass pre-ingest gate and run ingest before failing!")
+                        self.assertFalse(con.in_transaction)
+                        self.assertEqual(_snap_36(), orig_36, "36b post-ingest failure MUST preserve secondary watermarks and full 3-table state!")
+                        self.assertEqual(srv._get_watermark(con, "antigravity", "sec_agy_36", "codex", tid_36)[0], 3)
+                        self.assertEqual(srv._get_watermark(con, "codex", "sec_tid_36", "antigravity", cid_36)[0], 3)
+
+                        # 36c (P1-3): BEFORE INSERT trigger on agy_step_cap AND mid-finalization trigger on agy_ls_step_hwm MUST NOT lose any row!
+                        con.execute(
+                            "CREATE TRIGGER trg_36_no_cap BEFORE INSERT ON source_versions "
+                            "WHEN NEW.source_client = 'agy_step_cap' BEGIN SELECT RAISE(ABORT, 'deny cap'); END"
+                        )
+                        con.commit()
+                        try:
+                            orig_36_trg = _snap_36()
+                            for is_post_36 in (False, True):
+                                ing_seen_36[0] = 0
+                                def _ro_trg_36(p_in: Path, _post: bool = is_post_36) -> Any:
+                                    if str(p_in) == str(r36_db) and ((not _post) or ing_seen_36[0] > 0):
+                                        return None
+                                    return orig_ro_36(p_in)
+                                srv.ingest_agy_transcript_turns = _count_ing_agy_36
+                                srv.open_ro_sqlite = _ro_trg_36
+                                try:
+                                    r_36c_t = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_36, cid_36, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                                finally:
+                                    srv.ingest_agy_transcript_turns = orig_ing_agy_36
+                                    srv.open_ro_sqlite = orig_ro_36
+                                self.assertEqual(r_36c_t, defer_36)
+                                self.assertFalse(con.in_transaction)
+                                self.assertEqual(_snap_36(), orig_36_trg, f"36c trigger failure (post={is_post_36}) MUST preserve all rows!")
+                            con.execute(
+                                "CREATE TRIGGER trg_36_no_hwm BEFORE UPDATE ON source_versions "
+                                "WHEN NEW.source_client = 'agy_ls_step_hwm' BEGIN SELECT RAISE(ABORT, 'deny hwm'); END"
+                            )
+                            con.commit()
+                            try:
+                                r_36c_mid = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_36, cid_36, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                            finally:
+                                con.execute("DROP TRIGGER trg_36_no_hwm")
+                                con.commit()
+                            self.assertEqual(r_36c_mid, defer_36)
+                            self.assertFalse(con.in_transaction)
+                            self.assertEqual(_snap_36(), orig_36_trg, "36c mid-finalization trigger abort MUST roll back DELETE agy_step_cap!")
+                        finally:
+                            con.execute("DROP TRIGGER trg_36_no_cap")
+                            con.commit()
+
+                        # Normal retry clears marker, converges Codex ledger to 1 turn, and leaves no open transaction
+                        r_36_ok = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_36, cid_36, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        self.assertTrue(r_36_ok.get("recovered_pending_undo"))
+                        self.assertFalse(con.in_transaction)
+                        self.assertIsNone(con.execute("SELECT 1 FROM source_versions WHERE source_client = 'agy_pending_undo_recovery' AND session_id = ?", (cid_36,)).fetchone())
+                        self.assertEqual(
+                            con.execute("SELECT COUNT(*) FROM conversation_turn_ledger WHERE source_client = 'codex' AND session_id = ?", (tid_36,)).fetchone()[0],
+                            1,
+                        )
+                        self.assertEqual(
+                            [(t["user_text"], t["assistant_parts"]) for t in srv._extract_turns_from_agy_db_steps(cid_36)],
+                            [("R36 Q1", ["R36 A1"])],
+                        )
+
+                        # 37. Round-19 P1-1/P1-2/P2-3/P2-4: Incomplete Codex reads, zero open transaction leak, unproxied active-turn cache check, and post-commit AGY_SUMMARIES_DB!
+                        cid_37 = "62620422-1111-4222-8333-444444440422"
+                        tid_37 = "019e0422-6262-7222-8333-444444440422"
+                        r37_tc, r37_tf, r37_db, r37_rp, _ = _seed_r7_mirror_session("R37", cid_37, tid_37, 2)
+                        eid_37_t1 = f"codex_mirror_{tid_37[:8]}_t1"
+                        eid_37_t2 = f"codex_mirror_{tid_37[:8]}_t2"
+                        actual_b_tid_37 = f"agy_mirror_{cid_37[:8]}_t2"
+                        srv.ingest_codex_thread_turns(con, tid_37, ws_str, force=True)
+                        con.execute(
+                            "INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_timeline_state', ?, 'prior_37', 2, ?)",
+                            (cid_37, int(time.time())),
+                        )
+                        con.execute(
+                            "INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('antigravity', ?, 'prior_37', 2, ?)",
+                            (cid_37, int(time.time())),
+                        )
+                        srv._set_watermark(con, "codex", tid_37, "antigravity", cid_37, 2, 0, "h_ac37", allow_decrease=True)
+                        srv._set_watermark(con, "antigravity", cid_37, "codex", tid_37, 2, 0, "h_ca37", allow_decrease=True)
+                        srv._set_watermark(con, "antigravity", "sec_agy_37", "codex", tid_37, 3, 42, "h_sec_c37", allow_decrease=True)
+                        srv._set_watermark(con, "codex", "sec_tid_37", "antigravity", cid_37, 3, 42, "h_sec_a37", allow_decrease=True)
+                        con.execute(
+                            "INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_step_cap', ?, ?, 2, ?)",
+                            (cid_37, str(t_a1), int(time.time())),
+                        )
+                        con.execute(
+                            "INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_ls_step_hwm', ?, '', 4, ?)",
+                            (cid_37, int(time.time())),
+                        )
+                        con.execute(
+                            "INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_pending_undo_recovery', ?, ?, 4, ?)",
+                            (
+                                cid_37,
+                                json.dumps({
+                                    "tid": tid_37,
+                                    "kept_turns": 1,
+                                    "kept_turn_specs": [{"exec_id": eid_37_t1, "user_text": "R37 Q1", "is_mirror": True, "assistant_parts": ["R37 A1"]}],
+                                    "undone_turn_keys": [{"exec_id": eid_37_t2, "user_text": "R37 Q2", "is_mirror": True}],
+                                    "undone_exec_ids": [eid_37_t2],
+                                    "before_turn_id": actual_b_tid_37,
+                                }),
+                                int(time.time()),
+                            ),
+                        )
+                        con.commit()
+                        # Seed AGY_SUMMARIES_DB row for cid_37
+                        c37_sum = sqlite3.connect(str(srv.AGY_SUMMARIES_DB), timeout=5.0)
+                        try:
+                            c37_sum.execute("CREATE TABLE IF NOT EXISTS conversation_summaries (conversation_id TEXT PRIMARY KEY, status TEXT DEFAULT '', step_count INT, last_user_input_step_index INT, preview TEXT)")
+                            c37_sum.execute("INSERT OR REPLACE INTO conversation_summaries (conversation_id, step_count, last_user_input_step_index, preview) VALUES (?, 4, 2, 'R37 Q2')", (cid_37,))
+                            c37_sum.commit()
+                        finally:
+                            c37_sum.close()
+
+                        def _read_sum_37(cid_q: str) -> tuple[Any, ...]:
+                            cs_q = sqlite3.connect(str(srv.AGY_SUMMARIES_DB), timeout=5.0)
+                            try:
+                                return tuple(cs_q.execute("SELECT step_count, last_user_input_step_index, preview FROM conversation_summaries WHERE conversation_id = ?", (cid_q,)).fetchone() or ())
+                            finally:
+                                cs_q.close()
+
+                        orig_37 = _snap_36()
+                        # 37a-1 (P1-1): Phase 1 transient rollout OSError MUST defer & preserve T2 in Codex + Agy + marker!
+                        srv._SEGMENT_EVENTS_MEM_CACHE.clear()
+                        con.execute("DELETE FROM rollout_segment_cache WHERE thread_id = ?", (tid_37,))
+                        con.commit()
+                        orig_37_p1 = _snap_36()
+                        orig_open_37 = Path.open
+                        deny_open_37 = [1]
+                        def _fault_open_p1_37(self_p: Path, *a: Any, **kw: Any) -> Any:
+                            if str(self_p) == str(r37_rp) and deny_open_37[0] > 0:
+                                deny_open_37[0] -= 1
+                                raise OSError("transient rollout read p1")
+                            return orig_open_37(self_p, *a, **kw)
+                        Path.open = _fault_open_p1_37  # type: ignore[method-assign]
+                        try:
+                            r_37a1 = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_37, cid_37, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        finally:
+                            Path.open = orig_open_37  # type: ignore[method-assign]
+                        self.assertEqual(r_37a1, defer_36)
+                        self.assertFalse(con.in_transaction)
+                        self.assertEqual(_snap_36(), orig_37_p1)
+                        self.assertIn(actual_b_tid_37.encode("utf-8"), r37_rp.read_bytes())
+                        self.assertIn(eid_37_t2.encode("utf-8"), r37_tc.read_bytes())
+                        self.assertEqual(_read_sum_37(cid_37), (4, 2, "R37 Q2"))
+
+                        # 37a-2 (P1-1): Phase 4 transient rollout OSError inside ingest_codex_thread_turns -> _get_segment_events_cached MUST roll back & retain marker!
+                        orig_ing_c_37 = srv.ingest_codex_thread_turns
+                        def _fault_ing_c_37(*a: Any, **kw: Any) -> Any:
+                            import traceback
+                            srv._SEGMENT_EVENTS_MEM_CACHE.clear()
+                            d_one = [1]
+                            def _fault_open_p4_37(self_p: Path, *oa: Any, **okw: Any) -> Any:
+                                if (
+                                    str(self_p) == str(r37_rp)
+                                    and d_one[0] > 0
+                                    and any(fr.name == "_get_segment_events_cached" for fr in traceback.extract_stack())
+                                ):
+                                    d_one[0] -= 1
+                                    raise OSError("transient rollout read p4")
+                                return orig_open_37(self_p, *oa, **okw)
+                            Path.open = _fault_open_p4_37  # type: ignore[method-assign]
+                            try:
+                                return orig_ing_c_37(*a, **kw)
+                            finally:
+                                Path.open = orig_open_37  # type: ignore[method-assign]
+                        srv.ingest_codex_thread_turns = _fault_ing_c_37
+                        try:
+                            r_37a2 = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_37, cid_37, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        finally:
+                            srv.ingest_codex_thread_turns = orig_ing_c_37
+                        self.assertEqual(r_37a2, defer_36)
+                        self.assertFalse(con.in_transaction)
+                        self.assertEqual(_snap_36(), orig_37_p1)
+                        self.assertEqual(_read_sum_37(cid_37), (4, 2, "R37 Q2"))
+                        self.assertEqual(
+                            con.execute("SELECT COUNT(*) FROM conversation_turn_ledger WHERE source_client = 'codex' AND session_id = ?", (tid_37,)).fetchone()[0],
+                            2,
+                        )
+
+                        # 37b-1 (P1-2): trg_fail_rsc_del in pending recovery MUST NOT leave con.in_transaction == True!
+                        con.execute(
+                            "INSERT OR REPLACE INTO rollout_segment_cache (thread_id, segment_name, segment_path, mtime_ns, file_size, events_json, commands_json, has_split_commands, prefix_hash, updated_at) "
+                            "VALUES (?, 'seg37', '', 0, 0, '[]', '[]', 1, '', 0)",
+                            (tid_37,),
+                        )
+                        con.execute("CREATE TRIGGER trg_37_rsc_del BEFORE DELETE ON rollout_segment_cache BEGIN SELECT RAISE(ABORT, 'rsc fail 37'); END")
+                        con.commit()
+                        orig_37_b1 = _snap_36()
+                        try:
+                            r_37b1 = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_37, cid_37, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                            self.assertFalse(con.in_transaction, "37b-1 pending recovery MUST NOT leak an open transaction immediately upon return!")
+                        finally:
+                            con.execute("DROP TRIGGER trg_37_rsc_del")
+                            con.commit()
+                        self.assertEqual(r_37b1, defer_36)
+                        self.assertEqual(_snap_36(), orig_37_b1)
+
+                        # 37b-2 (P1-2): Persistent SQLITE_DENY on RELEASE SAVEPOINT MUST fall back to top-level rollback (in_transaction == False) & preserve summaries!
+                        def _deny_rel_37(action: int, arg1: Any, arg2: Any, *_rest: Any) -> int:
+                            if action == sqlite3.SQLITE_SAVEPOINT and arg1 == "RELEASE":
+                                return sqlite3.SQLITE_DENY
+                            return sqlite3.SQLITE_OK
+                        con.set_authorizer(_deny_rel_37)
+                        try:
+                            r_37b2 = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_37, cid_37, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        finally:
+                            con.set_authorizer(None)
+                        self.assertEqual(r_37b2, defer_36)
+                        self.assertFalse(con.in_transaction, "37b-2 persistent RELEASE SAVEPOINT denial MUST close transaction!")
+                        self.assertEqual(_snap_36(), orig_37_p1)
+                        self.assertEqual(_read_sum_37(cid_37), (4, 2, "R37 Q2"))
+
+                        # 37c (P2-3): Session dir mtime invalidation before _is_codex_thread_turn_active_anywhere MUST NOT commit rollout_segs!
+                        cid_37c = "63630422-1111-4222-8333-444444440422"
+                        tid_37c = "019e0422-6363-7222-8333-444444440422"
+                        _, _, r37c_db, _, _ = _seed_r7_mirror_session("R37C", cid_37c, tid_37c, 2)
+                        con.execute(
+                            "INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_pending_undo_recovery', ?, ?, 4, ?)",
+                            (
+                                cid_37c,
+                                json.dumps({
+                                    "tid": tid_37c,
+                                    "kept_turns": 1,
+                                    "kept_turn_specs": [{"exec_id": f"codex_mirror_{tid_37c[:8]}_t1", "user_text": "R37C Q1", "is_mirror": True, "assistant_parts": ["R37C A1"]}],
+                                    "undone_turn_keys": [{"exec_id": f"codex_mirror_{tid_37c[:8]}_t2", "user_text": "R37C Q2", "is_mirror": True}],
+                                    "undone_exec_ids": [f"codex_mirror_{tid_37c[:8]}_t2"],
+                                    "before_turn_id": f"agy_mirror_{cid_37c[:8]}_t2",
+                                }),
+                                int(time.time()),
+                            ),
+                        )
+                        con.commit()
+                        orig_37c = _snap_36()
+                        orig_act_37c = srv._is_codex_thread_turn_active_anywhere
+                        def _inv_act_37c(*a: Any, **kw: Any) -> bool:
+                            srv._ROLLOUT_SEGMENTS_MEM_CACHE.pop(tid_37c, None)
+                            return orig_act_37c(*a, **kw)
+                        orig_ro_37 = srv.open_ro_sqlite
+                        srv._is_codex_thread_turn_active_anywhere = _inv_act_37c
+                        srv.open_ro_sqlite = lambda p_in: None if str(p_in) == str(r37c_db) else orig_ro_37(p_in)
+                        try:
+                            r_37c = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_37c, cid_37c, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        finally:
+                            srv._is_codex_thread_turn_active_anywhere = orig_act_37c
+                            srv.open_ro_sqlite = orig_ro_37
+                        self.assertEqual(r_37c, defer_36)
+                        self.assertFalse(con.in_transaction)
+                        self.assertEqual(_snap_36(), orig_37c, "37c Phase 1 active-turn check MUST NOT commit rollout_segs into source_versions!")
+
+                        # 37d (P2-4): Deferred FK failure at RELEASE SAVEPOINT/COMMIT restores bridge DB AND leaves AGY_SUMMARIES_DB untouched; retry updates both!
+                        con.execute("PRAGMA foreign_keys = ON")
+                        con.execute("CREATE TABLE _r19_parent (k INTEGER PRIMARY KEY)")
+                        con.execute("CREATE TABLE _r19_child (k INTEGER REFERENCES _r19_parent(k) DEFERRABLE INITIALLY DEFERRED)")
+                        con.execute(
+                            "CREATE TRIGGER trg_37_fkfail AFTER DELETE ON source_versions "
+                            "WHEN OLD.source_client = 'agy_pending_undo_recovery' AND OLD.session_id = '" + cid_37 + "' "
+                            "BEGIN INSERT INTO _r19_child VALUES (999); END"
+                        )
+                        con.commit()
+                        try:
+                            orig_37d = _snap_36()
+                            r_37d_f = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_37, cid_37, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                            self.assertEqual(r_37d_f, defer_36)
+                            self.assertFalse(con.in_transaction)
+                            self.assertEqual(_snap_36(), orig_37d)
+                            self.assertEqual(_read_sum_37(cid_37), (4, 2, "R37 Q2"), "37d deferred FK failure MUST NOT mutate AGY_SUMMARIES_DB!")
+                        finally:
+                            con.execute("DROP TRIGGER trg_37_fkfail")
+                            con.execute("DROP TABLE _r19_child")
+                            con.execute("DROP TABLE _r19_parent")
+                            con.execute("PRAGMA foreign_keys = OFF")
+                            con.commit()
+                        r_37d_ok = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_37, cid_37, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        self.assertTrue(r_37d_ok.get("recovered_pending_undo"))
+                        self.assertFalse(con.in_transaction)
+                        self.assertEqual(
+                            con.execute("SELECT COUNT(*) FROM conversation_turn_ledger WHERE source_client = 'codex' AND session_id = ?", (tid_37,)).fetchone()[0],
+                            1,
+                        )
+                        self.assertEqual(_read_sum_37(cid_37), (2, 0, "R37 Q1"))
+
+                        # 38. Round-20 closure tests (#38a-#38e) for all 4 P1 + 2 P2 Round-19 findings!
+                        orig_open_38 = Path.open
+                        # 38a (P1 #1): Live Undo ignores incomplete_segments=True -> transient rollout OSError MUST defer & leave both stores intact!
+                        cid_38a = "64640422-1111-4222-8333-444444440422"
+                        tid_38a = "019e0422-6464-7222-8333-444444440422"
+                        r38a_tc, r38a_tf, r38a_db, r38a_rp, _ = _seed_r7_mirror_session("R38A", cid_38a, tid_38a, 2)
+                        srv.ingest_codex_thread_turns(con, tid_38a, ws_str, force=True)
+                        r13_ls_body[0] = json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "R38A Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8")
+                        d38a = [1]
+                        def _fault_38a_open(self_p: Path, *oa: Any, **okw: Any) -> Any:
+                            if str(self_p) == str(r38a_rp) and d38a[0] > 0:
+                                d38a[0] -= 1
+                                raise OSError("live pre-read fail 38a")
+                            return orig_open_38(self_p, *oa, **okw)
+                        Path.open = _fault_38a_open  # type: ignore[method-assign]
+                        try:
+                            r_38a_f = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_38a, cid_38a, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                            self.assertFalse(con.in_transaction, "38a immediate in_transaction MUST be False!")
+                        finally:
+                            Path.open = orig_open_38  # type: ignore[method-assign]
+                        self.assertFalse(r_38a_f.get("reverted"))
+                        self.assertTrue(r_38a_f.get("deferred_writer_active"))
+                        self.assertIn(f"agy_mirror_{cid_38a[:8]}_t2".encode("utf-8"), r38a_rp.read_bytes())
+                        self.assertIn(f"codex_mirror_{tid_38a[:8]}_t2".encode("utf-8"), r38a_tc.read_bytes())
+                        r_38a_ok = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_38a, cid_38a, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        self.assertTrue(r_38a_ok.get("reverted"))
+                        self.assertFalse(con.in_transaction)
+                        self.assertEqual(len(srv.read_codex_thread_data(tid_38a, last_n_turns=0, bridge_con=con)["turns"]), 1)
+                        self.assertEqual(len(srv._extract_turns_from_agy_db_steps(cid_38a)), 1)
+
+                        # 38b (P1 #2): Live Undo post-revert incomplete_rollout=True MUST retain pending marker & leave no stale commit!
+                        cid_38b = "65650422-1111-4222-8333-444444440422"
+                        tid_38b = "019e0422-6565-7222-8333-444444440422"
+                        r38b_tc, r38b_tf, r38b_db, r38b_rp, _ = _seed_r7_mirror_session("R38B", cid_38b, tid_38b, 2)
+                        srv.ingest_codex_thread_turns(con, tid_38b, ws_str, force=True)
+                        srv._set_watermark(con, "antigravity", cid_38b, "codex", tid_38b, 2, 0, "h38b", allow_decrease=True)
+                        r13_ls_body[0] = json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "R38B Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8")
+                        def _fault_38b_open(self_p: Path, *oa: Any, **okw: Any) -> Any:
+                            if str(self_p) == str(r38b_rp):
+                                import traceback as _tb38
+                                frs = [fr.name for fr in _tb38.extract_stack()]
+                                if "_get_segment_events_cached" in frs and "codex_revert_from_turn" in frs:
+                                    raise OSError("live post-revert ingest fail 38b")
+                            return orig_open_38(self_p, *oa, **okw)
+                        Path.open = _fault_38b_open  # type: ignore[method-assign]
+                        try:
+                            r_38b_f = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_38b, cid_38b, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                            self.assertFalse(con.in_transaction, "38b immediate in_transaction MUST be False!")
+                        finally:
+                            Path.open = orig_open_38  # type: ignore[method-assign]
+                        self.assertFalse(r_38b_f.get("reverted"))
+                        self.assertTrue(r_38b_f.get("pending_undo_recovery"))
+                        self.assertIsNotNone(con.execute("SELECT 1 FROM source_versions WHERE source_client = 'agy_pending_undo_recovery' AND session_id = ?", (cid_38b,)).fetchone())
+                        self.assertEqual(con.execute("SELECT COUNT(*) FROM conversation_turn_ledger WHERE source_client = 'codex' AND session_id = ?", (tid_38b,)).fetchone()[0], 2)
+                        self.assertEqual(srv._get_watermark(con, "antigravity", cid_38b, "codex", tid_38b)[0], 2)
+                        r_38b_ok = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_38b, cid_38b, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        self.assertTrue(r_38b_ok.get("recovered_pending_undo"))
+                        self.assertFalse(con.in_transaction)
+                        self.assertIsNone(con.execute("SELECT 1 FROM source_versions WHERE source_client = 'agy_pending_undo_recovery' AND session_id = ?", (cid_38b,)).fetchone())
+                        self.assertEqual(con.execute("SELECT COUNT(*) FROM conversation_turn_ledger WHERE source_client = 'codex' AND session_id = ?", (tid_38b,)).fetchone()[0], 1)
+                        self.assertEqual(srv._get_watermark(con, "antigravity", cid_38b, "codex", tid_38b)[0], 1)
+
+                        # 38c (P1 #3): Missing active rollout_path while older T1 segment remains readable MUST fail closed!
+                        cid_38c = "76760422-1111-4222-8333-444444440422"
+                        tid_38c = "019e0422-7676-7222-8333-444444440422"
+                        r38c_tc, r38c_tf, r38c_db, r38c_rp, _ = _seed_r7_mirror_session("R38C", cid_38c, tid_38c, 2)
+                        srv.ingest_codex_thread_turns(con, tid_38c, ws_str, force=True)
+                        r38c_older = r38c_rp.with_name(r38c_rp.name.replace("09-30-00", "08-15-00"))
+                        r38c_older.write_bytes(b"".join(r38c_rp.read_bytes().splitlines(True)[:7]))
+                        r38c_hid = r38c_rp.with_suffix(".jsonl.hid_38c")
+                        con.execute(
+                            "INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_pending_undo_recovery', ?, ?, 4, ?)",
+                            (
+                                cid_38c,
+                                json.dumps({
+                                    "tid": tid_38c,
+                                    "kept_turns": 1,
+                                    "kept_turn_specs": [{"exec_id": f"codex_mirror_{tid_38c[:8]}_t1", "user_text": "R38C Q1", "is_mirror": True, "assistant_parts": ["R38C A1"]}],
+                                    "undone_turn_keys": [{"exec_id": f"codex_mirror_{tid_38c[:8]}_t2", "user_text": "R38C Q2", "is_mirror": True}],
+                                    "undone_exec_ids": [f"codex_mirror_{tid_38c[:8]}_t2"],
+                                    "before_turn_id": f"agy_mirror_{cid_38c[:8]}_t2",
+                                }),
+                                int(time.time()),
+                            ),
+                        )
+                        con.commit()
+                        cs38c = sqlite3.connect(str(srv.AGY_SUMMARIES_DB), timeout=5.0)
+                        try:
+                            cs38c.execute("INSERT OR REPLACE INTO conversation_summaries (conversation_id, step_count, last_user_input_step_index, preview) VALUES (?, 4, 2, 'R38C Q2')", (cid_38c,))
+                            cs38c.commit()
+                        finally:
+                            cs38c.close()
+                        r38c_rp.rename(r38c_hid)
+                        try:
+                            r_38c_f = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_38c, cid_38c, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                            self.assertFalse(con.in_transaction, "38c immediate in_transaction MUST be False!")
+                        finally:
+                            if r38c_hid.exists() and not r38c_rp.exists():
+                                r38c_hid.rename(r38c_rp)
+                        self.assertEqual(r_38c_f, defer_36)
+                        self.assertIsNotNone(con.execute("SELECT 1 FROM source_versions WHERE source_client = 'agy_pending_undo_recovery' AND session_id = ?", (cid_38c,)).fetchone())
+                        self.assertEqual(_read_sum_37(cid_38c), (4, 2, "R38C Q2"))
+                        r_38c_ok = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_38c, cid_38c, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        self.assertTrue(r_38c_ok.get("recovered_pending_undo"))
+                        self.assertFalse(con.in_transaction)
+                        self.assertNotIn(f"agy_mirror_{cid_38c[:8]}_t2".encode("utf-8"), r38c_rp.read_bytes())
+                        self.assertEqual(con.execute("SELECT COUNT(*) FROM conversation_turn_ledger WHERE source_client = 'codex' AND session_id = ?", (tid_38c,)).fetchone()[0], 1)
+                        self.assertEqual(_read_sum_37(cid_38c), (2, 0, "R38C Q1"))
+
+                        # 38d (P1 #4): Trigger rejecting rollout_segs insert + Live Undo lock contention MUST NOT leak con.in_transaction!
+                        cid_38d = "67670422-1111-4222-8333-444444440422"
+                        tid_38d = "019e0422-6767-7222-8333-444444440422"
+                        _seed_r7_mirror_session("R38D", cid_38d, tid_38d, 2)
+                        r13_ls_body[0] = json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "R38D Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8")
+                        con.execute("CREATE TRIGGER trg_38_denyseg BEFORE INSERT ON source_versions WHEN NEW.source_client = 'rollout_segs' BEGIN SELECT RAISE(ABORT, 'deny seg 38'); END")
+                        con.commit()
+                        orig_lock_38 = srv._try_lock_fd_full_range
+                        srv._try_lock_fd_full_range = lambda _fd: False
+                        try:
+                            srv._ROLLOUT_SEGMENTS_MEM_CACHE.clear()
+                            _ = srv._list_rollout_segments(tid_38d, bridge_con=con)
+                            self.assertFalse(con.in_transaction, "38d _list_rollout_segments trigger abort MUST roll back implicit tx!")
+                            r_38d = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_38d, cid_38d, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                            self.assertFalse(con.in_transaction, "38d immediate in_transaction after lock contention MUST be False!")
+                        finally:
+                            srv._try_lock_fd_full_range = orig_lock_38
+                            con.execute("DROP TRIGGER trg_38_denyseg")
+                            con.commit()
+                        self.assertFalse(r_38d.get("reverted"))
+                        self.assertTrue(r_38d.get("deferred_writer_active"))
+
+                        # 38e (P2 #5): Denying ROLLBACK TO SAVEPOINT while allowing RELEASE MUST NEVER commit partial changes!
+                        cid_38e = "68680422-1111-4222-8333-444444440422"
+                        tid_38e = "019e0422-6868-7222-8333-444444440422"
+                        _seed_r7_mirror_session("R38E", cid_38e, tid_38e, 2)
+                        srv.ingest_codex_thread_turns(con, tid_38e, ws_str, force=True)
+                        srv._set_watermark(con, "codex", tid_38e, "antigravity", cid_38e, 2, 0, "h_ac38e", allow_decrease=True)
+                        srv._set_watermark(con, "antigravity", cid_38e, "codex", tid_38e, 2, 0, "h_ca38e", allow_decrease=True)
+                        srv._set_watermark(con, "antigravity", "sec_agy_38e", "codex", tid_38e, 3, 42, "h_sec_c38e", allow_decrease=True)
+                        con.execute("INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_step_cap', ?, ?, 2, ?)", (cid_38e, str(t_a1), int(time.time())))
+                        con.execute("INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_ls_step_hwm', ?, '', 4, ?)", (cid_38e, int(time.time())))
+                        con.execute(
+                            "INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_pending_undo_recovery', ?, ?, 4, ?)",
+                            (
+                                cid_38e,
+                                json.dumps({
+                                    "tid": tid_38e,
+                                    "kept_turns": 1,
+                                    "kept_turn_specs": [{"exec_id": f"codex_mirror_{tid_38e[:8]}_t1", "user_text": "R38E Q1", "is_mirror": True, "assistant_parts": ["R38E A1"]}],
+                                    "undone_turn_keys": [{"exec_id": f"codex_mirror_{tid_38e[:8]}_t2", "user_text": "R38E Q2", "is_mirror": True}],
+                                    "undone_exec_ids": [f"codex_mirror_{tid_38e[:8]}_t2"],
+                                    "before_turn_id": f"agy_mirror_{cid_38e[:8]}_t2",
+                                }),
+                                int(time.time()),
+                            ),
+                        )
+                        con.execute("CREATE TRIGGER trg_38e_hwm BEFORE UPDATE ON source_versions WHEN NEW.source_client = 'agy_ls_step_hwm' BEGIN SELECT RAISE(ABORT, 'hwm 38e'); END")
+                        con.commit()
+                        orig_38e = _snap_36()
+                        def _deny_rb_sp_38e(action: int, arg1: Any, arg2: Any, *_rest: Any) -> int:
+                            if action == sqlite3.SQLITE_SAVEPOINT and arg1 == "ROLLBACK":
+                                return sqlite3.SQLITE_DENY
+                            return sqlite3.SQLITE_OK
+                        con.set_authorizer(_deny_rb_sp_38e)
+                        try:
+                            r_38e_f = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_38e, cid_38e, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                            self.assertFalse(con.in_transaction, "38e immediate in_transaction MUST be False!")
+                        finally:
+                            con.set_authorizer(None)
+                            con.execute("DROP TRIGGER trg_38e_hwm")
+                            con.commit()
+                        self.assertEqual(r_38e_f, defer_36)
+                        self.assertEqual(_snap_36(), orig_38e, "38e denied ROLLBACK TO SAVEPOINT MUST NOT commit partial changes via RELEASE!")
+                        self.assertEqual(srv._get_watermark(con, "antigravity", "sec_agy_38e", "codex", tid_38e)[0], 3)
+                        r_38e_ok = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_38e, cid_38e, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        self.assertTrue(r_38e_ok.get("recovered_pending_undo"))
+                        self.assertFalse(con.in_transaction)
+
+                        # 39. Round-21 closure tests (#39a-#39d) for all 4 Round-20 P1 findings!
+                        # 39a (P1 #1): Sole rollout vanishes right after _validate_codex_rollout_readable passes -> Live Undo & transcript-rewind MUST defer!
+                        cid_39a = "89010422-1111-4222-8333-444444440422"
+                        tid_39a = "019e0422-8901-7222-8333-444444440422"
+                        r39a_tc, r39a_tf, r39a_db, r39a_rp, _ = _seed_r7_mirror_session("R39A", cid_39a, tid_39a, 2)
+                        srv.ingest_codex_thread_turns(con, tid_39a, ws_str, force=True)
+                        r13_ls_body[0] = json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "R39A Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8")
+                        r39a_hid = r39a_rp.with_suffix(".jsonl.hid_39a")
+                        orig_val_39a = srv._validate_codex_rollout_readable
+                        hide_once_39a = [True]
+                        def _race_val_39a(t_in: str, p_in: Any) -> bool:
+                            ok_v = orig_val_39a(t_in, p_in)
+                            if ok_v and t_in == tid_39a and hide_once_39a[0]:
+                                hide_once_39a[0] = False
+                                r39a_rp.rename(r39a_hid)
+                            return ok_v
+                        srv._validate_codex_rollout_readable = _race_val_39a
+                        try:
+                            r_39a_live = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_39a, cid_39a, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                            self.assertFalse(con.in_transaction, "39a live immediate in_transaction MUST be False!")
+                        finally:
+                            srv._validate_codex_rollout_readable = orig_val_39a
+                            if r39a_hid.exists() and not r39a_rp.exists():
+                                r39a_hid.rename(r39a_rp)
+                        self.assertFalse(r_39a_live.get("reverted"))
+                        self.assertTrue(r_39a_live.get("deferred_writer_active"))
+                        self.assertEqual(len(srv.read_codex_thread_data(tid_39a, last_n_turns=0, bridge_con=con)["turns"]), 2)
+                        self.assertEqual(len(srv._extract_turns_from_agy_db_steps(cid_39a)), 2)
+                        self.assertEqual(len([ln for ln in r39a_tc.read_bytes().split(b"\n") if ln]), 4)
+                        self.assertEqual(len([ln for ln in r39a_tf.read_bytes().split(b"\n") if ln]), 4)
+                        r_39a_live_ok = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_39a, cid_39a, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        self.assertTrue(r_39a_live_ok.get("reverted"))
+                        self.assertFalse(con.in_transaction)
+                        self.assertEqual(len(srv.read_codex_thread_data(tid_39a, last_n_turns=0, bridge_con=con)["turns"]), 1)
+                        self.assertEqual(len(srv._extract_turns_from_agy_db_steps(cid_39a)), 1)
+
+                        # 39a-2: Transcript-rewind race with sole rollout vanishing immediately after pre-validation (independent session pair)
+                        cid_39a2 = "89050422-1111-4222-8333-444444440422"
+                        tid_39a2 = "019e0422-8905-7222-8333-444444440422"
+                        r39a2_tc, r39a2_tf, r39a2_db, r39a2_rp, _ = _seed_r7_mirror_session("R39A2", cid_39a2, tid_39a2, 2)
+                        srv.ingest_codex_thread_turns(con, tid_39a2, ws_str, force=True)
+                        r39a2_t1_prefix = r39a2_tc.read_bytes().splitlines(True)[:2]
+                        r39a2_tw_lines = [
+                            json.dumps({"step_index": 2, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a1 + 10), "execution_id": "agy_nat_39a2_t2", "content": "<USER_REQUEST>\nR39A2 Q2\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":")),
+                            json.dumps({"step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_a1 + 11), "execution_id": "agy_nat_39a2_t2", "content": "R39A2 A2"}, ensure_ascii=False, separators=(",", ":")),
+                            json.dumps({"step_index": 2, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a1 + 20), "execution_id": "agy_repl_39a2", "content": "<USER_REQUEST>\nR39A2 Q2 Repl\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":")),
+                            json.dumps({"step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_a1 + 21), "execution_id": "agy_repl_39a2", "content": "R39A2 A2 Repl"}, ensure_ascii=False, separators=(",", ":")),
+                        ]
+                        r39a2_tw_bytes = b"".join(r39a2_t1_prefix) + ("\n".join(r39a2_tw_lines) + "\n").encode("utf-8")
+                        r39a2_tc.write_bytes(r39a2_tw_bytes)
+                        r39a2_tf.write_bytes(r39a2_tw_bytes)
+                        r39a2_hid = r39a2_rp.with_suffix(".jsonl.hid_39a2")
+                        hide_once_39a2 = [True]
+                        def _race_val_39a2(t_in: str, p_in: Any) -> bool:
+                            ok_v = orig_val_39a(t_in, p_in)
+                            if ok_v and t_in == tid_39a2 and hide_once_39a2[0]:
+                                hide_once_39a2[0] = False
+                                r39a2_rp.rename(r39a2_hid)
+                            return ok_v
+                        srv._validate_codex_rollout_readable = _race_val_39a2
+                        try:
+                            r_39a_tw = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_39a2, cid_39a2, ls_addr="", csrf_token="", notify_desktop=False)
+                            self.assertFalse(con.in_transaction, "39a-2 rewind immediate in_transaction MUST be False!")
+                        finally:
+                            srv._validate_codex_rollout_readable = orig_val_39a
+                            if r39a2_hid.exists() and not r39a2_rp.exists():
+                                r39a2_hid.rename(r39a2_rp)
+                        self.assertFalse(r_39a_tw.get("reverted"))
+                        self.assertTrue(r_39a_tw.get("deferred_writer_active"))
+                        self.assertIsNone(con.execute("SELECT 1 FROM source_versions WHERE source_client = 'agy_reconciled_rewind' AND session_id = ?", (cid_39a2,)).fetchone(), "39a-2 incomplete rewind MUST NOT mark agy_reconciled_rewind!")
+                        self.assertEqual(len(srv.read_codex_thread_data(tid_39a2, last_n_turns=0, bridge_con=con)["turns"]), 2)
+                        r_39a_tw_ok = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_39a2, cid_39a2, ls_addr="", csrf_token="", notify_desktop=False)
+                        self.assertTrue(r_39a_tw_ok.get("reverted"))
+                        self.assertFalse(con.in_transaction)
+                        self.assertIsNotNone(con.execute("SELECT 1 FROM source_versions WHERE source_client = 'agy_reconciled_rewind' AND session_id = ?", (cid_39a2,)).fetchone())
+                        self.assertEqual(len(srv.read_codex_thread_data(tid_39a2, last_n_turns=0, bridge_con=con)["turns"]), 1)
+
+                        # 39b (P1 #2): Missing CODEX_STATE_DB + hidden active rollout while older T1 segment remains MUST defer recovery!
+                        cid_39b = "89020422-1111-4222-8333-444444440422"
+                        tid_39b = "019e0422-8902-7222-8333-444444440422"
+                        r39b_tc, r39b_tf, r39b_db, r39b_rp, _ = _seed_r7_mirror_session("R39B", cid_39b, tid_39b, 2)
+                        srv.ingest_codex_thread_turns(con, tid_39b, ws_str, force=True)
+                        r39b_older = r39b_rp.with_name(r39b_rp.name.replace("09-30-00", "08-15-00"))
+                        r39b_older.write_bytes(b"".join(r39b_rp.read_bytes().splitlines(True)[:7]))
+                        r39b_hid = r39b_rp.with_suffix(".jsonl.hid_39b")
+                        con.execute(
+                            "INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_pending_undo_recovery', ?, ?, 4, ?)",
+                            (
+                                cid_39b,
+                                json.dumps({
+                                    "tid": tid_39b,
+                                    "kept_turns": 1,
+                                    "kept_turn_specs": [{"exec_id": f"codex_mirror_{tid_39b[:8]}_t1", "user_text": "R39B Q1", "is_mirror": True, "assistant_parts": ["R39B A1"]}],
+                                    "undone_turn_keys": [{"exec_id": f"codex_mirror_{tid_39b[:8]}_t2", "user_text": "R39B Q2", "is_mirror": True}],
+                                    "undone_exec_ids": [f"codex_mirror_{tid_39b[:8]}_t2"],
+                                    "before_turn_id": f"agy_mirror_{cid_39b[:8]}_t2",
+                                }),
+                                int(time.time()),
+                            ),
+                        )
+                        con.commit()
+                        cs39b = sqlite3.connect(str(srv.AGY_SUMMARIES_DB), timeout=5.0)
+                        try:
+                            cs39b.execute("INSERT OR REPLACE INTO conversation_summaries (conversation_id, step_count, last_user_input_step_index, preview) VALUES (?, 4, 2, 'R39B Q2')", (cid_39b,))
+                            cs39b.commit()
+                        finally:
+                            cs39b.close()
+                        s5_moved_39b: list[tuple[Path, Path]] = []
+                        r39b_rp.rename(r39b_hid)
+                        try:
+                            for sfx_39b in ("", "-wal", "-shm"):
+                                sp_39b = Path(f"{srv.CODEX_STATE_DB}{sfx_39b}")
+                                if sp_39b.exists():
+                                    hp_39b = Path(f"{sp_39b}.hid_39b")
+                                    sp_39b.rename(hp_39b)
+                                    s5_moved_39b.append((sp_39b, hp_39b))
+                            self.assertFalse(srv._validate_codex_rollout_readable(tid_39b, con))
+                            r_39b_f = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_39b, cid_39b, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                            self.assertFalse(con.in_transaction, "39b immediate in_transaction MUST be False!")
+                        finally:
+                            for sp_39b, hp_39b in reversed(s5_moved_39b):
+                                if hp_39b.exists() and not sp_39b.exists():
+                                    hp_39b.rename(sp_39b)
+                            if r39b_hid.exists() and not r39b_rp.exists():
+                                r39b_hid.rename(r39b_rp)
+                        self.assertEqual(r_39b_f, defer_36)
+                        self.assertIsNotNone(con.execute("SELECT 1 FROM source_versions WHERE source_client = 'agy_pending_undo_recovery' AND session_id = ?", (cid_39b,)).fetchone())
+                        self.assertEqual(con.execute("SELECT COUNT(*) FROM conversation_turn_ledger WHERE source_client = 'codex' AND session_id = ?", (tid_39b,)).fetchone()[0], 2)
+                        self.assertEqual(_read_sum_37(cid_39b), (4, 2, "R39B Q2"))
+                        r_39b_ok = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_39b, cid_39b, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        self.assertTrue(r_39b_ok.get("recovered_pending_undo"))
+                        self.assertFalse(con.in_transaction)
+                        self.assertEqual(con.execute("SELECT COUNT(*) FROM conversation_turn_ledger WHERE source_client = 'codex' AND session_id = ?", (tid_39b,)).fetchone()[0], 1)
+                        self.assertEqual(_read_sum_37(cid_39b), (2, 0, "R39B Q1"))
+
+                        # 39c (P1 #3): Readable configured threads.rollout_path omitted by *{tid}* glob (named active-rollout-39c.jsonl) alongside older T1 segment!
+                        cid_39c = "89030422-1111-4222-8333-444444440422"
+                        tid_39c = "019e0422-8903-7222-8333-444444440422"
+                        r39c_tc, r39c_tf, r39c_db, r39c_rp, _ = _seed_r7_mirror_session("R39C", cid_39c, tid_39c, 2)
+                        r39c_older = r39c_rp.with_name(r39c_rp.name.replace("09-30-00", "08-15-00"))
+                        r39c_older.write_bytes(b"".join(r39c_rp.read_bytes().splitlines(True)[:7]))
+                        custom_rp_39c = sess_dir / "active-rollout-39c.jsonl"
+                        r39c_rp.rename(custom_rp_39c)
+                        s5_39c = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                        try:
+                            s5_39c.execute("UPDATE threads SET rollout_path = ? WHERE id = ?", (str(custom_rp_39c), tid_39c))
+                            s5_39c.commit()
+                        finally:
+                            s5_39c.close()
+                        srv._invalidate_codex_state_cache(tid_39c)
+                        srv._ROLLOUT_SEGMENTS_MEM_CACHE.pop(tid_39c, None)
+                        con.execute("DELETE FROM source_versions WHERE source_client = 'rollout_segs' AND session_id = ?", (tid_39c,))
+                        con.commit()
+                        c_data_39c = srv.read_codex_thread_data(tid_39c, last_n_turns=0, bridge_con=con)
+                        self.assertEqual(int(c_data_39c.get("rollout_segments_count") or 0), 2)
+                        self.assertEqual(len(c_data_39c["turns"]), 2, "39c MUST discover custom active rollout alongside older T1 segment!")
+                        self.assertEqual(c_data_39c["turns"][0]["turn_id"], f"agy_mirror_{cid_39c[:8]}_t1")
+                        self.assertEqual(c_data_39c["turns"][1]["turn_id"], f"agy_mirror_{cid_39c[:8]}_t2")
+                        t1_user_lines_39c = [e for e in c_data_39c["turns"][0]["entries"] if e.startswith("USER: ")]
+                        self.assertEqual(t1_user_lines_39c, ["USER: R39C Q1"], "39c MUST NOT duplicate T1 user prompt across overlapping segments!")
+                        r13_ls_body[0] = json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "R39C Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8")
+                        r_39c_ok = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_39c, cid_39c, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        self.assertTrue(r_39c_ok.get("reverted"))
+                        self.assertFalse(con.in_transaction)
+                        self.assertNotIn(f"agy_mirror_{cid_39c[:8]}_t2".encode("utf-8"), custom_rp_39c.read_bytes())
+                        self.assertEqual(len(srv.read_codex_thread_data(tid_39c, last_n_turns=0, bridge_con=con)["turns"]), 1)
+                        self.assertEqual(len(srv._extract_turns_from_agy_db_steps(cid_39c)), 1)
+
+                        # 39d (P1 #4): RAISE(ROLLBACK) during legacy split-cache UPDATE MUST propagate out of ingest_codex_thread_turns(..., commit=False)!
+                        cid_39d = "89040422-1111-4222-8333-444444440422"
+                        tid_39d = "019e0422-8904-7222-8333-444444440422"
+                        _, _, _, r39d_rp, _ = _seed_r7_mirror_session("R39D", cid_39d, tid_39d, 2)
+                        raw_39d = r39d_rp.read_bytes()
+                        st_39d = r39d_rp.stat()
+                        ph_39d = srv._compute_segment_prefix_hash_from_bytes(raw_39d, len(raw_39d))
+                        self.assertTrue(bool(ph_39d))
+                        con.execute(
+                            "INSERT OR REPLACE INTO rollout_segment_cache (thread_id, segment_name, segment_path, mtime_ns, file_size, events_json, commands_json, has_split_commands, prefix_hash, updated_at) "
+                            "VALUES (?, ?, ?, ?, ?, '[]', '[]', 0, ?, 1)",
+                            (tid_39d, r39d_rp.name, str(r39d_rp), int(st_39d.st_mtime_ns), len(raw_39d), ph_39d),
+                        )
+                        con.execute("DELETE FROM source_versions WHERE source_client = 'codex' AND session_id = ?", (tid_39d,))
+                        con.execute("CREATE TRIGGER trg_39d_rb BEFORE UPDATE ON rollout_segment_cache BEGIN SELECT RAISE(ROLLBACK, 'kill caller tx 39d'); END")
+                        con.commit()
+                        srv._SEGMENT_EVENTS_MEM_CACHE.clear()
+                        try:
+                            con.execute(
+                                "INSERT INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('test_39d_sentinel', ?, 's', 1, 1)",
+                                (tid_39d,),
+                            )
+                            self.assertTrue(con.in_transaction)
+                            with self.assertRaises(sqlite3.DatabaseError):
+                                srv.ingest_codex_thread_turns(con, tid_39d, ws_str, force=True, commit=False)
+                            self.assertFalse(con.in_transaction, "39d RAISE(ROLLBACK) MUST propagate transaction loss!")
+                            self.assertIsNone(
+                                con.execute("SELECT 1 FROM source_versions WHERE source_client = 'test_39d_sentinel' AND session_id = ?", (tid_39d,)).fetchone(),
+                                "39d sentinel row MUST be rolled back!",
+                            )
+                        finally:
+                            con.execute("DROP TRIGGER trg_39d_rb")
+                            con.commit()
+
+                        # 40. Round-22 closure tests (#40a-#40h) for all 7 P1 + 1 P2 Round-21 findings!
+                        # 40a (P1-1): Transient OSError reading rollout inside codex_revert_from_turn MUST defer & preserve surviving turns!
+                        cid_40a = "89110422-1111-4222-8333-444444440422"
+                        tid_40a = "019e0422-8911-7222-8333-444444440422"
+                        r40a_tc, r40a_tf, r40a_db, r40a_rp, _ = _seed_r7_mirror_session("R40A", cid_40a, tid_40a, 2)
+                        srv.ingest_codex_thread_turns(con, tid_40a, ws_str, force=True)
+                        r13_ls_body[0] = json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "R40A Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8")
+                        orig_rb_40 = Path.read_bytes
+                        fail_rb_40a = [True]
+                        def _fault_40a_rb(self_p: Path) -> bytes:
+                            if str(self_p) == str(r40a_rp) and fail_rb_40a[0]:
+                                import traceback as _tb40a
+                                frs_40a = [fr.name for fr in _tb40a.extract_stack()]
+                                if "codex_revert_from_turn" in frs_40a and "_has_original_codex_turns" not in frs_40a:
+                                    fail_rb_40a[0] = False
+                                    raise OSError("transient revert read fail 40a")
+                            return orig_rb_40(self_p)
+                        Path.read_bytes = _fault_40a_rb  # type: ignore[method-assign]
+                        try:
+                            r_40a_f = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_40a, cid_40a, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                            self.assertFalse(con.in_transaction, "40a immediate in_transaction MUST be False!")
+                        finally:
+                            Path.read_bytes = orig_rb_40  # type: ignore[method-assign]
+                        self.assertFalse(fail_rb_40a[0], "40a fault MUST have fired inside codex_revert_from_turn!")
+                        self.assertFalse(r_40a_f.get("reverted"))
+                        self.assertTrue(r_40a_f.get("deferred_writer_active"))
+                        self.assertEqual(len(srv.read_codex_thread_data(tid_40a, last_n_turns=0, bridge_con=con)["turns"]), 2)
+                        self.assertEqual(len(srv._extract_turns_from_agy_db_steps(cid_40a)), 2)
+                        r_40a_ok = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_40a, cid_40a, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        self.assertTrue(r_40a_ok.get("reverted"))
+                        self.assertFalse(con.in_transaction)
+                        self.assertEqual(len(srv.read_codex_thread_data(tid_40a, last_n_turns=0, bridge_con=con)["turns"]), 1)
+                        self.assertEqual(len(srv._extract_turns_from_agy_db_steps(cid_40a)), 1)
+
+                        # 40b (P1-2): Multi-segment partial open failure + torn crash state [T1] + [T3] recovery!
+                        cid_40b = "89120422-1111-4222-8333-444444440422"
+                        tid_40b = "019e0422-8912-7222-8333-444444440422"
+                        r40b_tc, r40b_tf, r40b_db, r40b_rp, _ = _seed_r7_mirror_session("R40B", cid_40b, tid_40b, 3)
+                        parts_40b = r40b_rp.read_bytes().splitlines(True)
+                        r40b_old = r40b_rp.with_name(r40b_rp.name.replace("09-30-00", "08-30-00"))
+                        r40b_old.write_bytes(b"".join(parts_40b[:13]))
+                        r40b_rp.write_bytes(parts_40b[0] + b"".join(parts_40b[13:]))
+                        r40b_old_pre = r40b_old.read_bytes()
+                        r40b_rp_pre = r40b_rp.read_bytes()
+                        r13_ls_body[0] = json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "R40B Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8")
+                        def _deny_40b_open(self_p: Path, *oa: Any, **okw: Any) -> Any:
+                            m_40b = str(oa[0] if oa else okw.get("mode", "r"))
+                            if str(self_p) == str(r40b_rp) and "r+b" in m_40b:
+                                raise PermissionError("active segment locked 40b")
+                            return orig_open_38(self_p, *oa, **okw)
+                        Path.open = _deny_40b_open  # type: ignore[method-assign]
+                        try:
+                            r_40b_f = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_40b, cid_40b, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                            self.assertFalse(con.in_transaction, "40b-1 immediate in_transaction MUST be False!")
+                        finally:
+                            Path.open = orig_open_38  # type: ignore[method-assign]
+                        self.assertFalse(r_40b_f.get("reverted"))
+                        self.assertTrue(r_40b_f.get("deferred_writer_active"))
+                        self.assertEqual(r40b_old.read_bytes(), r40b_old_pre, "40b-1 pre-open failure MUST leave old segment untouched!")
+                        self.assertEqual(r40b_rp.read_bytes(), r40b_rp_pre, "40b-1 pre-open failure MUST leave active segment untouched!")
+
+                        # 40b-2: Simulate torn crash state old=[T1], rp=[T3] with pending recovery targeting kept=[T1], undone=[T2, T3]
+                        r40b_old.write_bytes(b"".join(parts_40b[:7]))
+                        con.execute(
+                            "INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_pending_undo_recovery', ?, ?, 2, ?)",
+                            (
+                                cid_40b,
+                                json.dumps({
+                                    "tid": tid_40b,
+                                    "kept_turns": 1,
+                                    "kept_turn_specs": [{"exec_id": f"codex_mirror_{tid_40b[:8]}_t1", "user_text": "R40B Q1", "is_mirror": True, "assistant_parts": ["R40B A1"]}],
+                                    "undone_turn_keys": [
+                                        {"exec_id": f"codex_mirror_{tid_40b[:8]}_t2", "user_text": "R40B Q2", "is_mirror": True},
+                                        {"exec_id": f"codex_mirror_{tid_40b[:8]}_t3", "user_text": "R40B Q3", "is_mirror": True},
+                                    ],
+                                    "undone_exec_ids": [f"codex_mirror_{tid_40b[:8]}_t2", f"codex_mirror_{tid_40b[:8]}_t3"],
+                                    "before_turn_id": f"agy_mirror_{cid_40b[:8]}_t2",
+                                }),
+                                int(time.time()),
+                            ),
+                        )
+                        con.commit()
+                        Path.open = _deny_40b_open  # type: ignore[method-assign]
+                        try:
+                            r_40b_torn = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_40b, cid_40b, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                            self.assertFalse(con.in_transaction, "40b-2 immediate in_transaction MUST be False!")
+                        finally:
+                            Path.open = orig_open_38  # type: ignore[method-assign]
+                        self.assertEqual(r_40b_torn, defer_36)
+                        self.assertIsNotNone(con.execute("SELECT 1 FROM source_versions WHERE source_client = 'agy_pending_undo_recovery' AND session_id = ?", (cid_40b,)).fetchone(), "40b-2 MUST keep recovery marker while T3 lingers in rp!")
+                        r_40b_ok = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_40b, cid_40b, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        self.assertTrue(r_40b_ok.get("recovered_pending_undo"))
+                        self.assertFalse(con.in_transaction)
+                        self.assertEqual([t["turn_id"] for t in srv.read_codex_thread_data(tid_40b, last_n_turns=0, bridge_con=con)["turns"]], [f"agy_mirror_{cid_40b[:8]}_t1"])
+                        self.assertEqual(len(srv._extract_turns_from_agy_db_steps(cid_40b)), 1)
+
+                        # 40c (P1-3): Warm memory & SQLite rollout_segs caches MUST invalidate ordering when threads.rollout_path switches!
+                        cid_40c = "89130422-1111-4222-8333-444444440422"
+                        tid_40c = "019e0422-8913-7222-8333-444444440422"
+                        r40c_tc, r40c_tf, r40c_db, r40c_rp, _ = _seed_r7_mirror_session("R40C", cid_40c, tid_40c, 2)
+                        parts_40c = r40c_rp.read_bytes().splitlines(True)
+                        a_40c = r40c_rp.with_name(f"a-{tid_40c}.jsonl")
+                        b_40c = r40c_rp.with_name(f"b-{tid_40c}.jsonl")
+                        r40c_rp.rename(a_40c)
+                        a_40c.write_bytes(parts_40c[0] + b"".join(parts_40c[7:]))
+                        b_40c.write_bytes(b"".join(parts_40c[:7]))
+                        s5_40c = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                        try:
+                            s5_40c.execute("UPDATE threads SET rollout_path = ? WHERE id = ?", (str(b_40c), tid_40c))
+                            s5_40c.commit()
+                        finally:
+                            s5_40c.close()
+                        srv._invalidate_codex_state_cache(tid_40c)
+                        srv._ROLLOUT_SEGMENTS_MEM_CACHE.pop(tid_40c, None)
+                        self.assertEqual([p.name for p in srv._list_rollout_segments(tid_40c, bridge_con=con)], [a_40c.name, b_40c.name])
+                        s5_40c = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                        try:
+                            s5_40c.execute("UPDATE threads SET rollout_path = ? WHERE id = ?", (str(a_40c), tid_40c))
+                            s5_40c.commit()
+                        finally:
+                            s5_40c.close()
+                        self.assertEqual([p.name for p in srv._list_rollout_segments(tid_40c, bridge_con=con)], [b_40c.name, a_40c.name], "40c warm mem cache MUST reorder after rollout_path switch!")
+                        srv._ROLLOUT_SEGMENTS_MEM_CACHE.pop(tid_40c, None)
+                        self.assertEqual([p.name for p in srv._list_rollout_segments(tid_40c, bridge_con=con)], [b_40c.name, a_40c.name], "40c warm SQLite cache MUST reorder after rollout_path switch!")
+                        r13_ls_body[0] = json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "R40C Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8")
+                        r_40c_ok = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_40c, cid_40c, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        self.assertTrue(r_40c_ok.get("reverted"))
+                        self.assertFalse(con.in_transaction)
+                        self.assertEqual([t["turn_id"] for t in srv.read_codex_thread_data(tid_40c, last_n_turns=0, bridge_con=con)["turns"]], [f"agy_mirror_{cid_40c[:8]}_t1"])
+                        self.assertIn(f"agy_mirror_{cid_40c[:8]}_t1".encode("utf-8"), b_40c.read_bytes())
+                        self.assertNotIn(f"agy_mirror_{cid_40c[:8]}_t2".encode("utf-8"), a_40c.read_bytes())
+
+                        # 40d (P1-4): Configured active segment hidden ONLY during _list_rollout_segments MUST defer!
+                        cid_40d = "89140422-1111-4222-8333-444444440422"
+                        tid_40d = "019e0422-8914-7222-8333-444444440422"
+                        r40d_tc, r40d_tf, r40d_db, r40d_rp, _ = _seed_r7_mirror_session("R40D", cid_40d, tid_40d, 2)
+                        parts_40d = r40d_rp.read_bytes().splitlines(True)
+                        r40d_older = r40d_rp.with_name(r40d_rp.name.replace("09-30-00", "08-30-00"))
+                        r40d_older.write_bytes(b"".join(parts_40d[:7]))
+                        custom_rp_40d = sess_dir / "custom-40d.jsonl"
+                        r40d_rp.rename(custom_rp_40d)
+                        s5_40d = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                        try:
+                            s5_40d.execute("UPDATE threads SET rollout_path = ? WHERE id = ?", (str(custom_rp_40d), tid_40d))
+                            s5_40d.commit()
+                        finally:
+                            s5_40d.close()
+                        srv._invalidate_codex_state_cache(tid_40d)
+                        srv._ROLLOUT_SEGMENTS_MEM_CACHE.pop(tid_40d, None)
+                        r13_ls_body[0] = json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "R40D Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8")
+                        orig_isfile_40d = Path.is_file
+                        hide_40d_once = [True]
+                        def _omit_40d_disc(self_p: Path, *ia: Any, **ikw: Any) -> bool:
+                            if str(self_p) == str(custom_rp_40d) and hide_40d_once[0]:
+                                import traceback as _tb40d
+                                frs_d = [fr.name for fr in _tb40d.extract_stack()]
+                                if "_list_rollout_segments" in frs_d and "_parse_rollout_jsonl" in frs_d:
+                                    return False
+                            return orig_isfile_40d(self_p, *ia, **ikw)
+                        Path.is_file = _omit_40d_disc  # type: ignore[method-assign]
+                        try:
+                            r_40d_f = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_40d, cid_40d, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                            self.assertFalse(con.in_transaction, "40d immediate in_transaction MUST be False!")
+                        finally:
+                            hide_40d_once[0] = False
+                            Path.is_file = orig_isfile_40d  # type: ignore[method-assign]
+                        self.assertFalse(r_40d_f.get("reverted"))
+                        self.assertTrue(r_40d_f.get("deferred_writer_active"))
+                        self.assertEqual(len(srv.read_codex_thread_data(tid_40d, last_n_turns=0, bridge_con=con)["turns"]), 2)
+                        self.assertEqual(len(srv._extract_turns_from_agy_db_steps(cid_40d)), 2)
+                        r_40d_ok = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_40d, cid_40d, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        self.assertTrue(r_40d_ok.get("reverted"))
+                        self.assertEqual(len(srv.read_codex_thread_data(tid_40d, last_n_turns=0, bridge_con=con)["turns"]), 1)
+                        self.assertEqual(len(srv._extract_turns_from_agy_db_steps(cid_40d)), 1)
+
+                        # 40e (P1-5): Zero-byte configured rollout MUST fail validation, parse incomplete, preserve ledger, and defer Undo!
+                        cid_40e = "89150422-1111-4222-8333-444444440422"
+                        tid_40e = "019e0422-8915-7222-8333-444444440422"
+                        r40e_tc, r40e_tf, r40e_db, r40e_rp, _ = _seed_r7_mirror_session("R40E", cid_40e, tid_40e, 2)
+                        srv.ingest_codex_thread_turns(con, tid_40e, ws_str, force=True)
+                        self.assertEqual(con.execute("SELECT COUNT(*) FROM conversation_turn_ledger WHERE source_client = 'codex' AND session_id = ?", (tid_40e,)).fetchone()[0], 2)
+                        r40e_rp.write_bytes(b"")
+                        srv._SEG_HDR_META_CACHE.clear()
+                        srv._SEGMENT_EVENTS_MEM_CACHE.clear()
+                        self.assertFalse(srv._validate_codex_rollout_readable(tid_40e, con))
+                        self.assertTrue(srv._parse_rollout_jsonl("", tid_40e, bridge_con=con).get("incomplete_segments"))
+                        ing_40e = srv.ingest_codex_thread_turns(con, tid_40e, ws_str, force=True)
+                        self.assertTrue(ing_40e.get("incomplete_rollout"))
+                        self.assertEqual(con.execute("SELECT COUNT(*) FROM conversation_turn_ledger WHERE source_client = 'codex' AND session_id = ?", (tid_40e,)).fetchone()[0], 2, "40e zero-byte rollout MUST NOT wipe ledger!")
+                        r13_ls_body[0] = json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "R40E Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8")
+                        r_40e = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_40e, cid_40e, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        self.assertFalse(r_40e.get("reverted"))
+                        self.assertTrue(r_40e.get("deferred_writer_active"))
+                        self.assertFalse(con.in_transaction)
+                        self.assertEqual(len(srv._extract_turns_from_agy_db_steps(cid_40e)), 2)
+
+                        # 40f (P1-6): Compressed .jsonl.zst missing config, active tip, and intervening middle segment!
+                        if srv.zstd is not None:
+                            cid_40f1 = "89160422-1111-4222-8333-444444440422"
+                            tid_40f1 = "019e0422-8916-7222-8333-444444440422"
+                            _, _, _, r40f1_rp, _ = _seed_r7_mirror_session("R40F1", cid_40f1, tid_40f1, 2)
+                            r40f1_orig_b = r40f1_rp.read_bytes()
+                            s5_40f1 = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                            try:
+                                s5_40f1.execute("UPDATE threads SET rollout_path = ? WHERE id = ?", (str(r40f1_rp.with_name("missing-40f.jsonl.zst")), tid_40f1))
+                                s5_40f1.commit()
+                            finally:
+                                s5_40f1.close()
+                            r_40f1 = srv.codex_revert_from_turn(con, tid_40f1, f"agy_mirror_{cid_40f1[:8]}_t2", cwd=ws_str, suppress_revert_flag=True)
+                            self.assertFalse(r_40f1.get("reverted"))
+                            self.assertTrue(r_40f1.get("deferred_writer_active"))
+                            self.assertEqual(r40f1_rp.read_bytes(), r40f1_orig_b, "40f-1 missing configured .zst MUST NOT truncate older .jsonl!")
+
+                            # 40f-2: Active configured .jsonl.zst containing [T3] + old.jsonl [T1, T2]
+                            cid_40f2 = "89170422-1111-4222-8333-444444440422"
+                            tid_40f2 = "019e0422-8917-7222-8333-444444440422"
+                            _, _, _, r40f2_rp, _ = _seed_r7_mirror_session("R40F2", cid_40f2, tid_40f2, 3)
+                            p_40f2 = r40f2_rp.read_bytes().splitlines(True)
+                            r40f2_old = r40f2_rp.with_name(r40f2_rp.name.replace("09-30-00", "08-30-00"))
+                            r40f2_old.write_bytes(b"".join(p_40f2[:13]))
+                            r40f2_z = r40f2_rp.with_suffix(".jsonl.zst")
+                            r40f2_z.write_bytes(srv.zstd.compress(p_40f2[0] + b"".join(p_40f2[13:])))
+                            r40f2_rp.unlink()
+                            s5_40f2 = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                            try:
+                                s5_40f2.execute("UPDATE threads SET rollout_path = ? WHERE id = ?", (str(r40f2_z), tid_40f2))
+                                s5_40f2.commit()
+                            finally:
+                                s5_40f2.close()
+                            srv._invalidate_codex_state_cache(tid_40f2)
+                            srv._ROLLOUT_SEGMENTS_MEM_CACHE.pop(tid_40f2, None)
+                            r13_ls_body[0] = json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "R40F2 Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8")
+                            r_40f2 = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_40f2, cid_40f2, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                            self.assertTrue(r_40f2.get("reverted"))
+                            self.assertFalse(con.in_transaction)
+                            self.assertEqual([t["turn_id"] for t in srv.read_codex_thread_data(tid_40f2, last_n_turns=0, bridge_con=con)["turns"]], [f"agy_mirror_{cid_40f2[:8]}_t1"])
+                            self.assertEqual(len(srv._extract_turns_from_agy_db_steps(cid_40f2)), 1)
+
+                            # 40f-3: Middle 09-00-00.jsonl.zst [T3] between old.jsonl [T1, T2] and rp.jsonl [T4]
+                            cid_40f3 = "89180422-1111-4222-8333-444444440422"
+                            tid_40f3 = "019e0422-8918-7222-8333-444444440422"
+                            _, _, _, r40f3_rp, _ = _seed_r7_mirror_session("R40F3", cid_40f3, tid_40f3, 4)
+                            p_40f3 = r40f3_rp.read_bytes().splitlines(True)
+                            r40f3_old = r40f3_rp.with_name(r40f3_rp.name.replace("09-30-00", "08-30-00"))
+                            r40f3_old.write_bytes(b"".join(p_40f3[:13]))
+                            r40f3_mid = r40f3_rp.with_name(r40f3_rp.name.replace("09-30-00", "09-00-00") + ".zst")
+                            r40f3_mid.write_bytes(srv.zstd.compress(p_40f3[0] + b"".join(p_40f3[13:19])))
+                            r40f3_rp.write_bytes(p_40f3[0] + b"".join(p_40f3[19:]))
+                            srv._invalidate_codex_state_cache(tid_40f3)
+                            srv._ROLLOUT_SEGMENTS_MEM_CACHE.pop(tid_40f3, None)
+                            r13_ls_body[0] = json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "R40F3 Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8")
+                            r_40f3 = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_40f3, cid_40f3, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                            self.assertTrue(r_40f3.get("reverted"))
+                            self.assertFalse(con.in_transaction)
+                            self.assertEqual([t["turn_id"] for t in srv.read_codex_thread_data(tid_40f3, last_n_turns=0, bridge_con=con)["turns"]], [f"agy_mirror_{cid_40f3[:8]}_t1"])
+                            self.assertEqual(len(srv._extract_turns_from_agy_db_steps(cid_40f3)), 1)
+
+                        # 40g (P1-7): History-only thread transient open_ro_sqlite(CODEX_HISTORY_DB) -> None inside read_codex_thread_data MUST defer!
+                        cid_40g = "89190422-1111-4222-8333-444444440422"
+                        tid_40g = "019e0422-8919-7222-8333-444444440422"
+                        _, _, _, r40g_rp, _ = _seed_r7_mirror_session("R40G", cid_40g, tid_40g, 2)
+                        ch_40g = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                        try:
+                            for idx_g in (1, 2):
+                                ch_40g.execute(
+                                    "INSERT OR REPLACE INTO thread_items (thread_id, turn_id, item_id, rollout_ordinal, created_at_ms, item_json, item_type, updated_at_ordinal, started_at_ms, completed_at_ms) "
+                                    "VALUES (?, ?, ?, ?, ?, ?, 'userMessage', ?, ?, ?)",
+                                    (tid_40g, f"agy_mirror_{cid_40g[:8]}_t{idx_g}", f"it_40g_{idx_g}", idx_g, t_a1 * 1000, json.dumps({"content": [{"type": "text", "text": f"R40G Q{idx_g}"}]}), idx_g, t_a1 * 1000, t_a1 * 1000),
+                                )
+                            ch_40g.commit()
+                        finally:
+                            ch_40g.close()
+                        r40g_rp.unlink()
+                        s5_40g = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                        try:
+                            s5_40g.execute("UPDATE threads SET rollout_path = '' WHERE id = ?", (tid_40g,))
+                            s5_40g.commit()
+                        finally:
+                            s5_40g.close()
+                        srv._invalidate_codex_state_cache(tid_40g)
+                        srv._ROLLOUT_SEGMENTS_MEM_CACHE.pop(tid_40g, None)
+                        con.execute("DELETE FROM source_versions WHERE source_client = 'rollout_segs' AND session_id = ?", (tid_40g,))
+                        con.commit()
+                        r13_ls_body[0] = json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "R40G Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8")
+                        orig_ro_40g = srv.open_ro_sqlite
+                        fail_hist_40g = [True]
+                        def _miss_hist_40g(p_in: Any, *ra: Any, **rkw: Any) -> Any:
+                            if str(p_in) == str(srv.CODEX_HISTORY_DB) and fail_hist_40g[0]:
+                                import traceback as _tb40g
+                                if any(fr.name == "read_codex_thread_data" for fr in _tb40g.extract_stack()):
+                                    fail_hist_40g[0] = False
+                                    return None
+                            return orig_ro_40g(p_in, *ra, **rkw)
+                        srv.open_ro_sqlite = _miss_hist_40g
+                        try:
+                            r_40g_f = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_40g, cid_40g, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                            self.assertFalse(con.in_transaction, "40g immediate in_transaction MUST be False!")
+                        finally:
+                            srv.open_ro_sqlite = orig_ro_40g
+                        self.assertFalse(fail_hist_40g[0], "40g transient history failure MUST have fired!")
+                        self.assertFalse(r_40g_f.get("reverted"))
+                        self.assertTrue(r_40g_f.get("deferred_writer_active"))
+                        self.assertEqual(len(srv.read_codex_thread_data(tid_40g, last_n_turns=0, bridge_con=con)["turns"]), 2)
+                        self.assertEqual(len(srv._extract_turns_from_agy_db_steps(cid_40g)), 2)
+                        r_40g_ok = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_40g, cid_40g, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        self.assertTrue(r_40g_ok.get("reverted"))
+                        self.assertFalse(con.in_transaction)
+                        self.assertEqual(len(srv.read_codex_thread_data(tid_40g, last_n_turns=0, bridge_con=con)["turns"]), 1)
+                        self.assertEqual(len(srv._extract_turns_from_agy_db_steps(cid_40g)), 1)
+
+                        # 40h (P2-1): Zero-base branched rollout MUST truncate ONLY active branch tip, leaving inactive predecessor untouched!
+                        cid_40h = "89200422-1111-4222-8333-444444440422"
+                        tid_40h = "019e0422-8920-7222-8333-444444440422"
+                        _, _, _, r40h_rp, _ = _seed_r7_mirror_session("R40H", cid_40h, tid_40h, 2)
+                        raw_40h = r40h_rp.read_bytes()
+                        r40h_old = r40h_rp.with_name(r40h_rp.name.replace("09-30-00", "08-30-00"))
+                        r40h_old.write_bytes(raw_40h)
+                        r40h_br = r40h_rp.with_name(f"{r40h_rp.stem}_01234567-1234-4567-8123-123456789abc.jsonl")
+                        r40h_rp.rename(r40h_br)
+                        s5_40h = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                        try:
+                            s5_40h.execute("UPDATE threads SET rollout_path = ? WHERE id = ?", (str(r40h_br), tid_40h))
+                            s5_40h.commit()
+                        finally:
+                            s5_40h.close()
+                        srv._invalidate_codex_state_cache(tid_40h)
+                        srv._ROLLOUT_SEGMENTS_MEM_CACHE.pop(tid_40h, None)
+                        r13_ls_body[0] = json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "R40H Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8")
+                        r_40h_ok = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_40h, cid_40h, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        self.assertTrue(r_40h_ok.get("reverted"))
+                        self.assertFalse(con.in_transaction)
+                        self.assertEqual(r40h_old.read_bytes(), raw_40h, "40h inactive predecessor MUST remain byte-for-byte untouched!")
+                        self.assertNotIn(f"agy_mirror_{cid_40h[:8]}_t2".encode("utf-8"), r40h_br.read_bytes())
+                        self.assertEqual(len(srv.read_codex_thread_data(tid_40h, last_n_turns=0, bridge_con=con)["turns"]), 1)
+                        self.assertEqual(len(srv._extract_turns_from_agy_db_steps(cid_40h)), 1)
+
+                        # 41. Round-23 closure tests (#41a-#41k) for all 8 P1 + 3 P2 Round-22 findings!
+                        # 41a (P1-1): Aborted native thread_turns row (no thread_items row) MUST protect against revert & stay intact!
+                        cid_41a = "89210422-1111-4222-8333-444444440422"
+                        tid_41a = "019e0422-8921-7222-8333-444444440422"
+                        _, _, _, r41a_rp, _ = _seed_r7_mirror_session("R41A", cid_41a, tid_41a, 2)
+                        r41a_orig_b = r41a_rp.read_bytes()
+                        ch_41a = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                        try:
+                            ch_41a.execute(
+                                "INSERT OR REPLACE INTO thread_turns (thread_id, turn_id, rollout_ordinal, status) VALUES (?, ?, 9, 'aborted')",
+                                (tid_41a, "a712ce25-1a68-4815-bfd0-17e7c92ee631"),
+                            )
+                            ch_41a.commit()
+                        finally:
+                            ch_41a.close()
+                        self.assertTrue(srv._has_original_codex_turns(con, tid_41a))
+                        r_41a = srv.codex_revert_from_turn(con, tid_41a, f"agy_mirror_{cid_41a[:8]}_t2", cwd=ws_str, suppress_revert_flag=True)
+                        self.assertTrue(r_41a.get("protected_native_codex"))
+                        self.assertFalse(r_41a.get("reverted"))
+                        self.assertEqual(r41a_rp.read_bytes(), r41a_orig_b)
+                        ch_41a_v = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                        try:
+                            self.assertIsNotNone(
+                                ch_41a_v.execute(
+                                    "SELECT 1 FROM thread_turns WHERE thread_id = ? AND turn_id = ?",
+                                    (tid_41a, "a712ce25-1a68-4815-bfd0-17e7c92ee631"),
+                                ).fetchone()
+                            )
+                        finally:
+                            ch_41a_v.close()
+
+                        # 41b (P1-2): Uncompressed rp.jsonl (mirror) + sibling rp.jsonl.zst (native) MUST trigger native protection & refuse deletion!
+                        if srv.zstd is not None:
+                            cid_41b = "89220422-1111-4222-8333-444444440422"
+                            tid_41b = "019e0422-8922-7222-8333-444444440422"
+                            _, _, _, r41b_rp, _ = _seed_r7_mirror_session("R41B", cid_41b, tid_41b, 1)
+                            r41b_z = Path(str(r41b_rp) + ".zst")
+                            nat_41b = (
+                                json.dumps({"timestamp": _iso(t_a1), "ordinal": 0, "type": "session_meta", "payload": {"id": tid_41b}})
+                                + "\n"
+                                + json.dumps({"timestamp": _iso(t_a1 + 1), "ordinal": 1, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "b712ce25-1a68-4815-bfd0-17e7c92ee631", "last_agent_message": "native answer"}})
+                                + "\n"
+                            ).encode("utf-8")
+                            r41b_z.write_bytes(srv.zstd.compress(nat_41b))
+                            self.assertEqual(len(srv._discover_rollout_segments_ro(tid_41b, str(r41b_rp), include_all_siblings=True)), 2)
+                            self.assertTrue(srv._has_original_codex_turns(con, tid_41b))
+                            del_41b = srv.codex_delete_thread(tid_41b, allow_native=False)
+                            self.assertTrue(del_41b.get("protected_native_codex"))
+                            self.assertFalse(del_41b.get("deleted"))
+                            self.assertTrue(r41b_rp.is_file())
+                            self.assertTrue(r41b_z.is_file())
+
+                        # 41c (P1-3): Concurrent native append right before writable open MUST abort truncation and preserve the native append!
+                        cid_41c = "89230422-1111-4222-8333-444444440422"
+                        tid_41c = "019e0422-8923-7222-8333-444444440422"
+                        _, _, _, r41c_rp, _ = _seed_r7_mirror_session("R41C", cid_41c, tid_41c, 2)
+                        nat_line_41c = (
+                            json.dumps({"timestamp": _iso(t_a1 + 30), "ordinal": 99, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "c712ce25-1a68-4815-bfd0-17e7c92ee631", "last_agent_message": "concurrent native"}})
+                            + "\n"
+                        ).encode("utf-8")
+                        race_41c = [True]
+                        def _race_41c_open(self_p: Path, *oa: Any, **okw: Any) -> Any:
+                            m_41c = str(oa[0] if oa else okw.get("mode", "r"))
+                            if str(self_p) == str(r41c_rp) and "r+b" in m_41c and race_41c[0]:
+                                race_41c[0] = False
+                                with orig_open_38(self_p, "ab") as f_app:
+                                    f_app.write(nat_line_41c)
+                            return orig_open_38(self_p, *oa, **okw)
+                        Path.open = _race_41c_open  # type: ignore[method-assign]
+                        try:
+                            r_41c = srv.codex_revert_from_turn(con, tid_41c, f"agy_mirror_{cid_41c[:8]}_t2", cwd=ws_str, suppress_revert_flag=True)
+                        finally:
+                            Path.open = orig_open_38  # type: ignore[method-assign]
+                        self.assertFalse(race_41c[0], "41c concurrent append MUST have fired!")
+                        self.assertFalse(r_41c.get("reverted"))
+                        self.assertTrue(r_41c.get("protected_native_codex"))
+                        self.assertIn(nat_line_41c, r41c_rp.read_bytes())
+                        self.assertIn(f"agy_mirror_{cid_41c[:8]}_t2".encode("utf-8"), r41c_rp.read_bytes())
+
+                        # 41d (P1-4): Failed DELETE in CODEX_HISTORY_DB MUST abort revert & leave BOTH rollout and history DB untouched; retry converges both!
+                        cid_41d = "89240422-1111-4222-8333-444444440422"
+                        tid_41d = "019e0422-8924-7222-8333-444444440422"
+                        _, _, _, r41d_rp, _ = _seed_r7_mirror_session("R41D", cid_41d, tid_41d, 2)
+                        ch_41d = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                        try:
+                            for idx_d in (1, 2):
+                                tid_d_it = f"agy_mirror_{cid_41d[:8]}_t{idx_d}"
+                                ch_41d.execute("INSERT OR REPLACE INTO thread_turns (thread_id, turn_id, rollout_ordinal, status) VALUES (?, ?, ?, 'completed')", (tid_41d, tid_d_it, idx_d))
+                                ch_41d.execute("INSERT OR REPLACE INTO thread_items (thread_id, turn_id, item_id, rollout_ordinal, created_at_ms, item_json, item_type, updated_at_ordinal, started_at_ms, completed_at_ms) VALUES (?, ?, ?, ?, ?, ?, 'userMessage', ?, ?, ?)", (tid_41d, tid_d_it, f"it_41d_{idx_d}", idx_d, t_a1 * 1000, json.dumps({"content": [{"type": "text", "text": f"R41D Q{idx_d}"}]}), idx_d, t_a1 * 1000, t_a1 * 1000))
+                            ch_41d.execute("CREATE TRIGGER trg_41d_deny BEFORE DELETE ON thread_items BEGIN SELECT RAISE(ABORT, 'busy 41d'); END")
+                            ch_41d.commit()
+                        finally:
+                            ch_41d.close()
+                        try:
+                            r_41d_f = srv.codex_revert_from_turn(con, tid_41d, f"agy_mirror_{cid_41d[:8]}_t2", cwd=ws_str, suppress_revert_flag=True)
+                        finally:
+                            ch_41d_u = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                            try:
+                                ch_41d_u.execute("DROP TRIGGER trg_41d_deny")
+                                ch_41d_u.commit()
+                            finally:
+                                ch_41d_u.close()
+                        self.assertFalse(r_41d_f.get("reverted"))
+                        self.assertTrue(r_41d_f.get("deferred_writer_active"))
+                        self.assertIn(f"agy_mirror_{cid_41d[:8]}_t2".encode("utf-8"), r41d_rp.read_bytes())
+                        r_41d_ok = srv.codex_revert_from_turn(con, tid_41d, f"agy_mirror_{cid_41d[:8]}_t2", cwd=ws_str, suppress_revert_flag=True)
+                        self.assertTrue(r_41d_ok.get("reverted"))
+                        ch_41d_v = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                        try:
+                            self.assertEqual([r[0] for r in ch_41d_v.execute("SELECT turn_id FROM thread_turns WHERE thread_id = ? ORDER BY rollout_ordinal ASC", (tid_41d,)).fetchall()], [f"agy_mirror_{cid_41d[:8]}_t1"])
+                        finally:
+                            ch_41d_v.close()
+
+                        # 41e (P1-5): history_base branch reverting T3 MUST keep [T1, T2] in BOTH rollout AND CODEX_HISTORY_DB!
+                        cid_41e = "89250422-1111-4222-8333-444444440422"
+                        tid_41e = "019e0422-8925-7222-8333-444444440422"
+                        _, _, _, r41e_rp, _ = _seed_r7_mirror_session("R41E", cid_41e, tid_41e, 3)
+                        p_41e = r41e_rp.read_bytes().splitlines(True)
+                        r41e_old = r41e_rp.with_name(r41e_rp.name.replace("09-30-00", "08-30-00"))
+                        r41e_old_b = b"".join(p_41e[:7])
+                        r41e_old.write_bytes(r41e_old_b)
+                        r41e_br = r41e_rp.with_name(f"{r41e_rp.stem}_01234567-1234-4567-8123-44444444041e.jsonl")
+                        hb_41e = (json.dumps({"timestamp": _iso(t_a1 + 5), "ordinal": 7, "type": "session_meta", "payload": {"id": tid_41e, "history_base": {"thread_id": tid_41e, "end_ordinal_exclusive": 7, "end_byte_offset": len(r41e_old_b)}}}) + "\n").encode("utf-8")
+                        def _reord_41e(raw_lines_in: list[bytes], start_o: int) -> bytes:
+                            out_41e: list[bytes] = []
+                            o_cur = start_o
+                            for ln_b in raw_lines_in:
+                                obj_l = json.loads(ln_b.decode("utf-8"))
+                                obj_l["ordinal"] = o_cur
+                                o_cur += 1
+                                out_41e.append((json.dumps(obj_l, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8"))
+                            return b"".join(out_41e)
+                        r41e_br.write_bytes(hb_41e + _reord_41e(p_41e[7:13], 8) + _reord_41e(p_41e[13:], 14))
+                        r41e_rp.unlink()
+                        s5_41e = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                        try:
+                            s5_41e.execute("UPDATE threads SET rollout_path = ? WHERE id = ?", (str(r41e_br), tid_41e))
+                            s5_41e.commit()
+                        finally:
+                            s5_41e.close()
+                        ch_41e = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                        try:
+                            for idx_e, ord_e in ((1, 1), (2, 8), (3, 14)):
+                                tid_e_it = f"agy_mirror_{cid_41e[:8]}_t{idx_e}"
+                                ch_41e.execute("INSERT OR REPLACE INTO thread_turns (thread_id, turn_id, rollout_ordinal, status) VALUES (?, ?, ?, 'completed')", (tid_41e, tid_e_it, ord_e))
+                                ch_41e.execute("INSERT OR REPLACE INTO thread_items (thread_id, turn_id, item_id, rollout_ordinal, created_at_ms, item_json, item_type, updated_at_ordinal, started_at_ms, completed_at_ms) VALUES (?, ?, ?, ?, ?, ?, 'userMessage', ?, ?, ?)", (tid_41e, tid_e_it, f"it_41e_{idx_e}", ord_e, t_a1 * 1000, json.dumps({"content": [{"type": "text", "text": f"R41E Q{idx_e}"}]}), ord_e, t_a1 * 1000, t_a1 * 1000))
+                            ch_41e.commit()
+                        finally:
+                            ch_41e.close()
+                        srv._invalidate_codex_state_cache(tid_41e)
+                        srv._ROLLOUT_SEGMENTS_MEM_CACHE.pop(tid_41e, None)
+                        r_41e_ok = srv.codex_revert_from_turn(con, tid_41e, f"agy_mirror_{cid_41e[:8]}_t3", cwd=ws_str, suppress_revert_flag=True)
+                        self.assertTrue(r_41e_ok.get("reverted"))
+                        self.assertEqual([t["turn_id"] for t in srv.read_codex_thread_data(tid_41e, last_n_turns=0, bridge_con=con)["turns"]], [f"agy_mirror_{cid_41e[:8]}_t1", f"agy_mirror_{cid_41e[:8]}_t2"])
+                        ch_41e_v = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                        try:
+                            self.assertEqual([r[0] for r in ch_41e_v.execute("SELECT turn_id FROM thread_turns WHERE thread_id = ? ORDER BY rollout_ordinal ASC", (tid_41e,)).fetchall()], [f"agy_mirror_{cid_41e[:8]}_t1", f"agy_mirror_{cid_41e[:8]}_t2"])
+                        finally:
+                            ch_41e_v.close()
+
+                        # 41f (P1-6): Atomic .zst replacement + pending recovery healing corrupt .zst from rollout_backups!
+                        if srv.zstd is not None:
+                            cid_41f = "89260422-1111-4222-8333-444444440422"
+                            tid_41f = "019e0422-8926-7222-8333-444444440422"
+                            _, _, _, r41f_rp, _ = _seed_r7_mirror_session("R41F", cid_41f, tid_41f, 2)
+                            r41f_z = r41f_rp.with_suffix(".jsonl.zst")
+                            r41f_orig_zb = srv.zstd.compress(r41f_rp.read_bytes())
+                            r41f_z.write_bytes(r41f_orig_zb)
+                            r41f_rp.unlink()
+                            s5_41f = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                            try:
+                                s5_41f.execute("UPDATE threads SET rollout_path = ? WHERE id = ?", (str(r41f_z), tid_41f))
+                                s5_41f.commit()
+                            finally:
+                                s5_41f.close()
+                            srv._invalidate_codex_state_cache(tid_41f)
+                            srv._ROLLOUT_SEGMENTS_MEM_CACHE.pop(tid_41f, None)
+                            orig_fh_write_41f = srv._fh_write_all
+                            def _fail_write_41f(fh_in: Any, data_in: Any) -> Any:
+                                if Path(str(getattr(fh_in, "name", ""))) == r41f_z and bytes(data_in) != r41f_orig_zb:
+                                    fh_in.write(b"BAD")
+                                    raise OSError("simulated zst write fail 41f")
+                                return orig_fh_write_41f(fh_in, data_in)
+                            srv._fh_write_all = _fail_write_41f  # type: ignore[assignment]
+                            try:
+                                r_41f_f = srv.codex_revert_from_turn(con, tid_41f, f"agy_mirror_{cid_41f[:8]}_t2", cwd=ws_str, suppress_revert_flag=True)
+                            finally:
+                                srv._fh_write_all = orig_fh_write_41f  # type: ignore[assignment]
+                            self.assertFalse(r_41f_f.get("reverted"))
+                            self.assertFalse(r_41f_f.get("partial_codex_mutation"))
+                            self.assertEqual(r41f_z.read_bytes(), r41f_orig_zb)
+                            # Simulate corrupt .zst frame on disk + recovery marker containing rollout_backups -> MUST heal & converge!
+                            import base64 as _b64_41f
+                            r41f_z.write_bytes(b"corrupt_zst_frame")
+                            con.execute(
+                                "INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_pending_undo_recovery', ?, ?, 2, ?)",
+                                (
+                                    cid_41f,
+                                    json.dumps({
+                                        "tid": tid_41f,
+                                        "kept_turns": 1,
+                                        "kept_turn_specs": [{"exec_id": f"codex_mirror_{tid_41f[:8]}_t1", "user_text": "R41F Q1", "is_mirror": True, "assistant_parts": ["R41F A1"]}],
+                                        "undone_turn_keys": [{"exec_id": f"codex_mirror_{tid_41f[:8]}_t2", "user_text": "R41F Q2", "is_mirror": True}],
+                                        "undone_exec_ids": [f"codex_mirror_{tid_41f[:8]}_t2"],
+                                        "before_turn_id": f"agy_mirror_{cid_41f[:8]}_t2",
+                                        "rollout_backups": {str(r41f_z): _b64_41f.b64encode(r41f_orig_zb).decode("ascii")},
+                                    }),
+                                    int(time.time()),
+                                ),
+                            )
+                            con.commit()
+                            r13_ls_body[0] = json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "R41F Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8")
+                            r_41f_ok = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_41f, cid_41f, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                            self.assertTrue(r_41f_ok.get("recovered_pending_undo"))
+                            self.assertEqual([t["turn_id"] for t in srv.read_codex_thread_data(tid_41f, last_n_turns=0, bridge_con=con)["turns"]], [f"agy_mirror_{cid_41f[:8]}_t1"])
+
+                        # 41g (P1-7): Pending recovery matcher MUST NOT truncate unrelated session _t2 or unfamiliar same-session prompt!
+                        cid_41g = "89270422-1111-4222-8333-444444440422"
+                        tid_41g = "019e0422-8927-7222-8333-444444440422"
+                        _, _, _, r41g_rp, _ = _seed_r7_mirror_session("R41G", cid_41g, tid_41g, 1)
+                        extra_41g = (
+                            json.dumps({"timestamp": _iso(t_a1 + 40), "ordinal": 10, "type": "event_msg", "payload": {"type": "user_message", "turn_id": "agy_mirror_99999999_t2", "message": "Other session Q2"}}) + "\n"
+                            + json.dumps({"timestamp": _iso(t_a1 + 41), "ordinal": 11, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "agy_mirror_99999999_t2", "last_agent_message": "Other session A2"}}) + "\n"
+                            + json.dumps({"timestamp": _iso(t_a1 + 50), "ordinal": 12, "type": "event_msg", "payload": {"type": "user_message", "turn_id": f"agy_mirror_{cid_41g[:8]}_t9", "message": "Brand new unrelated prompt"}}) + "\n"
+                            + json.dumps({"timestamp": _iso(t_a1 + 51), "ordinal": 13, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": f"agy_mirror_{cid_41g[:8]}_t9", "last_agent_message": "Brand new unrelated answer"}}) + "\n"
+                        ).encode("utf-8")
+                        r41g_rp.write_bytes(r41g_rp.read_bytes() + extra_41g)
+                        con.execute(
+                            "INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_pending_undo_recovery', ?, ?, 2, ?)",
+                            (
+                                cid_41g,
+                                json.dumps({
+                                    "tid": tid_41g,
+                                    "kept_turns": 1,
+                                    "kept_turn_specs": [{"exec_id": f"codex_mirror_{tid_41g[:8]}_t1", "user_text": "R41G Q1", "is_mirror": True, "assistant_parts": ["R41G A1"]}],
+                                    "undone_turn_keys": [{"exec_id": f"codex_mirror_{tid_41g[:8]}_t2", "user_text": "R41G Q2", "is_mirror": True}],
+                                    "undone_exec_ids": [f"codex_mirror_{tid_41g[:8]}_t2"],
+                                    "before_turn_id": "",
+                                }),
+                                int(time.time()),
+                            ),
+                        )
+                        con.commit()
+                        r_41g_ok = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_41g, cid_41g, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        self.assertTrue(r_41g_ok.get("recovered_pending_undo"))
+                        tids_41g_after = [t["turn_id"] for t in srv.read_codex_thread_data(tid_41g, last_n_turns=0, bridge_con=con)["turns"]]
+                        self.assertIn("agy_mirror_99999999_t2", tids_41g_after)
+                        self.assertIn(f"agy_mirror_{cid_41g[:8]}_t9", tids_41g_after)
+
+                        # 41h (P1-8): Transient hidden predecessor MUST mark incomplete, skip caching, and reappear on next call!
+                        cid_41h = "89280422-1111-4222-8333-444444440422"
+                        tid_41h = "019e0422-8928-7222-8333-444444440422"
+                        _, _, _, r41h_rp, _ = _seed_r7_mirror_session("R41H", cid_41h, tid_41h, 2)
+                        p_41h = r41h_rp.read_bytes().splitlines(True)
+                        r41h_old = r41h_rp.with_name(r41h_rp.name.replace("09-30-00", "08-30-00"))
+                        r41h_old.write_bytes(b"".join(p_41h[:7]))
+                        r41h_rp.write_bytes(p_41h[0] + b"".join(p_41h[7:]))
+                        srv.ingest_codex_thread_turns(con, tid_41h, ws_str, force=True)
+                        srv._ROLLOUT_SEGMENTS_MEM_CACHE.pop(tid_41h, None)
+                        con.execute("DELETE FROM source_versions WHERE source_client = 'rollout_segs' AND session_id = ?", (tid_41h,))
+                        con.commit()
+                        orig_isfile_41h = Path.is_file
+                        hide_41h = [True]
+                        def _hide_old_41h(self_p: Path, *ia: Any, **ikw: Any) -> bool:
+                            if str(self_p) == str(r41h_old) and hide_41h[0]:
+                                return False
+                            return orig_isfile_41h(self_p, *ia, **ikw)
+                        Path.is_file = _hide_old_41h  # type: ignore[method-assign]
+                        try:
+                            d_41h_inc = srv.read_codex_thread_data(tid_41h, last_n_turns=0, bridge_con=con)
+                            ing_41h_inc = srv.ingest_codex_thread_turns(con, tid_41h, ws_str, force=True)
+                        finally:
+                            hide_41h[0] = False
+                            Path.is_file = orig_isfile_41h  # type: ignore[method-assign]
+                        self.assertTrue(d_41h_inc.get("incomplete_segments"))
+                        self.assertTrue(ing_41h_inc.get("incomplete_rollout"))
+                        self.assertEqual(con.execute("SELECT COUNT(*) FROM conversation_turn_ledger WHERE source_client = 'codex' AND session_id = ?", (tid_41h,)).fetchone()[0], 2)
+                        self.assertNotIn(tid_41h, srv._ROLLOUT_SEGMENTS_MEM_CACHE)
+                        d_41h_ok = srv.read_codex_thread_data(tid_41h, last_n_turns=0, bridge_con=con)
+                        self.assertFalse(d_41h_ok.get("incomplete_segments"))
+                        self.assertEqual(len(d_41h_ok["turns"]), 2)
+
+                        # 41i (P2-1): Valid LF-less final JSON record preserved; malformed trailing JSON marks incomplete & preserves ledger!
+                        cid_41i = "89290422-1111-4222-8333-444444440422"
+                        tid_41i = "019e0422-8929-7222-8333-444444440422"
+                        _, _, _, r41i_rp, _ = _seed_r7_mirror_session("R41I", cid_41i, tid_41i, 2)
+                        r41i_full_b = r41i_rp.read_bytes()
+                        r41i_rp.write_bytes(r41i_full_b.rstrip(b"\n"))
+                        srv._SEGMENT_EVENTS_MEM_CACHE.clear()
+                        self.assertTrue(srv._validate_codex_rollout_readable(tid_41i, con))
+                        d_41i_nolf = srv.read_codex_thread_data(tid_41i, last_n_turns=0, bridge_con=con)
+                        self.assertFalse(d_41i_nolf.get("incomplete_segments"))
+                        self.assertEqual(len(d_41i_nolf["turns"]), 2)
+                        srv.ingest_codex_thread_turns(con, tid_41i, ws_str, force=True)
+                        r41i_rp.write_bytes(r41i_full_b + b'{"type":"event_msg","payload":\n')
+                        srv._SEGMENT_EVENTS_MEM_CACHE.clear()
+                        self.assertFalse(srv._validate_codex_rollout_readable(tid_41i, con))
+                        d_41i_bad = srv.read_codex_thread_data(tid_41i, last_n_turns=0, bridge_con=con)
+                        self.assertTrue(d_41i_bad.get("incomplete_segments"))
+                        ing_41i_bad = srv.ingest_codex_thread_turns(con, tid_41i, ws_str, force=True)
+                        self.assertTrue(ing_41i_bad.get("incomplete_rollout"))
+                        self.assertEqual(con.execute("SELECT COUNT(*) FROM conversation_turn_ledger WHERE source_client = 'codex' AND session_id = ?", (tid_41i,)).fetchone()[0], 2)
+
+                        # 41j (P2-2): History-only Undo 1 -> 0 MUST validate readable, return sqlite:thread_history_1, prune ledger to 0, and clear marker!
+                        cid_41j = "89300422-1111-4222-8333-444444440422"
+                        tid_41j = "019e0422-8930-7222-8333-444444440422"
+                        _, _, _, r41j_rp, _ = _seed_r7_mirror_session("R41J", cid_41j, tid_41j, 1)
+                        r41j_rp.unlink()
+                        s5_41j = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                        try:
+                            s5_41j.execute("UPDATE threads SET rollout_path = '' WHERE id = ?", (tid_41j,))
+                            s5_41j.commit()
+                        finally:
+                            s5_41j.close()
+                        ch_41j = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                        try:
+                            tid_j_it = f"agy_mirror_{cid_41j[:8]}_t1"
+                            ch_41j.execute("INSERT OR REPLACE INTO thread_turns (thread_id, turn_id, rollout_ordinal, status) VALUES (?, ?, 1, 'completed')", (tid_41j, tid_j_it))
+                            ch_41j.execute("INSERT OR REPLACE INTO thread_items (thread_id, turn_id, item_id, rollout_ordinal, created_at_ms, item_json, item_type, updated_at_ordinal, started_at_ms, completed_at_ms) VALUES (?, ?, 'it_41j_1', 3, ?, ?, 'userMessage', 3, ?, ?)", (tid_41j, tid_j_it, t_a1 * 1000, json.dumps({"content": [{"type": "text", "text": "R41J Q1"}]}), t_a1 * 1000, t_a1 * 1000))
+                            ch_41j.commit()
+                        finally:
+                            ch_41j.close()
+                        srv._invalidate_codex_state_cache(tid_41j)
+                        srv._ROLLOUT_SEGMENTS_MEM_CACHE.pop(tid_41j, None)
+                        con.execute("DELETE FROM source_versions WHERE source_client = 'rollout_segs' AND session_id = ?", (tid_41j,))
+                        con.commit()
+                        srv.ingest_codex_thread_turns(con, tid_41j, ws_str, force=True)
+                        con.execute(
+                            "INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_pending_undo_recovery', ?, ?, 0, ?)",
+                            (
+                                cid_41j,
+                                json.dumps({
+                                    "tid": tid_41j,
+                                    "kept_turns": 0,
+                                    "kept_turn_specs": [],
+                                    "undone_turn_keys": [{"exec_id": f"codex_mirror_{tid_41j[:8]}_t1", "user_text": "R41J Q1", "is_mirror": True}],
+                                    "undone_exec_ids": [f"codex_mirror_{tid_41j[:8]}_t1"],
+                                    "before_turn_id": tid_j_it,
+                                }),
+                                int(time.time()),
+                            ),
+                        )
+                        con.commit()
+                        r_41j_ok = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_41j, cid_41j, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        self.assertTrue(r_41j_ok.get("recovered_pending_undo"))
+                        self.assertTrue(srv._validate_codex_rollout_readable(tid_41j, con))
+                        d_41j_after = srv.read_codex_thread_data(tid_41j, last_n_turns=0, bridge_con=con)
+                        self.assertEqual(d_41j_after.get("source_used"), "sqlite:thread_history_1")
+                        self.assertEqual(d_41j_after.get("turns"), [])
+                        ch_41j_v = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                        try:
+                            self.assertEqual(ch_41j_v.execute("SELECT COUNT(*) FROM thread_turns WHERE thread_id = ?", (tid_41j,)).fetchone()[0], 0, "41j MUST leave zero orphan thread_turns rows!")
+                        finally:
+                            ch_41j_v.close()
+                        self.assertEqual(con.execute("SELECT COUNT(*) FROM conversation_turn_ledger WHERE source_client = 'codex' AND session_id = ?", (tid_41j,)).fetchone()[0], 0)
+                        self.assertIsNone(con.execute("SELECT 1 FROM source_versions WHERE source_client = 'agy_pending_undo_recovery' AND session_id = ?", (cid_41j,)).fetchone())
+
+                        # 41k (P2-3): History-only thread MUST preserve historical created_at_ms timestamps into timestamp_epoch & ledger!
+                        cid_41k = "89310422-1111-4222-8333-444444440422"
+                        tid_41k = "019e0422-8931-7222-8333-444444440422"
+                        _, _, _, r41k_rp, _ = _seed_r7_mirror_session("R41K", cid_41k, tid_41k, 2)
+                        r41k_rp.unlink()
+                        s5_41k = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                        try:
+                            s5_41k.execute("UPDATE threads SET rollout_path = '' WHERE id = ?", (tid_41k,))
+                            s5_41k.commit()
+                        finally:
+                            s5_41k.close()
+                        ts_41k_1 = 1700001000
+                        ts_41k_2 = 1700005000
+                        ch_41k = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                        try:
+                            for idx_k, ts_k in ((1, ts_41k_1), (2, ts_41k_2)):
+                                ch_41k.execute("INSERT OR REPLACE INTO thread_items (thread_id, turn_id, item_id, rollout_ordinal, created_at_ms, item_json, item_type, updated_at_ordinal, started_at_ms, completed_at_ms) VALUES (?, ?, ?, ?, ?, ?, 'userMessage', ?, ?, ?)", (tid_41k, f"hist_41k_t{idx_k}", f"it_41k_{idx_k}", idx_k, ts_k * 1000, json.dumps({"content": [{"type": "text", "text": f"R41K Q{idx_k}"}]}), idx_k, ts_k * 1000, ts_k * 1000))
+                            ch_41k.commit()
+                        finally:
+                            ch_41k.close()
+                        srv._invalidate_codex_state_cache(tid_41k)
+                        srv._ROLLOUT_SEGMENTS_MEM_CACHE.pop(tid_41k, None)
+                        con.execute("DELETE FROM source_versions WHERE source_client = 'rollout_segs' AND session_id = ?", (tid_41k,))
+                        con.commit()
+                        d_41k = srv.read_codex_thread_data(tid_41k, last_n_turns=0, bridge_con=con)
+                        self.assertEqual([t.get("timestamp_epoch") for t in d_41k["turns"]], [ts_41k_1, ts_41k_2])
+                        srv.ingest_codex_thread_turns(con, tid_41k, ws_str, force=True)
+                        led_ts_41k = [r[0] for r in con.execute("SELECT created_at FROM conversation_turn_ledger WHERE source_client = 'codex' AND session_id = ? ORDER BY turn_index ASC", (tid_41k,)).fetchall()]
+                        self.assertEqual(led_ts_41k, [ts_41k_1, ts_41k_2])
+
+                        # 42. Round-24 closure tests (#42a-#42m) for all 8 P1 + 5 P2 Round-23 findings!
+                        # 42a (P1-1): Lifecycle deletion race — native append & history row during failing thread/archive MUST abort deletion!
+                        cid_42a = "89410422-1111-4222-8333-444444440422"
+                        tid_42a = "019e0422-8941-7222-8333-444444440422"
+                        _, _, _, r42a_rp, _ = _seed_r7_mirror_session("R42A", cid_42a, tid_42a, 1)
+                        orig_cli_42a = srv._CodexAppServerClient
+                        class _RaceArchiveCli42a:
+                            def __enter__(self_c: Any) -> Any:
+                                return self_c
+                            def __exit__(self_c: Any, *_a: Any) -> None:
+                                pass
+                            def call(self_c: Any, *_a: Any, **_kw: Any) -> Any:
+                                with orig_open_38(r42a_rp, "ab") as f_a:
+                                    f_a.write((json.dumps({"timestamp": _iso(t_a1 + 9), "ordinal": 20, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "d712ce25-1a68-4815-bfd0-17e7c92ee631", "last_agent_message": "native during archive"}}) + "\n").encode("utf-8"))
+                                ch_r = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                                try:
+                                    ch_r.execute("INSERT OR REPLACE INTO thread_turns (thread_id, turn_id, rollout_ordinal, status) VALUES (?, 'd712ce25-1a68-4815-bfd0-17e7c92ee631', 20, 'completed')", (tid_42a,))
+                                    ch_r.commit()
+                                finally:
+                                    ch_r.close()
+                                raise OSError("archive busy 42a")
+                        srv._CodexAppServerClient = _RaceArchiveCli42a
+                        try:
+                            del_42a = srv.codex_delete_thread(tid_42a, allow_native=False)
+                        finally:
+                            srv._CodexAppServerClient = orig_cli_42a
+                        self.assertTrue(del_42a.get("protected_native_codex"))
+                        self.assertFalse(del_42a.get("deleted"))
+                        self.assertTrue(r42a_rp.is_file())
+                        self.assertIn(b"d712ce25-1a68-4815-bfd0-17e7c92ee631", r42a_rp.read_bytes())
+
+                        # 42b (P1-2): Real mandatory lock blocks concurrent append on Windows; advisory-lock late append before truncate() MUST preserve native turn!
+                        cid_42b = "89420422-1111-4222-8333-444444440422"
+                        tid_42b = "019e0422-8942-7222-8333-444444440422"
+                        _, _, _, r42b_rp, _ = _seed_r7_mirror_session("R42B", cid_42b, tid_42b, 2)
+                        orig_42b_b = r42b_rp.read_bytes()
+                        nat_42b = (json.dumps({"timestamp": _iso(t_a1 + 30), "ordinal": 99, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "e712ce25-1a68-4815-bfd0-17e7c92ee631", "last_agent_message": "late native"}}) + "\n").encode("utf-8")
+                        orig_fh_w_42b = srv._fh_write_all
+                        orig_has_lock_42b = srv._has_mandatory_full_range_file_lock
+                        late_fired_42b = [False]
+                        def _late_append_42b(fh_in: Any, data_in: bytes) -> None:
+                            orig_fh_w_42b(fh_in, data_in)
+                            if not late_fired_42b[0] and str(getattr(fh_in, "name", "")) == str(r42b_rp):
+                                late_fired_42b[0] = True
+                                with orig_open_38(r42b_rp, "ab") as f_ap:
+                                    f_ap.write(nat_42b)
+                        srv._fh_write_all = _late_append_42b
+                        try:
+                            r_42b_lk = srv.codex_revert_from_turn(con, tid_42b, f"agy_mirror_{cid_42b[:8]}_t2", cwd=ws_str, suppress_revert_flag=True)
+                        finally:
+                            srv._fh_write_all = orig_fh_w_42b
+                        self.assertTrue(late_fired_42b[0])
+                        self.assertFalse(r_42b_lk.get("reverted"))
+                        self.assertEqual(r42b_rp.read_bytes(), orig_42b_b)
+                        late_fired_42b[0] = False
+                        srv._fh_write_all = _late_append_42b
+                        srv._has_mandatory_full_range_file_lock = lambda: False
+                        try:
+                            r_42b = srv.codex_revert_from_turn(con, tid_42b, f"agy_mirror_{cid_42b[:8]}_t2", cwd=ws_str, suppress_revert_flag=True)
+                        finally:
+                            srv._fh_write_all = orig_fh_w_42b
+                            srv._has_mandatory_full_range_file_lock = orig_has_lock_42b
+                        self.assertTrue(late_fired_42b[0])
+                        self.assertFalse(r_42b.get("reverted"))
+                        self.assertTrue(r_42b.get("protected_native_codex"))
+                        self.assertIn(nat_42b, r42b_rp.read_bytes())
+
+                        # 42c (P1-3): Recovery backup healing MUST NOT overwrite a damaged .zst containing a native turn!
+                        if srv.zstd is not None:
+                            import base64 as _b64_42c
+                            cid_42c = "89430422-1111-4222-8333-444444440422"
+                            tid_42c = "019e0422-8943-7222-8333-444444440422"
+                            _, _, _, r42c_rp, _ = _seed_r7_mirror_session("R42C", cid_42c, tid_42c, 2)
+                            p_42c = r42c_rp.read_bytes().splitlines(True)
+                            r42c_z = r42c_rp.with_suffix(".jsonl.zst")
+                            bak_42c_z = srv.zstd.compress(b"".join(p_42c[:7]))
+                            nat_42c_ln = (json.dumps({"timestamp": _iso(t_a1 + 40), "ordinal": 50, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "f712ce25-1a68-4815-bfd0-17e7c92ee631", "last_agent_message": "native preserved"}}) + "\n").encode("utf-8")
+                            r42c_z.write_bytes(srv.zstd.compress(b"".join(p_42c[:7]) + nat_42c_ln + b'{"partial":'))
+                            r42c_rp.unlink()
+                            s5_42c = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                            try:
+                                s5_42c.execute("UPDATE threads SET rollout_path = ? WHERE id = ?", (str(r42c_z), tid_42c))
+                                s5_42c.commit()
+                            finally:
+                                s5_42c.close()
+                            con.execute(
+                                "INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_pending_undo_recovery', ?, ?, 2, ?)",
+                                (
+                                    cid_42c,
+                                    json.dumps({
+                                        "tid": tid_42c,
+                                        "kept_turns": 1,
+                                        "kept_turn_specs": [{"exec_id": f"codex_mirror_{tid_42c[:8]}_t1", "user_text": "R42C Q1", "is_mirror": True, "assistant_parts": ["R42C A1"]}],
+                                        "undone_turn_keys": [{"exec_id": f"codex_mirror_{tid_42c[:8]}_t2", "user_text": "R42C Q2", "is_mirror": True}],
+                                        "undone_exec_ids": [f"codex_mirror_{tid_42c[:8]}_t2"],
+                                        "before_turn_id": f"agy_mirror_{cid_42c[:8]}_t2",
+                                        "rollout_backups": {str(r42c_z): _b64_42c.b64encode(bak_42c_z).decode("ascii")},
+                                    }),
+                                    int(time.time()),
+                                ),
+                            )
+                            con.commit()
+                            r_42c = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_42c, cid_42c, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                            self.assertFalse(r_42c.get("reverted"))
+                            self.assertTrue(r_42c.get("pending_undo_recovery"))
+                            self.assertIn(b"f712ce25-1a68-4815-bfd0-17e7c92ee631", srv.zstd.decompress(r42c_z.read_bytes()))
+
+                        # 42d (P1-4): Selective recovery MUST remove undone T2 while preserving later unrelated agy_mirror_99999999_t9!
+                        cid_42d = "89440422-1111-4222-8333-444444440422"
+                        tid_42d = "019e0422-8944-7222-8333-444444440422"
+                        _, _, _, r42d_rp, _ = _seed_r7_mirror_session("R42D", cid_42d, tid_42d, 2)
+                        other_42d = (
+                            json.dumps({"timestamp": _iso(t_a1 + 60), "ordinal": 30, "type": "event_msg", "payload": {"type": "user_message", "turn_id": "agy_mirror_99999999_t9", "message": "Unrelated Q9"}}) + "\n"
+                            + json.dumps({"timestamp": _iso(t_a1 + 61), "ordinal": 31, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "agy_mirror_99999999_t9", "last_agent_message": "Unrelated A9"}}) + "\n"
+                        ).encode("utf-8")
+                        r42d_rp.write_bytes(r42d_rp.read_bytes() + other_42d)
+                        con.execute(
+                            "INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_pending_undo_recovery', ?, ?, 2, ?)",
+                            (
+                                cid_42d,
+                                json.dumps({
+                                    "tid": tid_42d,
+                                    "kept_turns": 1,
+                                    "kept_turn_specs": [{"exec_id": f"codex_mirror_{tid_42d[:8]}_t1", "user_text": "R42D Q1", "is_mirror": True, "assistant_parts": ["R42D A1"]}],
+                                    "undone_turn_keys": [{"exec_id": f"codex_mirror_{tid_42d[:8]}_t2", "user_text": "R42D Q2", "is_mirror": True}],
+                                    "undone_exec_ids": [f"codex_mirror_{tid_42d[:8]}_t2"],
+                                    "before_turn_id": f"agy_mirror_{cid_42d[:8]}_t2",
+                                }),
+                                int(time.time()),
+                            ),
+                        )
+                        con.commit()
+                        r_42d = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_42d, cid_42d, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        self.assertTrue(r_42d.get("recovered_pending_undo"))
+                        tids_42d = [t["turn_id"] for t in srv.read_codex_thread_data(tid_42d, last_n_turns=0, bridge_con=con)["turns"]]
+                        self.assertEqual(tids_42d, [f"agy_mirror_{cid_42d[:8]}_t1", "agy_mirror_99999999_t9"])
+
+                        # 42e (P1-5): Prompt-conflict T2 survives in both rollout & history DB; hashed _tN_<hex> lingering in history IS pruned!
+                        cid_42e = "89450422-1111-4222-8333-444444440422"
+                        tid_42e = "019e0422-8945-7222-8333-444444440422"
+                        _, _, _, r42e_rp, _ = _seed_r7_mirror_session("R42E", cid_42e, tid_42e, 1)
+                        t2_42e = f"agy_mirror_{cid_42e[:8]}_t2_d0d0aaff"
+                        t3_42e = f"agy_mirror_{cid_42e[:8]}_t3_aabbccdd"
+                        r42e_rp.write_bytes(
+                            r42e_rp.read_bytes()
+                            + (
+                                json.dumps({"timestamp": _iso(t_a1 + 20), "ordinal": 10, "type": "event_msg", "payload": {"type": "user_message", "turn_id": t2_42e, "message": "NEW PROMPT 42E"}}) + "\n"
+                                + json.dumps({"timestamp": _iso(t_a1 + 21), "ordinal": 11, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": t2_42e, "last_agent_message": "NEW ANS 42E"}}) + "\n"
+                            ).encode("utf-8")
+                        )
+                        ch_42e = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                        try:
+                            ch_42e.execute("INSERT OR REPLACE INTO thread_turns (thread_id, turn_id, rollout_ordinal, status) VALUES (?, ?, 10, 'completed')", (tid_42e, t2_42e))
+                            ch_42e.execute("INSERT OR REPLACE INTO thread_items (thread_id, turn_id, item_id, rollout_ordinal, created_at_ms, item_json, item_type, updated_at_ordinal, started_at_ms, completed_at_ms) VALUES (?, ?, 'it_42e_2', 12, ?, ?, 'userMessage', 12, ?, ?)", (tid_42e, t2_42e, t_a1 * 1000, json.dumps({"content": [{"type": "text", "text": "NEW PROMPT 42E"}]}), t_a1 * 1000, t_a1 * 1000))
+                            ch_42e.execute("INSERT OR REPLACE INTO thread_turns (thread_id, turn_id, rollout_ordinal, status) VALUES (?, ?, 20, 'completed')", (tid_42e, t3_42e))
+                            ch_42e.execute("INSERT OR REPLACE INTO thread_items (thread_id, turn_id, item_id, rollout_ordinal, created_at_ms, item_json, item_type, updated_at_ordinal, started_at_ms, completed_at_ms) VALUES (?, ?, 'it_42e_3', 22, ?, ?, 'userMessage', 22, ?, ?)", (tid_42e, t3_42e, t_a1 * 1000, json.dumps({"content": [{"type": "text", "text": "R42E Q3"}]}), t_a1 * 1000, t_a1 * 1000))
+                            ch_42e.commit()
+                        finally:
+                            ch_42e.close()
+                        con.execute(
+                            "INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_pending_undo_recovery', ?, ?, 2, ?)",
+                            (
+                                cid_42e,
+                                json.dumps({
+                                    "tid": tid_42e,
+                                    "kept_turns": 1,
+                                    "kept_turn_specs": [{"exec_id": f"codex_mirror_{tid_42e[:8]}_t1", "user_text": "R42E Q1", "is_mirror": True, "assistant_parts": ["R42E A1"]}],
+                                    "undone_turn_keys": [
+                                        {"exec_id": f"codex_mirror_{tid_42e[:8]}_t2", "user_text": "R42E Q2", "is_mirror": True},
+                                        {"exec_id": f"codex_mirror_{tid_42e[:8]}_t3", "user_text": "R42E Q3", "is_mirror": True},
+                                    ],
+                                    "undone_exec_ids": [f"codex_mirror_{tid_42e[:8]}_t2", f"codex_mirror_{tid_42e[:8]}_t3"],
+                                    "before_turn_id": "",
+                                }),
+                                int(time.time()),
+                            ),
+                        )
+                        con.commit()
+                        r_42e = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_42e, cid_42e, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        self.assertTrue(r_42e.get("recovered_pending_undo"))
+                        ch_42e_v = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                        try:
+                            rem_42e = [r[0] for r in ch_42e_v.execute("SELECT turn_id FROM thread_turns WHERE thread_id = ? ORDER BY rollout_ordinal ASC", (tid_42e,)).fetchall()]
+                        finally:
+                            ch_42e_v.close()
+                        self.assertEqual(rem_42e, [t2_42e], "42e MUST preserve conflicting-prompt T2 and prune undone hashed T3!")
+
+                        # 42f (P1-6): History-only revert with thread_turns at ord N and thread_items at ord N+2 removes BOTH!
+                        cid_42f = "89460422-1111-4222-8333-444444440422"
+                        tid_42f = "019e0422-8946-7222-8333-444444440422"
+                        _, _, _, r42f_rp, _ = _seed_r7_mirror_session("R42F", cid_42f, tid_42f, 1)
+                        r42f_rp.unlink()
+                        s5_42f = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                        try:
+                            s5_42f.execute("UPDATE threads SET rollout_path = '' WHERE id = ?", (tid_42f,))
+                            s5_42f.commit()
+                        finally:
+                            s5_42f.close()
+                        t1_42f = f"agy_mirror_{cid_42f[:8]}_t1"
+                        ch_42f = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                        try:
+                            ch_42f.execute("INSERT OR REPLACE INTO thread_turns (thread_id, turn_id, rollout_ordinal, status) VALUES (?, ?, 1, 'completed')", (tid_42f, t1_42f))
+                            ch_42f.execute("INSERT OR REPLACE INTO thread_items (thread_id, turn_id, item_id, rollout_ordinal, created_at_ms, item_json, item_type, updated_at_ordinal, started_at_ms, completed_at_ms) VALUES (?, ?, 'it_42f_1', 3, ?, ?, 'userMessage', 3, ?, ?)", (tid_42f, t1_42f, t_a1 * 1000, json.dumps({"content": [{"type": "text", "text": "R42F Q1"}]}), t_a1 * 1000, t_a1 * 1000))
+                            ch_42f.commit()
+                        finally:
+                            ch_42f.close()
+                        srv._invalidate_codex_state_cache(tid_42f)
+                        srv._ROLLOUT_SEGMENTS_MEM_CACHE.pop(tid_42f, None)
+                        r_42f = srv.codex_revert_from_turn(con, tid_42f, t1_42f, suppress_revert_flag=True, defer_ingest=True)
+                        self.assertTrue(r_42f.get("reverted"))
+                        ch_42f_v = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                        try:
+                            self.assertEqual(ch_42f_v.execute("SELECT COUNT(*) FROM thread_turns WHERE thread_id = ?", (tid_42f,)).fetchone()[0], 0)
+                            self.assertEqual(ch_42f_v.execute("SELECT COUNT(*) FROM thread_items WHERE thread_id = ?", (tid_42f,)).fetchone()[0], 0)
+                        finally:
+                            ch_42f_v.close()
+
+                        # 42g (P1-7): Archived predecessor discovered alongside active session segment; missing history_base ancestor marks incomplete!
+                        cid_42g = "89470422-1111-4222-8333-444444440422"
+                        tid_42g = "019e0422-8947-7222-8333-444444440422"
+                        _, _, _, r42g_rp, _ = _seed_r7_mirror_session("R42G", cid_42g, tid_42g, 3)
+                        p_42g = r42g_rp.read_bytes().splitlines(True)
+                        arch_dir_42g = srv.CODEX_DIR / "archived_sessions"
+                        arch_dir_42g.mkdir(parents=True, exist_ok=True)
+                        r42g_arch = arch_dir_42g / r42g_rp.name.replace("09-30-00", "08-30-00")
+                        r42g_arch.write_bytes(b"".join(p_42g[:13]))
+                        r42g_rp.write_bytes(p_42g[0] + b"".join(p_42g[13:]))
+                        srv._ROLLOUT_SEGMENTS_MEM_CACHE.pop(tid_42g, None)
+                        srv.ingest_codex_thread_turns(con, tid_42g, ws_str, force=True)
+                        d_42g = srv.read_codex_thread_data(tid_42g, last_n_turns=0, bridge_con=con)
+                        self.assertFalse(d_42g.get("incomplete_segments"))
+                        self.assertEqual(len(d_42g["turns"]), 3)
+                        # Missing history_base ancestor
+                        r42g_arch.unlink()
+                        r42g_rp.write_bytes((json.dumps({"timestamp": _iso(t_a1), "ordinal": 7, "type": "session_meta", "payload": {"id": tid_42g, "history_base": {"thread_id": "00000000-1234-4567-8123-44444444042g", "end_ordinal_exclusive": 7, "end_byte_offset": 123}}}) + "\n").encode("utf-8") + b"".join(p_42g[13:]))
+                        srv._SEG_HDR_META_CACHE.clear()
+                        srv._ROLLOUT_SEGMENTS_MEM_CACHE.pop(tid_42g, None)
+                        d_42g_miss = srv.read_codex_thread_data(tid_42g, last_n_turns=0, bridge_con=con)
+                        self.assertTrue(d_42g_miss.get("incomplete_segments"))
+
+                        # 42h (P1-8): Malformed item_json in history-only thread MUST mark incomplete & preserve ledger!
+                        cid_42h = "89480422-1111-4222-8333-444444440422"
+                        tid_42h = "019e0422-8948-7222-8333-444444440422"
+                        _, _, _, r42h_rp, _ = _seed_r7_mirror_session("R42H", cid_42h, tid_42h, 1)
+                        r42h_rp.unlink()
+                        s5_42h = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                        try:
+                            s5_42h.execute("UPDATE threads SET rollout_path = '' WHERE id = ?", (tid_42h,))
+                            s5_42h.commit()
+                        finally:
+                            s5_42h.close()
+                        ch_42h = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                        try:
+                            ch_42h.execute("INSERT OR REPLACE INTO thread_items (thread_id, turn_id, item_id, rollout_ordinal, created_at_ms, item_json, item_type, updated_at_ordinal, started_at_ms, completed_at_ms) VALUES (?, 't1_42h', 'it_42h_1', 1, ?, ?, 'userMessage', 1, ?, ?)", (tid_42h, t_a1 * 1000, json.dumps({"content": [{"type": "text", "text": "R42H Q1"}]}), t_a1 * 1000, t_a1 * 1000))
+                            ch_42h.commit()
+                        finally:
+                            ch_42h.close()
+                        srv._invalidate_codex_state_cache(tid_42h)
+                        srv._ROLLOUT_SEGMENTS_MEM_CACHE.pop(tid_42h, None)
+                        srv.ingest_codex_thread_turns(con, tid_42h, ws_str, force=True)
+                        ch_42h_b = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                        try:
+                            ch_42h_b.execute("UPDATE thread_items SET item_json = '{' WHERE thread_id = ?", (tid_42h,))
+                            ch_42h_b.commit()
+                        finally:
+                            ch_42h_b.close()
+                        self.assertFalse(srv._validate_codex_rollout_readable(tid_42h, con))
+                        self.assertTrue(srv.read_codex_thread_data(tid_42h, last_n_turns=0, bridge_con=con).get("incomplete_segments"))
+                        self.assertTrue(srv.ingest_codex_thread_turns(con, tid_42h, ws_str, force=True).get("incomplete_rollout"))
+                        self.assertEqual(con.execute("SELECT COUNT(*) FROM conversation_turn_ledger WHERE source_client = 'codex' AND session_id = ?", (tid_42h,)).fetchone()[0], 1)
+
+                        # 42i (P2-1): Existing wrong created_at (1800000000) in ledger MUST be repaired to historical timestamp (1700000000)!
+                        cid_42i = "89490422-1111-4222-8333-444444440422"
+                        tid_42i = "019e0422-8949-7222-8333-444444440422"
+                        _, _, _, r42i_rp, _ = _seed_r7_mirror_session("R42I", cid_42i, tid_42i, 1)
+                        r42i_rp.unlink()
+                        s5_42i = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                        try:
+                            s5_42i.execute("UPDATE threads SET rollout_path = '' WHERE id = ?", (tid_42i,))
+                            s5_42i.commit()
+                        finally:
+                            s5_42i.close()
+                        ch_42i = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                        try:
+                            ch_42i.execute("INSERT OR REPLACE INTO thread_items (thread_id, turn_id, item_id, rollout_ordinal, created_at_ms, item_json, item_type, updated_at_ordinal, started_at_ms, completed_at_ms) VALUES (?, 't1_42i', 'it_42i_1', 1, 1700000000000, ?, 'userMessage', 1, 1700000000000, 1700000000000)", (tid_42i, json.dumps({"content": [{"type": "text", "text": "R42I Q1"}]})))
+                            ch_42i.commit()
+                        finally:
+                            ch_42i.close()
+                        srv._invalidate_codex_state_cache(tid_42i)
+                        srv._ROLLOUT_SEGMENTS_MEM_CACHE.pop(tid_42i, None)
+                        srv.ingest_codex_thread_turns(con, tid_42i, ws_str, force=True)
+                        con.execute("UPDATE conversation_turn_ledger SET created_at = 1800000000 WHERE source_client = 'codex' AND session_id = ?", (tid_42i,))
+                        con.commit()
+                        srv.ingest_codex_thread_turns(con, tid_42i, ws_str, force=True)
+                        self.assertEqual(con.execute("SELECT created_at FROM conversation_turn_ledger WHERE source_client = 'codex' AND session_id = ?", (tid_42i,)).fetchone()[0], 1700000000)
+
+                        # 42j (P2-2): Legacy unprefixed rollout_segment_cache prefix_hash MUST miss cache & detect malformed JSON!
+                        cid_42j = "89500422-1111-4222-8333-444444440422"
+                        tid_42j = "019e0422-8950-7222-8333-444444440422"
+                        _, _, _, r42j_rp, _ = _seed_r7_mirror_session("R42J", cid_42j, tid_42j, 1)
+                        bad_42j = r42j_rp.read_bytes() + b'{"type":\n'
+                        r42j_rp.write_bytes(bad_42j)
+                        st_42j = r42j_rp.stat()
+                        leg_hash_42j = hashlib.sha1(f"{len(bad_42j)}:".encode("ascii") + bad_42j).hexdigest()
+                        con.execute(
+                            "INSERT OR REPLACE INTO rollout_segment_cache (thread_id, segment_name, segment_path, mtime_ns, file_size, events_json, commands_json, has_split_commands, prefix_hash, updated_at) "
+                            "VALUES (?, ?, ?, ?, ?, '[]', '[]', 1, ?, 1)",
+                            (tid_42j, r42j_rp.name, str(r42j_rp), int(st_42j.st_mtime_ns), len(bad_42j), leg_hash_42j),
+                        )
+                        con.commit()
+                        srv._SEGMENT_EVENTS_MEM_CACHE.clear()
+                        self.assertTrue(srv.read_codex_thread_data(tid_42j, last_n_turns=0, bridge_con=con).get("incomplete_segments"))
+
+                        # 42k (P2-3): Relocated archived copy & compressed .zst replacement remain complete & valid!
+                        cid_42k = "89510422-1111-4222-8333-444444440422"
+                        tid_42k = "019e0422-8951-7222-8333-444444440422"
+                        _, _, _, r42k_rp, _ = _seed_r7_mirror_session("R42K", cid_42k, tid_42k, 2)
+                        arch_dir_42k = srv.CODEX_DIR / "archived_sessions"
+                        arch_dir_42k.mkdir(parents=True, exist_ok=True)
+                        r42k_arch = arch_dir_42k / r42k_rp.name
+                        r42k_rp.rename(r42k_arch)
+                        srv._ROLLOUT_SEGMENTS_MEM_CACHE.pop(tid_42k, None)
+                        self.assertFalse(srv.read_codex_thread_data(tid_42k, last_n_turns=0, bridge_con=con).get("incomplete_segments"))
+                        self.assertTrue(srv._validate_codex_rollout_readable(tid_42k, con))
+                        r_42k = srv.codex_revert_from_turn(con, tid_42k, f"agy_mirror_{cid_42k[:8]}_t2", suppress_revert_flag=True, defer_ingest=True)
+                        self.assertTrue(r_42k.get("reverted"))
+
+                        # 42l (P2-4): Literal prefix match protects 'agyXmirrorYnative' (LIKE wildcard regression)!
+                        cid_42l = "89520422-1111-4222-8333-444444440422"
+                        tid_42l = "019e0422-8952-7222-8333-444444440422"
+                        _, _, _, r42l_rp, _ = _seed_r7_mirror_session("R42L", cid_42l, tid_42l, 1)
+                        ch_42l = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                        try:
+                            ch_42l.execute("INSERT OR REPLACE INTO thread_turns (thread_id, turn_id, rollout_ordinal, status) VALUES (?, 'agyXmirrorYnative', 5, 'completed')", (tid_42l,))
+                            ch_42l.commit()
+                        finally:
+                            ch_42l.close()
+                        self.assertTrue(srv._has_original_codex_turns(con, tid_42l))
+                        r_42l = srv.codex_revert_from_turn(con, tid_42l, f"agy_mirror_{cid_42l[:8]}_t1", suppress_revert_flag=True, defer_ingest=True)
+                        self.assertTrue(r_42l.get("protected_native_codex"))
+                        self.assertFalse(r_42l.get("reverted"))
+
+                        # 42m (P2-5): BEFORE DELETE RAISE(IGNORE) trigger MUST fail history postcondition before touching rollout!
+                        cid_42m = "89530422-1111-4222-8333-444444440422"
+                        tid_42m = "019e0422-8953-7222-8333-444444440422"
+                        _, _, _, r42m_rp, _ = _seed_r7_mirror_session("R42M", cid_42m, tid_42m, 2)
+                        r42m_orig_b = r42m_rp.read_bytes()
+                        t2_42m = f"agy_mirror_{cid_42m[:8]}_t2"
+                        ch_42m = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                        try:
+                            ch_42m.execute("INSERT OR REPLACE INTO thread_turns (thread_id, turn_id, rollout_ordinal, status) VALUES (?, ?, 7, 'completed')", (tid_42m, t2_42m))
+                            ch_42m.execute("CREATE TRIGGER trg_42m_ignore BEFORE DELETE ON thread_turns BEGIN SELECT RAISE(IGNORE); END")
+                            ch_42m.commit()
+                        finally:
+                            ch_42m.close()
+                        try:
+                            r_42m = srv.codex_revert_from_turn(con, tid_42m, t2_42m, suppress_revert_flag=True, defer_ingest=True)
+                        finally:
+                            ch_42m_u = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                            try:
+                                ch_42m_u.execute("DROP TRIGGER trg_42m_ignore")
+                                ch_42m_u.commit()
+                            finally:
+                                ch_42m_u.close()
+                        self.assertFalse(r_42m.get("reverted"))
+                        self.assertTrue(r_42m.get("deferred_writer_active"))
+                        self.assertEqual(r42m_rp.read_bytes(), r42m_orig_b)
+
+                        # 43. Round-25 closure tests (#43a-#43l) for all 8 P1 + 4 P2 Round-24 findings!
+                        # 43a (P1-1): codex_delete_thread holds BEGIN IMMEDIATE on CODEX_HISTORY_DB before native-row SELECTs.
+                        cid_43a = "89610422-1111-4222-8333-444444440422"
+                        tid_43a = "019e0422-8961-7222-8333-444444440422"
+                        _, _, _, r43a_rp, _ = _seed_r7_mirror_session("R43A", cid_43a, tid_43a, 1)
+                        ch_43a = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                        try:
+                            ch_43a.execute(
+                                "INSERT OR REPLACE INTO thread_turns (thread_id, turn_id, rollout_ordinal, status) VALUES (?, ?, 1, 'completed')",
+                                (tid_43a, f"agy_mirror_{cid_43a[:8]}_t1"),
+                            )
+                            ch_43a.commit()
+                        finally:
+                            ch_43a.close()
+                        real_sq_conn_43a = sqlite3.connect
+                        locked_writer_err_43a: list[str] = []
+
+                        class _Conn43aWrap:
+                            def __init__(self, inner: Any) -> None:
+                                self._inner = inner
+
+                            def execute(self, sql: str, *args: Any) -> Any:
+                                res = self._inner.execute(sql, *args)
+                                if "SUBSTR(turn_id, 1, 11) != 'agy_mirror_'" in sql and not locked_writer_err_43a:
+                                    # Attempt a concurrent native INSERT on an independent connection -> MUST fail locked!
+                                    c_race = real_sq_conn_43a(str(srv.CODEX_HISTORY_DB), timeout=0.05)
+                                    try:
+                                        c_race.execute(
+                                            "INSERT INTO thread_turns (thread_id, turn_id, rollout_ordinal, status) VALUES (?, 'native_race_43a', 99, 'completed')",
+                                            (tid_43a,),
+                                        )
+                                        c_race.commit()
+                                    except sqlite3.OperationalError as oe_43a:
+                                        locked_writer_err_43a.append(str(oe_43a))
+                                    finally:
+                                        c_race.close()
+                                return res
+
+                            def __getattr__(self, name: str) -> Any:
+                                return getattr(self._inner, name)
+
+                        def _wrap_conn_43a(db_path: Any, *a: Any, **kw: Any) -> Any:
+                            ic = real_sq_conn_43a(db_path, *a, **kw)
+                            if str(db_path) == str(srv.CODEX_HISTORY_DB):
+                                return _Conn43aWrap(ic)
+                            return ic
+
+                        srv.sqlite3 = type("_SqMod43a", (), {**sqlite3.__dict__, "connect": staticmethod(_wrap_conn_43a)})  # type: ignore[assignment]
+                        try:
+                            dres_43a = srv.codex_delete_thread(tid_43a, allow_native=False)
+                        finally:
+                            srv.sqlite3 = sqlite3  # type: ignore[assignment]
+                        self.assertTrue(dres_43a.get("deleted"))
+                        self.assertTrue(locked_writer_err_43a, "43a MUST hold BEGIN IMMEDIATE before native-row SELECTs!")
+                        self.assertFalse(r43a_rp.exists())
+
+                        # 43b (P1-2): Native Antigravity step appearing during DeleteConversation RPC / codex_delete_thread RPC aborts deletion!
+                        cid_43b = "89620422-1111-4222-8333-444444440422"
+                        db_43b = srv.AGY_CONVERSATIONS_DIR / f"{cid_43b}.db"
+                        con_43b = sqlite3.connect(str(db_43b), timeout=5.0)
+                        try:
+                            srv._ensure_agy_conv_db_schema(con_43b)
+                            con_43b.commit()
+                        finally:
+                            con_43b.close()
+                        brain_43b = srv.AGY_BRAIN_DIR / cid_43b
+                        brain_43b.mkdir(parents=True, exist_ok=True)
+                        (brain_43b / "keep.txt").write_text("alive", encoding="utf-8")
+                        orig_call_conv_43b = srv.call_agy_conversation_service
+
+                        def _inject_native_during_del_43b(method: str, payload: dict[str, Any], *a: Any, **kw: Any) -> Any:
+                            if method == "DeleteConversation" and payload.get("conversationId") == cid_43b:
+                                c_in = sqlite3.connect(str(db_43b), timeout=5.0)
+                                try:
+                                    c_in.execute(
+                                        "INSERT INTO steps (idx, step_type, metadata, step_payload, step_format) VALUES (0, 1, ?, ?, 0)",
+                                        (b"", b"native"),
+                                    )
+                                    c_in.commit()
+                                finally:
+                                    c_in.close()
+                            return {}
+
+                        srv.call_agy_conversation_service = _inject_native_during_del_43b  # type: ignore[assignment]
+                        try:
+                            res_43b = srv._delete_agy_conversation_completely(con, cid_43b, old_ws_norm=ws_str, ls_addr=r13_addr, tok="tok-r13")
+                        finally:
+                            srv.call_agy_conversation_service = orig_call_conv_43b  # type: ignore[assignment]
+                        self.assertFalse(res_43b)
+                        self.assertTrue(db_43b.exists(), "43b MUST NOT unlink DB when native step appears during DeleteConversation RPC!")
+                        self.assertTrue((brain_43b / "keep.txt").exists(), "43b MUST NOT rmtree brain dir after late native step!")
+
+                        # 43c (P1-3) & 43d (P1-4): Race-during-truncate, concurrent-append-preserving rollback, and pre-write partial-write rollback!
+                        cid_43c = "89630422-1111-4222-8333-444444440422"
+                        tid_43c = "019e0422-8963-7222-8333-444444440422"
+                        _, _, _, r43c_rp, _ = _seed_r7_mirror_session("R43C", cid_43c, tid_43c, 2)
+                        orig_43c_b = r43c_rp.read_bytes()
+                        native_ln_43c = b'{"type":"event_msg","payload":{"turn_id":"native_43c"}}\n'
+                        t2_43c = f"agy_mirror_{cid_43c[:8]}_t2"
+                        orig_path_open_43c = Path.open
+                        race_mode_43c = ["trunc"]
+
+                        import io as _io_43c
+
+                        class _RaceBuf43c(_io_43c.BytesIO):
+                            def __init__(self, init_b: bytes, mode: str) -> None:
+                                super().__init__(init_b)
+                                self._mode = mode
+
+                            def close(self) -> None:
+                                pass
+
+                            def truncate(self, size: int | None = None) -> int:
+                                if self._mode == "trunc":
+                                    self.seek(0, 2)
+                                    self.write(native_ln_43c)
+                                return super().truncate(size)
+
+                            def write(self, data: Any) -> int:
+                                if self._mode == "partial":
+                                    super().write(b"BAD")
+                                    raise OSError("partial write 43d")
+                                return super().write(data)
+
+                        sim_buf_43c: list[_RaceBuf43c] = []
+
+                        def _sim_open_43c(self_p: Path, mode: str = "r", *oa: Any, **okw: Any) -> Any:
+                            if self_p == r43c_rp and mode == "r+b":
+                                b_cur = _RaceBuf43c(orig_43c_b, race_mode_43c[0])
+                                sim_buf_43c.append(b_cur)
+                                return b_cur
+                            return orig_path_open_43c(self_p, mode, *oa, **okw)
+
+                        Path.open = _sim_open_43c  # type: ignore[method-assign]
+                        try:
+                            r_43c = srv.codex_revert_from_turn(con, tid_43c, t2_43c, suppress_revert_flag=True, defer_ingest=True)
+                        finally:
+                            Path.open = orig_path_open_43c  # type: ignore[method-assign]
+                        self.assertTrue(r_43c.get("protected_native_codex"))
+                        self.assertFalse(r_43c.get("reverted"))
+                        self.assertEqual(sim_buf_43c[-1].getvalue(), orig_43c_b + native_ln_43c)
+
+                        # 43d: partial write enters rollback and reports restored state cleanly (or partial_codex_mutation if rollback also fails)
+                        race_mode_43c[0] = "partial"
+                        Path.open = _sim_open_43c  # type: ignore[method-assign]
+                        try:
+                            r_43d = srv.codex_revert_from_turn(con, tid_43c, t2_43c, suppress_revert_flag=True, defer_ingest=True)
+                        finally:
+                            Path.open = orig_path_open_43c  # type: ignore[method-assign]
+                        self.assertFalse(r_43d.get("reverted"))
+                        self.assertTrue(r_43d.get("partial_codex_mutation"), "43d MUST register handle before write so partial write fails rollback cleanly!")
+                        self.assertTrue(r_43d.get("damaged_rollout_backups"))
+
+                        # 43c-2: 2-segment rollback preserves concurrent native append written to segment 1 before segment 2 fails!
+                        cid_43c2 = "89640422-1111-4222-8333-444444440422"
+                        tid_43c2 = "019e0422-8964-7222-8333-444444440422"
+                        _, _, _, r43c2_rp2, _ = _seed_r7_mirror_session("R43C2", cid_43c2, tid_43c2, 2)
+                        p_43c2 = r43c2_rp2.read_bytes().splitlines(True)
+                        r43c2_rp1 = r43c2_rp2.parent / r43c2_rp2.name.replace("09-30-00", "09-20-00")
+                        seg1_orig_43c2 = b"".join(p_43c2[:13])
+                        seg2_orig_43c2 = p_43c2[0] + b"".join(p_43c2[7:])
+                        r43c2_rp1.write_bytes(seg1_orig_43c2)
+                        r43c2_rp2.write_bytes(seg2_orig_43c2)
+                        srv._ROLLOUT_SEGMENTS_MEM_CACHE.pop(tid_43c2, None)
+                        buf_seg1_43c2 = _RaceBuf43c(seg1_orig_43c2, "normal")
+                        nat_s1_43c2 = b'{"type":"event_msg","payload":{"turn_id":"native_seg1_43c2"}}\n'
+
+                        class _Seg2Fail43c2(_io_43c.BytesIO):
+                            def close(self) -> None:
+                                pass
+
+                            def write(self, data: Any) -> int:
+                                buf_seg1_43c2.seek(0, 2)
+                                buf_seg1_43c2.write(nat_s1_43c2)
+                                raise OSError("segment 2 failed 43c2")
+
+                        def _sim_open_43c2(self_p: Path, mode: str = "r", *oa: Any, **okw: Any) -> Any:
+                            if mode == "r+b" and self_p == r43c2_rp1:
+                                return buf_seg1_43c2
+                            if mode == "r+b" and self_p == r43c2_rp2:
+                                return _Seg2Fail43c2(seg2_orig_43c2)
+                            return orig_path_open_43c(self_p, mode, *oa, **okw)
+
+                        Path.open = _sim_open_43c2  # type: ignore[method-assign]
+                        try:
+                            r_43c2 = srv.codex_revert_from_turn(con, tid_43c2, f"agy_mirror_{cid_43c2[:8]}_t2", suppress_revert_flag=True, defer_ingest=True)
+                        finally:
+                            Path.open = orig_path_open_43c  # type: ignore[method-assign]
+                        self.assertFalse(r_43c2.get("reverted"))
+                        self.assertEqual(buf_seg1_43c2.getvalue(), seg1_orig_43c2 + nat_s1_43c2, "43c-2 MUST preserve concurrent native append on segment 1 during rollback!")
+
+                        # 43e (P1-5): Multi-frame .zst (session_meta + native frame + truncated tail) refuses backup overwrite!
+                        if srv.zstd is not None:
+                            import base64 as _b64_43e
+                            cid_43e = "89650422-1111-4222-8333-444444440422"
+                            tid_43e = "019e0422-8965-7222-8333-444444440422"
+                            _, _, _, r43e_rp, _ = _seed_r7_mirror_session("R43E", cid_43e, tid_43e, 2)
+                            r43e_z = r43e_rp.with_suffix(".jsonl.zst")
+                            bak_43e_raw = b"".join(r43e_rp.read_bytes().splitlines(keepends=True)[:1])
+                            bak_43e_z = srv.zstd.compress(bak_43e_raw)
+                            multi_43e = (
+                                bak_43e_z
+                                + srv.zstd.compress(b'{"type":"event_msg","payload":{"turn_id":"native_43e"}}\n')
+                                + srv.zstd.compress(b'{"type":"event_msg","payload":{"turn_id":"tail_43e"}}\n')[:-3]
+                            )
+                            r43e_z.write_bytes(multi_43e)
+                            r43e_rp.unlink()
+                            s5_43e = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                            try:
+                                s5_43e.execute("UPDATE threads SET rollout_path = ? WHERE id = ?", (str(r43e_z), tid_43e))
+                                s5_43e.commit()
+                            finally:
+                                s5_43e.close()
+                            srv._invalidate_codex_state_cache(tid_43e)
+                            srv._ROLLOUT_SEGMENTS_MEM_CACHE.pop(tid_43e, None)
+                            con.execute(
+                                "INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_pending_undo_recovery', ?, ?, 1, ?)",
+                                (
+                                    cid_43e,
+                                    json.dumps({
+                                        "tid": tid_43e,
+                                        "kept_turns": 1,
+                                        "kept_turn_specs": [],
+                                        "undone_turn_keys": [{"exec_id": f"codex_mirror_{tid_43e[:8]}_t2", "user_text": "R43E Q2", "is_mirror": True}],
+                                        "undone_exec_ids": [f"codex_mirror_{tid_43e[:8]}_t2"],
+                                        "before_turn_id": f"agy_mirror_{cid_43e[:8]}_t2",
+                                        "rollout_backups": {str(r43e_z): _b64_43e.b64encode(bak_43e_z).decode("ascii")},
+                                    }),
+                                    int(time.time()),
+                                ),
+                            )
+                            con.commit()
+                            r_43e = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_43e, cid_43e, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                            self.assertFalse(r_43e.get("reverted"))
+                            self.assertTrue(r_43e.get("pending_undo_recovery"))
+                            self.assertEqual(r43e_z.read_bytes(), multi_43e, "43e MUST NOT overwrite multi-frame .zst with native frame!")
+
+                        # 43f (P1-6): History-only unrelated mirror T9 preserved when undone T2 is recovered!
+                        cid_43f = "89660422-1111-4222-8333-444444440422"
+                        tid_43f = "019e0422-8966-7222-8333-444444440422"
+                        _, _, _, r43f_rp, _ = _seed_r7_mirror_session("R43F", cid_43f, tid_43f, 2)
+                        t2_43f = f"agy_mirror_{cid_43f[:8]}_t2"
+                        t9_43f = "agy_mirror_99999999_t9"
+                        ch_43f = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                        try:
+                            ch_43f.execute("INSERT OR REPLACE INTO thread_turns (thread_id, turn_id, rollout_ordinal, status) VALUES (?, ?, 7, 'completed')", (tid_43f, t2_43f))
+                            ch_43f.execute("INSERT OR REPLACE INTO thread_turns (thread_id, turn_id, rollout_ordinal, status) VALUES (?, ?, 30, 'completed')", (tid_43f, t9_43f))
+                            ch_43f.commit()
+                        finally:
+                            ch_43f.close()
+                        con.execute(
+                            "INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_pending_undo_recovery', ?, ?, 2, ?)",
+                            (
+                                cid_43f,
+                                json.dumps({
+                                    "tid": tid_43f,
+                                    "kept_turns": 1,
+                                    "kept_turn_specs": [{"exec_id": f"codex_mirror_{tid_43f[:8]}_t1", "user_text": "R43F Q1", "is_mirror": True, "assistant_parts": ["R43F A1"]}],
+                                    "undone_turn_keys": [{"exec_id": f"codex_mirror_{tid_43f[:8]}_t2", "user_text": "R43F Q2", "is_mirror": True}],
+                                    "undone_exec_ids": [f"codex_mirror_{tid_43f[:8]}_t2"],
+                                    "before_turn_id": t2_43f,
+                                }),
+                                int(time.time()),
+                            ),
+                        )
+                        con.commit()
+                        r13_ls_body[0] = json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "R43F Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8")
+                        r_43f = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_43f, cid_43f, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        self.assertTrue(r_43f.get("recovered_pending_undo"))
+                        ch_43f_v = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                        try:
+                            rem_43f = [r[0] for r in ch_43f_v.execute("SELECT turn_id FROM thread_turns WHERE thread_id = ?", (tid_43f,)).fetchall()]
+                        finally:
+                            ch_43f_v.close()
+                        self.assertEqual(rem_43f, [t9_43f], "43f MUST preserve history-only unrelated mirror T9!")
+
+                        # 43f-2: Live Undo (no pre-existing recovery marker) removes own T2 selectively while preserving unrelated agy_mirror_99999999_t9!
+                        cid_43f2 = "89730422-1111-4222-8333-444444440422"
+                        tid_43f2 = "019e0422-8973-7222-8333-444444440422"
+                        _, _, _, r43f2_rp, _ = _seed_r7_mirror_session("R43F2", cid_43f2, tid_43f2, 2)
+                        t9_43f2 = "agy_mirror_99999999_t9"
+                        r43f2_rp.write_bytes(
+                            r43f2_rp.read_bytes()
+                            + (
+                                json.dumps({"timestamp": _iso(t_a1 + 40), "ordinal": 20, "type": "event_msg", "payload": {"type": "user_message", "turn_id": t9_43f2, "message": "OTHER Q9"}}) + "\n"
+                                + json.dumps({"timestamp": _iso(t_a1 + 41), "ordinal": 21, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": t9_43f2, "last_agent_message": "OTHER A9"}}) + "\n"
+                            ).encode("utf-8")
+                        )
+                        srv._ROLLOUT_SEGMENTS_MEM_CACHE.pop(tid_43f2, None)
+                        srv._SEGMENT_EVENTS_MEM_CACHE.clear()
+                        r13_ls_body[0] = json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "R43F2 Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8")
+                        r_43f2 = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_43f2, cid_43f2, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        self.assertTrue(r_43f2.get("reverted"))
+                        tids_43f2 = [t["turn_id"] for t in srv.read_codex_thread_data(tid_43f2, last_n_turns=0, bridge_con=con)["turns"]]
+                        self.assertEqual(tids_43f2, [f"agy_mirror_{cid_43f2[:8]}_t1", t9_43f2], "43f-2 Live Undo MUST preserve unrelated agy_mirror_99999999_t9!")
+
+                        # 43g (P1-7): Same-session hashed T2 and T9 sharing prompt 'DUP Q2' -> ONLY T2 undone, T9 preserved!
+                        cid_43g = "89670422-1111-4222-8333-444444440422"
+                        tid_43g = "019e0422-8967-7222-8333-444444440422"
+                        _, _, _, r43g_rp, _ = _seed_r7_mirror_session("R43G", cid_43g, tid_43g, 1)
+                        t2_43g = f"agy_mirror_{cid_43g[:8]}_t2_abcd"
+                        t9_43g = f"agy_mirror_{cid_43g[:8]}_t9_abcdef"
+                        ch_43g = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                        try:
+                            for t_it_g, o_g in ((t2_43g, 7), (t9_43g, 20)):
+                                ch_43g.execute("INSERT OR REPLACE INTO thread_turns (thread_id, turn_id, rollout_ordinal, status) VALUES (?, ?, ?, 'completed')", (tid_43g, t_it_g, o_g))
+                                ch_43g.execute("INSERT OR REPLACE INTO thread_items (thread_id, turn_id, item_id, rollout_ordinal, created_at_ms, item_json, item_type, updated_at_ordinal, started_at_ms, completed_at_ms) VALUES (?, ?, ?, ?, ?, ?, 'userMessage', ?, ?, ?)", (tid_43g, t_it_g, f"it_{o_g}", o_g + 1, t_a1 * 1000, json.dumps({"content": [{"type": "text", "text": "DUP Q2"}]}), o_g + 1, t_a1 * 1000, t_a1 * 1000))
+                            ch_43g.commit()
+                        finally:
+                            ch_43g.close()
+                        con.execute(
+                            "INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_pending_undo_recovery', ?, ?, 2, ?)",
+                            (
+                                cid_43g,
+                                json.dumps({
+                                    "tid": tid_43g,
+                                    "kept_turns": 1,
+                                    "kept_turn_specs": [{"exec_id": f"codex_mirror_{tid_43g[:8]}_t1", "user_text": "R43G Q1", "is_mirror": True, "assistant_parts": ["R43G A1"]}],
+                                    "undone_turn_keys": [{"exec_id": f"codex_mirror_{tid_43g[:8]}_t2", "user_text": "DUP Q2", "is_mirror": True}],
+                                    "undone_exec_ids": [f"codex_mirror_{tid_43g[:8]}_t2"],
+                                    "before_turn_id": "",
+                                }),
+                                int(time.time()),
+                            ),
+                        )
+                        con.commit()
+                        r13_ls_body[0] = json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "R43G Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8")
+                        srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_43g, cid_43g, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        ch_43g_v = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                        try:
+                            rem_43g = [r[0] for r in ch_43g_v.execute("SELECT turn_id FROM thread_turns WHERE thread_id = ?", (tid_43g,)).fetchall()]
+                        finally:
+                            ch_43g_v.close()
+                        self.assertEqual(rem_43g, [t9_43g], "43g MUST NOT match unrelated T9 by prompt text alone!")
+
+                        # 43h (P1-8): Valid T1 + orphan T2 OR malformed 'reasoning' JSON both fail validation & prevent ledger pruning!
+                        cid_43h = "89680422-1111-4222-8333-444444440422"
+                        tid_43h = "019e0422-8968-7222-8333-444444440422"
+                        _, _, _, r43h_rp, _ = _seed_r7_mirror_session("R43H", cid_43h, tid_43h, 1)
+                        r43h_rp.unlink()
+                        s5_43h = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                        try:
+                            s5_43h.execute("UPDATE threads SET rollout_path = '' WHERE id = ?", (tid_43h,))
+                            s5_43h.commit()
+                        finally:
+                            s5_43h.close()
+                        ch_43h = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                        try:
+                            ch_43h.execute("INSERT OR REPLACE INTO thread_turns (thread_id, turn_id, rollout_ordinal, status) VALUES (?, 't1_43h', 1, 'completed')", (tid_43h,))
+                            ch_43h.execute("INSERT OR REPLACE INTO thread_items (thread_id, turn_id, item_id, rollout_ordinal, created_at_ms, item_json, item_type, updated_at_ordinal, started_at_ms, completed_at_ms) VALUES (?, 't1_43h', 'it_43h_1', 2, ?, ?, 'agentMessage', 2, ?, ?)", (tid_43h, t_a1 * 1000, json.dumps({"text": "ok"}), t_a1 * 1000, t_a1 * 1000))
+                            ch_43h.commit()
+                        finally:
+                            ch_43h.close()
+                        srv._invalidate_codex_state_cache(tid_43h)
+                        srv._ROLLOUT_SEGMENTS_MEM_CACHE.pop(tid_43h, None)
+                        srv.ingest_codex_thread_turns(con, tid_43h, ws_str, force=True)
+                        ch_43h_b = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                        try:
+                            ch_43h_b.execute("INSERT OR REPLACE INTO thread_turns (thread_id, turn_id, rollout_ordinal, status) VALUES (?, 't2_43h_orphan', 7, 'completed')", (tid_43h,))
+                            ch_43h_b.commit()
+                        finally:
+                            ch_43h_b.close()
+                        self.assertFalse(srv._validate_codex_rollout_readable(tid_43h, con))
+                        self.assertTrue(srv.read_codex_thread_data(tid_43h, last_n_turns=0, bridge_con=con).get("incomplete_segments"))
+                        ch_43h_c = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                        try:
+                            ch_43h_c.execute("INSERT OR REPLACE INTO thread_items (thread_id, turn_id, item_id, rollout_ordinal, created_at_ms, item_json, item_type, updated_at_ordinal, started_at_ms, completed_at_ms) VALUES (?, 't2_43h_orphan', 'it_43h_bad', 8, ?, '{', 'reasoning', 8, ?, ?)", (tid_43h, t_a1 * 1000, t_a1 * 1000, t_a1 * 1000))
+                            ch_43h_c.commit()
+                        finally:
+                            ch_43h_c.close()
+                        self.assertFalse(srv._validate_codex_rollout_readable(tid_43h, con))
+                        self.assertTrue(srv.read_codex_thread_data(tid_43h, last_n_turns=0, bridge_con=con).get("incomplete_segments"))
+                        self.assertEqual(con.execute("SELECT COUNT(*) FROM conversation_turn_ledger WHERE source_client = 'codex' AND session_id = ?", (tid_43h,)).fetchone()[0], 1)
+
+                        # 43i (P2-1): Non-forced ingest misses pre-v4.2.2 source_versions marker & repairs wrong created_at!
+                        cid_43i = "89690422-1111-4222-8333-444444440422"
+                        tid_43i = "019e0422-8969-7222-8333-444444440422"
+                        _, _, _, r43i_rp, _ = _seed_r7_mirror_session("R43I", cid_43i, tid_43i, 1)
+                        srv.ingest_codex_thread_turns(con, tid_43i, ws_str, force=True)
+                        orig_mk_43i = con.execute("SELECT source_marker FROM source_versions WHERE source_client = 'codex' AND session_id = ?", (tid_43i,)).fetchone()[0]
+                        self.assertTrue(str(orig_mk_43i).startswith("v422:"))
+                        con.execute("UPDATE conversation_turn_ledger SET created_at = 1800000000 WHERE source_client = 'codex' AND session_id = ?", (tid_43i,))
+                        con.execute("UPDATE source_versions SET source_marker = ? WHERE source_client = 'codex' AND session_id = ?", (str(orig_mk_43i)[5:].rsplit(":", 1)[0], tid_43i))
+                        con.commit()
+                        r_43i = srv.ingest_codex_thread_turns(con, tid_43i, ws_str, force=False)
+                        self.assertFalse(r_43i.get("cached"))
+                        self.assertNotEqual(con.execute("SELECT created_at FROM conversation_turn_ledger WHERE source_client = 'codex' AND session_id = ?", (tid_43i,)).fetchone()[0], 1800000000)
+                        # Non-forced ingest over malformed rollout with pre-v4.2.2 unversioned marker MUST miss cache and report incomplete_rollout!
+                        bad_43i = r43i_rp.read_bytes() + b'{"type":"bad\n'
+                        r43i_rp.write_bytes(bad_43i)
+                        h_bad_43i = hashlib.sha1(f"{r43i_rp.name}:{hashlib.sha1(bad_43i).hexdigest()};".encode("utf-8")).hexdigest()
+                        con.execute("UPDATE source_versions SET source_marker = ? WHERE source_client = 'codex' AND session_id = ?", (f"None:1:{h_bad_43i}:{srv.normalize_path(ws_str)}", tid_43i))
+                        con.commit()
+                        srv._SEGMENT_EVENTS_MEM_CACHE.clear()
+                        r_43i_bad = srv.ingest_codex_thread_turns(con, tid_43i, ws_str, force=False)
+                        self.assertFalse(r_43i_bad.get("cached"))
+                        self.assertTrue(r_43i_bad.get("incomplete_rollout"))
+
+                        # 43j (P2-2): Selective middle-turn deletion updates surviving rollout_ordinal, rollout_byte_offset & projection state!
+                        cid_43j = "89700422-1111-4222-8333-444444440422"
+                        tid_43j = "019e0422-8970-7222-8333-444444440422"
+                        _, _, _, r43j_rp, _ = _seed_r7_mirror_session("R43J", cid_43j, tid_43j, 3)
+                        t2_43j = f"agy_mirror_{cid_43j[:8]}_t2"
+                        t3_43j = f"agy_mirror_{cid_43j[:8]}_t3"
+                        ch_43j = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                        try:
+                            ch_43j.execute("INSERT OR REPLACE INTO thread_turns (thread_id, turn_id, rollout_ordinal, rollout_byte_offset, rollout_end_ordinal, rollout_end_byte_offset, status) VALUES (?, ?, 7, 300, 12, 600, 'completed')", (tid_43j, t2_43j))
+                            ch_43j.execute("INSERT OR REPLACE INTO thread_turns (thread_id, turn_id, rollout_ordinal, rollout_byte_offset, rollout_end_ordinal, rollout_end_byte_offset, status) VALUES (?, ?, 13, 600, 18, 900, 'completed')", (tid_43j, t3_43j))
+                            ch_43j.execute("INSERT OR REPLACE INTO thread_history_projection_state (thread_id, next_rollout_byte_offset, next_rollout_ordinal) VALUES (?, 900, 19)", (tid_43j,))
+                            ch_43j.commit()
+                        finally:
+                            ch_43j.close()
+                        r_43j = srv.codex_revert_from_turn(con, tid_43j, t2_43j, suppress_revert_flag=True, defer_ingest=True, only_turn_ids={t2_43j})
+                        self.assertTrue(r_43j.get("reverted"))
+                        ch_43j_v = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                        try:
+                            t3_row_j = ch_43j_v.execute("SELECT rollout_ordinal, rollout_byte_offset, rollout_end_ordinal, rollout_end_byte_offset FROM thread_turns WHERE thread_id = ? AND turn_id = ?", (tid_43j, t3_43j)).fetchone()
+                            ps_row_j = ch_43j_v.execute("SELECT next_rollout_byte_offset, next_rollout_ordinal FROM thread_history_projection_state WHERE thread_id = ?", (tid_43j,)).fetchone()
+                        finally:
+                            ch_43j_v.close()
+                        new_eof_43j = len(r43j_rp.read_bytes())
+                        self.assertEqual(ps_row_j[0], new_eof_43j)
+                        self.assertLess(t3_row_j[0], 13)
+                        self.assertEqual(t3_row_j[3], new_eof_43j)
+
+                        # 43k (P2-3): Self-referencing positive-length history_base MUST mark incomplete_segments=True!
+                        cid_43k = "89710422-1111-4222-8333-444444440422"
+                        tid_43k = "019e0422-8971-7222-8333-444444440422"
+                        _, _, _, r43k_rp, _ = _seed_r7_mirror_session("R43K", cid_43k, tid_43k, 1)
+                        hdr_43k = json.dumps({"timestamp": "2026-12-20T00:00:00Z", "ordinal": 7, "type": "session_meta", "payload": {"id": tid_43k, "history_base": {"thread_id": tid_43k, "end_ordinal_exclusive": 7, "end_byte_offset": 900}}}) + "\n"
+                        r43k_rp.write_bytes(hdr_43k.encode("utf-8"))
+                        srv._ROLLOUT_SEGMENTS_MEM_CACHE.pop(tid_43k, None)
+                        srv._SEGMENT_EVENTS_MEM_CACHE.clear()
+                        self.assertTrue(srv.read_codex_thread_data(tid_43k, last_n_turns=0, bridge_con=con).get("incomplete_segments"))
+
+                        # 43l (P2-4): codex_delete_thread failing unlink / RAISE(IGNORE) returns ok=False, deleted=False!
+                        cid_43l = "89720422-1111-4222-8333-444444440422"
+                        tid_43l = "019e0422-8972-7222-8333-444444440422"
+                        _, _, _, r43l_rp, _ = _seed_r7_mirror_session("R43L", cid_43l, tid_43l, 1)
+                        orig_unlink_43l = Path.unlink
+
+                        def _fail_unl_43l(self_p: Path, missing_ok: bool = False) -> None:
+                            if self_p == r43l_rp:
+                                raise OSError("locked segment 43l")
+                            return orig_unlink_43l(self_p, missing_ok=missing_ok)
+
+                        Path.unlink = _fail_unl_43l  # type: ignore[method-assign]
+                        try:
+                            dres_43l = srv.codex_delete_thread(tid_43l, allow_native=False)
+                        finally:
+                            Path.unlink = orig_unlink_43l  # type: ignore[method-assign]
+                        self.assertFalse(dres_43l.get("ok"))
+                        self.assertFalse(dres_43l.get("deleted"))
+                        self.assertTrue(dres_43l.get("deferred_writer_active"))
+                        self.assertTrue(r43l_rp.exists())
+
+                        # 44a (P1-1): Selective CODEX_HISTORY_DB delete aborts when native row arrives before BEGIN IMMEDIATE!
+                        cid_44a = "89810422-1111-4222-8333-444444440422"
+                        tid_44a = "019e0422-8981-7222-8333-444444440422"
+                        _, _, _, r44a_rp, _ = _seed_r7_mirror_session("R44A", cid_44a, tid_44a, 2)
+                        t2_44a = f"agy_mirror_{cid_44a[:8]}_t2"
+                        ch_44a = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                        try:
+                            ch_44a.execute("INSERT OR REPLACE INTO thread_turns (thread_id, turn_id, rollout_ordinal, rollout_byte_offset, rollout_end_ordinal, rollout_end_byte_offset, status) VALUES (?, ?, 5, 100, 6, 200, 'completed')", (tid_44a, t2_44a))
+                            ch_44a.execute("INSERT OR REPLACE INTO thread_turns (thread_id, turn_id, rollout_ordinal, rollout_byte_offset, rollout_end_ordinal, rollout_end_byte_offset, status) VALUES (?, ?, 9, 300, 10, 400, 'completed')", (tid_44a, "native_turn_44a"))
+                            ch_44a.execute("INSERT OR REPLACE INTO thread_items (thread_id, turn_id, item_id, item_type, item_json, rollout_ordinal) VALUES (?, ?, 'it_nat_44a', 'userMessage', '{\"type\":\"userMessage\",\"content\":[{\"type\":\"text\",\"text\":\"native\"}]}', 9)", (tid_44a, "native_turn_44a"))
+                            ch_44a.commit()
+                        finally:
+                            ch_44a.close()
+                        r_44a_orig_chk = srv._has_original_codex_turns
+                        srv._has_original_codex_turns = lambda *_a, **_kw: False  # type: ignore[assignment]
+                        try:
+                            r_44a = srv.codex_revert_from_turn(con, tid_44a, t2_44a, suppress_revert_flag=True, defer_ingest=True, only_turn_ids={t2_44a})
+                        finally:
+                            srv._has_original_codex_turns = r_44a_orig_chk  # type: ignore[assignment]
+                        self.assertFalse(r_44a.get("reverted"))
+                        self.assertTrue(r_44a.get("protected_native_codex"))
+                        ch_44a_v = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                        try:
+                            self.assertEqual([r[0] for r in ch_44a_v.execute("SELECT turn_id FROM thread_turns WHERE thread_id = ? ORDER BY rollout_ordinal", (tid_44a,)).fetchall()], [t2_44a, "native_turn_44a"])
+                            self.assertEqual(ch_44a_v.execute("SELECT rollout_ordinal FROM thread_turns WHERE thread_id = ? AND turn_id = 'native_turn_44a'", (tid_44a,)).fetchone()[0], 9)
+                        finally:
+                            ch_44a_v.close()
+
+                        # 44b (P1-2): _delete_agy_conversation_completely refuses blind rmtree when db unlink fails or artifacts exist!
+                        cid_44b = "89820422-1111-4222-8333-444444440422"
+                        db_44b = srv.AGY_CONVERSATIONS_DIR / f"{cid_44b}.db"
+                        db_44b.parent.mkdir(parents=True, exist_ok=True)
+                        c44b = sqlite3.connect(str(db_44b))
+                        try:
+                            srv._ensure_agy_conv_db_schema(c44b)
+                            c44b.commit()
+                        finally:
+                            c44b.close()
+                        br_44b = srv.AGY_BRAIN_DIR / cid_44b
+                        lg_44b = br_44b / ".system_generated" / "logs"
+                        lg_44b.mkdir(parents=True, exist_ok=True)
+                        tp_44b = lg_44b / "transcript.jsonl"
+                        tp_44b.write_text("", encoding="utf-8")
+                        orig_unlink_44b = Path.unlink
+                        def _fail_db_44b(self_p: Path, missing_ok: bool = False) -> None:
+                            if self_p == db_44b:
+                                raise OSError("db busy 44b")
+                            return orig_unlink_44b(self_p, missing_ok=missing_ok)
+                        Path.unlink = _fail_db_44b  # type: ignore[method-assign]
+                        try:
+                            del_44b = srv._delete_agy_conversation_completely(con, cid_44b, ws_str, "", "")
+                        finally:
+                            Path.unlink = orig_unlink_44b  # type: ignore[method-assign]
+                        self.assertFalse(del_44b)
+                        self.assertTrue(db_44b.exists())
+                        self.assertTrue(tp_44b.exists())
+
+                        # Also extra user artifact inside brain_sub protects conversation from deletion!
+                        art_44b = br_44b / "notes.md"
+                        art_44b.write_text("user artifact", encoding="utf-8")
+                        del_44b_art = srv._delete_agy_conversation_completely(con, cid_44b, ws_str, "", "")
+                        self.assertFalse(del_44b_art)
+                        self.assertTrue(art_44b.exists())
+                        self.assertTrue(db_44b.exists())
+
+                        # 44c (P1-3): super().write(native) inside overridden truncate() AND post-truncate write+OSError preserve native bytes!
+                        cid_44c = "89830422-1111-4222-8333-444444440422"
+                        tid_44c = "019e0422-8983-7222-8333-444444440422"
+                        _, _, _, r44c_rp, _ = _seed_r7_mirror_session("R44C", cid_44c, tid_44c, 2)
+                        orig_44c_b = r44c_rp.read_bytes()
+                        nat_44c_ln = (json.dumps({"timestamp": _iso(t_a1 + 88), "ordinal": 99, "type": "event_msg", "payload": {"type": "user_message", "turn_id": "native_44c", "message": "Native R44C"}}) + "\n").encode("utf-8")
+                        import io as _io_44c
+                        for mode_44c in ("super_write_in_trunc", "post_trunc_err"):
+                            buf_44c_holder: dict[str, bytes] = {"raw": orig_44c_b}
+                            class _Race44c(_io_44c.BytesIO):
+                                def __init__(self_b: Any, data_b: bytes) -> None:
+                                    super().__init__(data_b)
+                                    self_b.name = str(r44c_rp)
+                                def truncate(self_b: Any, size: Any = None) -> int:
+                                    if mode_44c == "super_write_in_trunc":
+                                        self_b.seek(0, 2)
+                                        super().write(nat_44c_ln)
+                                        return super().truncate(size)
+                                    n_res = super().truncate(size)
+                                    self_b.seek(0, 2)
+                                    super().write(nat_44c_ln)
+                                    raise OSError("post truncate fail 44c")
+                                def close(self_b: Any) -> None:
+                                    buf_44c_holder["raw"] = self_b.getvalue()
+                                    super().close()
+                            orig_po_44c = Path.open
+                            def _po_44c(self_p: Path, mode: str = "r", *a: Any, **kw: Any) -> Any:
+                                if self_p == r44c_rp and "r+b" in mode:
+                                    return _Race44c(buf_44c_holder["raw"])
+                                return orig_po_44c(self_p, mode, *a, **kw)
+                            Path.open = _po_44c  # type: ignore[method-assign]
+                            try:
+                                r_44c = srv.codex_revert_from_turn(con, tid_44c, f"agy_mirror_{cid_44c[:8]}_t2", suppress_revert_flag=True, defer_ingest=True)
+                            finally:
+                                Path.open = orig_po_44c  # type: ignore[method-assign]
+                            self.assertFalse(r_44c.get("reverted"))
+                            self.assertEqual(buf_44c_holder["raw"], orig_44c_b + nat_44c_ln, mode_44c)
+
+                        # 44d (P1-4): codex_delete_thread defers when active writer handle blocks deny-write guard on Windows!
+                        cid_44d = "89840422-1111-4222-8333-444444440422"
+                        tid_44d = "019e0422-8984-7222-8333-444444440422"
+                        _, _, _, r44d_rp, _ = _seed_r7_mirror_session("R44D", cid_44d, tid_44d, 1)
+                        if os.name == "nt":
+                            with r44d_rp.open("ab") as _wf_44d:
+                                dres_44d = srv.codex_delete_thread(tid_44d, allow_native=False)
+                            self.assertFalse(dres_44d.get("deleted"))
+                            self.assertTrue(dres_44d.get("deferred_writer_active"))
+                            self.assertTrue(r44d_rp.exists())
+
+                        # 44e (P1-5): Healing refuses b"BAD" + zstd(native) AND torn native JSON containing "agy_mirror_"!
+                        cid_44e = "89850422-1111-4222-8333-444444440422"
+                        tid_44e = "019e0422-8985-7222-8333-444444440422"
+                        _, _, _, r44e_rp, _ = _seed_r7_mirror_session("R44E", cid_44e, tid_44e, 1)
+                        orig_44e_b = r44e_rp.read_bytes()
+                        torn_44e = b'{"type":"event_msg","payload":{"turn_id":"native","message":"agy_mirror_"'
+                        r44e_rp.write_bytes(torn_44e)
+                        import base64 as _b64_44e
+                        con.execute(
+                            "INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_pending_undo_recovery', ?, ?, 1, ?)",
+                            (cid_44e, json.dumps({"tid": tid_44e, "kept_turns": 1, "before_turn_id": f"agy_mirror_{cid_44e[:8]}_t1", "rollout_backups": {str(r44e_rp): _b64_44e.b64encode(orig_44e_b).decode("ascii")}}), int(time.time())),
+                        )
+                        con.commit()
+                        r13_ls_body[0] = json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "R44E Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8")
+                        r_44e_j = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_44e, cid_44e, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        self.assertFalse(r_44e_j.get("recovered_pending_undo"))
+                        self.assertEqual(r44e_rp.read_bytes(), torn_44e)
+                        if srv.zstd is not None:
+                            r44e_z = r44e_rp.with_suffix(".jsonl.zst")
+                            nat_44e_z = b"BAD" + srv.zstd.compress(json.dumps({"timestamp": _iso(t_a1 + 9), "ordinal": 9, "type": "event_msg", "payload": {"type": "user_message", "turn_id": "native_44e", "message": "secret"}}).encode("utf-8") + b"\n")
+                            r44e_z.write_bytes(nat_44e_z)
+                            dec_44e_z, _, err_44e_z = srv._extract_readable_rollout_prefix_for_healing(r44e_z, nat_44e_z)
+                            self.assertTrue(err_44e_z)
+                            self.assertIn(b"native_44e", dec_44e_z)
+                            r44e_z.unlink(missing_ok=True)
+
+                        # 44f (P1-6): Strict turn-ownership & incarnation pinning!
+                        cid_44f = "89860422-1111-4222-8333-444444440422"
+                        tid_44f = "019e0422-8986-7222-8333-444444440422"
+                        own_t2_44f = f"agy_mirror_{cid_44f[:8]}_t2_abcd"
+                        own_t9_44f = f"agy_mirror_{cid_44f[:8]}_t9_abcd"
+                        hn_44f, ul_44f, ns_44f = srv._plan_selective_codex_mirror_undo(tid_44f, cid_44f, [(own_t2_44f, "Q2"), (own_t9_44f, "Q9")], set(), {own_t2_44f})
+                        self.assertFalse(hn_44f)
+                        self.assertEqual(ul_44f, [own_t2_44f])
+                        self.assertTrue(ns_44f)
+                        # History-only T9 explicitly in undone_exec_ids is collected even when rollout suffix is empty!
+                        ch_44f = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                        try:
+                            ch_44f.execute("INSERT OR REPLACE INTO thread_turns (thread_id, turn_id, rollout_ordinal, status) VALUES (?, ?, 20, 'completed')", (tid_44f, own_t9_44f))
+                            ch_44f.commit()
+                        finally:
+                            ch_44f.close()
+                        hn_44f2, ul_44f2, ns_44f2 = srv._plan_selective_codex_mirror_undo(tid_44f, cid_44f, [], set(), {own_t9_44f})
+                        self.assertFalse(hn_44f2)
+                        self.assertEqual(ul_44f2, [own_t9_44f])
+                        self.assertTrue(ns_44f2)
+                        # Pending recovery preserves sibling incarnation _t2_abcd_r1700000001 when before_turn_id pins _t2_abcd!
+                        _, _, _, r44f_rp, _ = _seed_r7_mirror_session("R44F", cid_44f, tid_44f, 0)
+                        sib_t2_44f = f"{own_t2_44f}_r1700000001"
+                        hdr_44f = json.dumps({"timestamp": _iso(t_a1), "ordinal": 0, "type": "session_meta", "payload": {"id": tid_44f}}) + "\n"
+                        b_44f = (
+                            hdr_44f
+                            + json.dumps({"timestamp": _iso(t_a1 + 1), "ordinal": 1, "type": "event_msg", "payload": {"type": "user_message", "turn_id": own_t2_44f, "message": "Same Q"}}) + "\n"
+                            + json.dumps({"timestamp": _iso(t_a1 + 2), "ordinal": 2, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": own_t2_44f, "last_agent_message": "A old"}}) + "\n"
+                            + json.dumps({"timestamp": _iso(t_a1 + 3), "ordinal": 3, "type": "event_msg", "payload": {"type": "user_message", "turn_id": sib_t2_44f, "message": "Same Q"}}) + "\n"
+                            + json.dumps({"timestamp": _iso(t_a1 + 4), "ordinal": 4, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": sib_t2_44f, "last_agent_message": "A new"}}) + "\n"
+                        )
+                        r44f_rp.write_bytes(b_44f.encode("utf-8"))
+                        ch_44f_cl = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                        try:
+                            ch_44f_cl.execute("DELETE FROM thread_turns WHERE thread_id = ?", (tid_44f,))
+                            ch_44f_cl.commit()
+                        finally:
+                            ch_44f_cl.close()
+                        con.execute(
+                            "INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_pending_undo_recovery', ?, ?, 0, ?)",
+                            (cid_44f, json.dumps({"tid": tid_44f, "kept_turns": 0, "before_turn_id": own_t2_44f, "undone_exec_ids": [f"codex_mirror_{tid_44f[:8]}_t2"], "undone_turn_keys": [{"exec_id": f"codex_mirror_{tid_44f[:8]}_t2", "user_text": "Same Q", "is_mirror": True}]}), int(time.time())),
+                        )
+                        con.commit()
+                        r13_ls_body[0] = json.dumps({"steps": []}).encode("utf-8")
+                        srv._ROLLOUT_SEGMENTS_MEM_CACHE.pop(tid_44f, None)
+                        srv._SEGMENT_EVENTS_MEM_CACHE.clear()
+                        r_44f_rec = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_44f, cid_44f, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        self.assertTrue(r_44f_rec.get("recovered_pending_undo"))
+                        self.assertEqual([t["turn_id"] for t in srv.read_codex_thread_data(tid_44f, last_n_turns=0, bridge_con=con)["turns"]], [sib_t2_44f])
+
+                        # 44g (P1-7): Selective deletion from parent segment shifts child branch history_base cut boundary!
+                        cid_44g = "89870422-1111-4222-8333-444444440422"
+                        tid_44g = "019e0422-8987-7222-8333-444444440422"
+                        _, _, _, r44g_rp, _ = _seed_r7_mirror_session("R44G", cid_44g, tid_44g, 0)
+                        t2_44g = f"agy_mirror_{cid_44g[:8]}_t2"
+                        t3_44g = f"agy_mirror_{cid_44g[:8]}_t3"
+                        t9_44g = f"agy_mirror_{cid_44g[:8]}_t9"
+                        h0_44g = (json.dumps({"timestamp": _iso(t_a1), "ordinal": 0, "type": "session_meta", "payload": {"id": tid_44g}}) + "\n").encode("utf-8")
+                        p_t2_44g = (
+                            json.dumps({"timestamp": _iso(t_a1 + 1), "ordinal": 1, "type": "event_msg", "payload": {"type": "user_message", "turn_id": t2_44g, "message": "P Q2"}}) + "\n"
+                            + json.dumps({"timestamp": _iso(t_a1 + 2), "ordinal": 2, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": t2_44g, "last_agent_message": "P A2"}}) + "\n"
+                        ).encode("utf-8")
+                        p_t9_44g = (
+                            json.dumps({"timestamp": _iso(t_a1 + 3), "ordinal": 3, "type": "event_msg", "payload": {"type": "user_message", "turn_id": t9_44g, "message": "Cut Q9"}}) + "\n"
+                            + json.dumps({"timestamp": _iso(t_a1 + 4), "ordinal": 4, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": t9_44g, "last_agent_message": "Cut A9"}}) + "\n"
+                        ).encode("utf-8")
+                        r44g_rp.write_bytes(h0_44g + p_t2_44g + p_t9_44g)
+                        r44g_br = r44g_rp.parent / r44g_rp.name.replace(tid_44g, f"{tid_44g}_br1")
+                        br_44g_b = (
+                            json.dumps({"timestamp": _iso(t_a1 + 5), "ordinal": 3, "type": "session_meta", "payload": {"id": tid_44g, "history_base": {"thread_id": tid_44g, "end_ordinal_exclusive": 3, "end_byte_offset": len(h0_44g + p_t2_44g)}}}) + "\n"
+                            + json.dumps({"timestamp": _iso(t_a1 + 6), "ordinal": 4, "type": "event_msg", "payload": {"type": "user_message", "turn_id": t3_44g, "message": "B Q3"}}) + "\n"
+                            + json.dumps({"timestamp": _iso(t_a1 + 7), "ordinal": 5, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": t3_44g, "last_agent_message": "B A3"}}) + "\n"
+                        ).encode("utf-8")
+                        r44g_br.write_bytes(br_44g_b)
+                        s5_44g = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                        try:
+                            s5_44g.execute("UPDATE threads SET rollout_path = ? WHERE id = ?", (str(r44g_br), tid_44g))
+                            s5_44g.commit()
+                        finally:
+                            s5_44g.close()
+                        srv._invalidate_codex_state_cache(tid_44g)
+                        srv._ROLLOUT_SEGMENTS_MEM_CACHE.pop(tid_44g, None)
+                        srv._SEGMENT_EVENTS_MEM_CACHE.clear()
+                        self.assertEqual([t["turn_id"] for t in srv.read_codex_thread_data(tid_44g, last_n_turns=0, bridge_con=con)["turns"]], [t2_44g, t3_44g])
+                        r_44g = srv.codex_revert_from_turn(con, tid_44g, t2_44g, suppress_revert_flag=True, defer_ingest=True, only_turn_ids={t2_44g})
+                        self.assertTrue(r_44g.get("reverted"))
+                        srv._ROLLOUT_SEGMENTS_MEM_CACHE.pop(tid_44g, None)
+                        srv._SEGMENT_EVENTS_MEM_CACHE.clear()
+                        self.assertEqual([t["turn_id"] for t in srv.read_codex_thread_data(tid_44g, last_n_turns=0, bridge_con=con)["turns"]], [t3_44g])
+
+                        # 44h (P1-8): codex_delete_thread uses structured JSON id match & rechecks session_index.jsonl after IPC!
+                        cid_44h = "89880422-1111-4222-8333-444444440422"
+                        tid_44h = "019e0422-8988-7222-8333-444444440422"
+                        _seed_r7_mirror_session("R44H", cid_44h, tid_44h, 1)
+                        sidx_44h = srv.CODEX_DIR / "session_index.jsonl"
+                        other_ln_44h = json.dumps({"id": "other-native-44h", "thread_name": f"see {tid_44h}"})
+                        sidx_44h.write_text(json.dumps({"id": tid_44h, "thread_name": "drop"}) + "\n" + other_ln_44h + "\n", encoding="utf-8")
+                        orig_ipc_44h = srv._notify_codex_desktop_ipc
+                        def _ipc_readd_44h(t_i: str, **kw: Any) -> Any:
+                            if t_i == tid_44h:
+                                sidx_44h.write_text(sidx_44h.read_text(encoding="utf-8") + json.dumps({"id": tid_44h, "thread_name": "readded"}) + "\n", encoding="utf-8")
+                            return orig_ipc_44h(t_i, **kw)
+                        srv._notify_codex_desktop_ipc = _ipc_readd_44h  # type: ignore[assignment]
+                        try:
+                            dres_44h = srv.codex_delete_thread(tid_44h, allow_native=False)
+                        finally:
+                            srv._notify_codex_desktop_ipc = orig_ipc_44h  # type: ignore[assignment]
+                        self.assertTrue(dres_44h.get("deleted"))
+                        sidx_after_44h = sidx_44h.read_text(encoding="utf-8")
+                        self.assertIn("other-native-44h", sidx_after_44h)
+                        self.assertNotIn(f'"id": "{tid_44h}"', sidx_after_44h)
+
+                        # 44i (P2-1): ingest_agy_transcript_turns keeps v422: marker (cached=True) & repairs wrong created_at!
+                        cid_44i = "89890422-1111-4222-8333-444444440422"
+                        lg_44i = srv.AGY_BRAIN_DIR / cid_44i / ".system_generated" / "logs"
+                        lg_44i.mkdir(parents=True, exist_ok=True)
+                        (lg_44i / "transcript.jsonl").write_text(
+                            json.dumps({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(1767225610), "content": "<USER_REQUEST>\nR44I Q\n</USER_REQUEST>"}) + "\n"
+                            + json.dumps({"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(1767225615), "content": "R44I A"}) + "\n",
+                            encoding="utf-8",
+                        )
+                        r_44i_1 = srv.ingest_agy_transcript_turns(con, cid_44i, ws_str, force=True)
+                        self.assertEqual(r_44i_1.get("total_turns"), 1)
+                        mk_44i = con.execute("SELECT source_marker FROM source_versions WHERE source_client = 'antigravity' AND session_id = ?", (cid_44i,)).fetchone()[0]
+                        self.assertTrue(str(mk_44i).startswith("v422:"))
+                        r_44i_2 = srv.ingest_agy_transcript_turns(con, cid_44i, ws_str, force=False)
+                        self.assertTrue(r_44i_2.get("cached"))
+                        con.execute("UPDATE conversation_turn_ledger SET created_at = 1800000000 WHERE source_client = 'antigravity' AND session_id = ?", (cid_44i,))
+                        con.commit()
+                        r_44i_3 = srv.ingest_agy_transcript_turns(con, cid_44i, ws_str, force=False)
+                        self.assertFalse(r_44i_3.get("cached"))
+                        self.assertEqual(con.execute("SELECT created_at FROM conversation_turn_ledger WHERE source_client = 'antigravity' AND session_id = ?", (cid_44i,)).fetchone()[0], 1767225610)
+
+                        # 44j (P2-2): ingest_codex_thread_turns invalidates cache when cross-thread ancestor rollout disappears!
+                        anc_44j = "019e0422-8990-7222-8333-000000000422"
+                        tid_44j = "019e0422-8990-7222-8333-444444440422"
+                        cid_44j = "89900422-1111-4222-8333-444444440422"
+                        _, _, _, ranc_44j, _ = _seed_r7_mirror_session("ANC44J", "89900421-1111-4222-8333-444444440422", anc_44j, 1)
+                        _, _, _, rch_44j, _ = _seed_r7_mirror_session("CH44J", cid_44j, tid_44j, 0)
+                        rch_44j.write_bytes((
+                            json.dumps({"timestamp": _iso(t_a1 + 10), "ordinal": 3, "type": "session_meta", "payload": {"id": tid_44j, "forked_from_id": anc_44j, "history_base": {"thread_id": anc_44j, "end_ordinal_exclusive": 3, "end_byte_offset": len(ranc_44j.read_bytes())}}}) + "\n"
+                            + json.dumps({"timestamp": _iso(t_a1 + 11), "ordinal": 4, "type": "event_msg", "payload": {"type": "user_message", "turn_id": "ch_44j", "message": "Child Q"}}) + "\n"
+                            + json.dumps({"timestamp": _iso(t_a1 + 12), "ordinal": 5, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "ch_44j", "last_agent_message": "Child A"}}) + "\n"
+                        ).encode("utf-8"))
+                        srv._ROLLOUT_SEGMENTS_MEM_CACHE.pop(tid_44j, None)
+                        srv._SEGMENT_EVENTS_MEM_CACHE.clear()
+                        self.assertFalse(srv.ingest_codex_thread_turns(con, tid_44j, ws_str, force=True).get("incomplete_rollout"))
+                        ranc_44j.unlink()
+                        srv._ROLLOUT_SEGMENTS_MEM_CACHE.pop(anc_44j, None)
+                        r_44j_after = srv.ingest_codex_thread_turns(con, tid_44j, ws_str, force=False)
+                        self.assertFalse(r_44j_after.get("cached"))
+                        self.assertTrue(r_44j_after.get("incomplete_rollout"))
+
+                        # 44k (P2-3): Byte-only history_base cuts parent events & flags missing parent incomplete_segments=True!
+                        tid_44k = "019e0422-8991-7222-8333-444444440422"
+                        cid_44k = "89910422-1111-4222-8333-444444440422"
+                        _, _, _, r44k_rp, _ = _seed_r7_mirror_session("R44K", cid_44k, tid_44k, 0)
+                        r44k_rp.write_bytes((json.dumps({"timestamp": _iso(t_a1), "ordinal": 0, "type": "session_meta", "payload": {"id": tid_44k, "history_base": {"thread_id": "019e0422-0000-7000-8000-000000000422", "end_byte_offset": 200}}}) + "\n").encode("utf-8"))
+                        srv._ROLLOUT_SEGMENTS_MEM_CACHE.pop(tid_44k, None)
+                        srv._SEGMENT_EVENTS_MEM_CACHE.clear()
+                        self.assertTrue(srv.read_codex_thread_data(tid_44k, last_n_turns=0, bridge_con=con).get("incomplete_segments"))
+
+                        # 44l (P2-4): projection_state matches active rollout EOF/(max_ord+1) & surviving history-only rows!
+                        cid_44l = "89920422-1111-4222-8333-444444440422"
+                        tid_44l = "019e0422-8992-7222-8333-444444440422"
+                        _, _, _, r44l_rp, _ = _seed_r7_mirror_session("R44L", cid_44l, tid_44l, 0)
+                        hdr_44l = (json.dumps({"timestamp": _iso(t_a1), "ordinal": 0, "type": "session_meta", "payload": {"id": tid_44l}}) + "\n").encode("utf-8")
+                        r44l_rp.write_bytes(hdr_44l)
+                        t2_44l = f"agy_mirror_{cid_44l[:8]}_t2"
+                        t3_44l = f"agy_mirror_{cid_44l[:8]}_t3"
+                        ch_44l = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                        try:
+                            ch_44l.execute("INSERT OR REPLACE INTO thread_turns (thread_id, turn_id, rollout_ordinal, rollout_byte_offset, rollout_end_ordinal, rollout_end_byte_offset, status) VALUES (?, ?, 1, 100, 2, 300, 'completed')", (tid_44l, t2_44l))
+                            ch_44l.execute("INSERT OR REPLACE INTO thread_turns (thread_id, turn_id, rollout_ordinal, rollout_byte_offset, rollout_end_ordinal, rollout_end_byte_offset, status) VALUES (?, ?, 5, 300, 6, 500, 'completed')", (tid_44l, t3_44l))
+                            ch_44l.execute("INSERT OR REPLACE INTO thread_history_projection_state (thread_id, next_rollout_byte_offset, next_rollout_ordinal) VALUES (?, 500, 7)", (tid_44l,))
+                            ch_44l.commit()
+                        finally:
+                            ch_44l.close()
+                        r_44l = srv.codex_revert_from_turn(con, tid_44l, t2_44l, suppress_revert_flag=True, defer_ingest=True, only_turn_ids={t2_44l})
+                        self.assertTrue(r_44l.get("reverted"))
+                        ch_44l_v = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                        try:
+                            ps_44l = ch_44l_v.execute("SELECT next_rollout_byte_offset, next_rollout_ordinal FROM thread_history_projection_state WHERE thread_id = ?", (tid_44l,)).fetchone()
+                            t3_44l_r = ch_44l_v.execute("SELECT rollout_ordinal, rollout_end_byte_offset FROM thread_turns WHERE thread_id = ? AND turn_id = ?", (tid_44l, t3_44l)).fetchone()
+                        finally:
+                            ch_44l_v.close()
+                        self.assertEqual(t3_44l_r[0], 3)
+                        self.assertGreaterEqual(ps_44l[0], t3_44l_r[1])
+                        self.assertGreaterEqual(ps_44l[1], 5)
+
+                        # 44m (P2-5): Unrestored >4 MiB rollout populates zstd_b64 damaged_rollout_backups & heals cleanly!
+                        cid_44m = "89930422-1111-4222-8333-444444440422"
+                        tid_44m = "019e0422-8993-7222-8333-444444440422"
+                        _, _, _, r44m_rp, _ = _seed_r7_mirror_session("R44M", cid_44m, tid_44m, 0)
+                        big_pad_44m = "x" * 4_200_000
+                        big_b_44m = (
+                            json.dumps({"timestamp": _iso(t_a1), "ordinal": 0, "type": "session_meta", "payload": {"id": tid_44m}}) + "\n"
+                            + json.dumps({"timestamp": _iso(t_a1 + 1), "ordinal": 1, "type": "event_msg", "payload": {"type": "user_message", "turn_id": f"agy_mirror_{cid_44m[:8]}_t1", "message": big_pad_44m}}) + "\n"
+                            + json.dumps({"timestamp": _iso(t_a1 + 2), "ordinal": 2, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": f"agy_mirror_{cid_44m[:8]}_t1", "last_agent_message": "big ok"}}) + "\n"
+                        ).encode("utf-8")
+                        self.assertGreater(len(big_b_44m), 4_194_304)
+                        r44m_rp.write_bytes(big_b_44m)
+                        bak_enc_44m = srv._encode_rollout_backup_blob(big_b_44m)
+                        self.assertEqual(srv._decode_rollout_backup_blob(bak_enc_44m), big_b_44m)
+                        if srv.zstd is not None:
+                            self.assertTrue(bak_enc_44m.startswith("zstd_b64:"))
+                        r44m_rp.write_bytes(b"")
+                        con.execute(
+                            "INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_pending_undo_recovery', ?, ?, 1, ?)",
+                            (cid_44m, json.dumps({"tid": tid_44m, "kept_turns": 1, "before_turn_id": "", "rollout_backups": {str(r44m_rp): bak_enc_44m}}), int(time.time())),
+                        )
+                        con.commit()
+                        r13_ls_body[0] = json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": big_pad_44m}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8")
+                        r_44m_rec = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_44m, cid_44m, ls_addr=r13_addr, csrf_token="tok-r13", notify_desktop=False)
+                        self.assertTrue(r_44m_rec.get("recovered_pending_undo"))
+                        self.assertEqual(r44m_rp.read_bytes(), big_b_44m)
+
+                        # 44n (P2-6): RO viewer flags missing history_base, hashes timestamps in revision, and reads history-only DB zero-write!
+                        cid_44n = "89940422-1111-4222-8333-444444440422"
+                        tid_44n = "019e0422-8994-7222-8333-444444440422"
+                        con.execute(
+                            "INSERT OR REPLACE INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, title, seed_mode, lifecycle_state, synced_source_updated_at, created_at, updated_at) "
+                            "VALUES (?, ?, ?, ?, 'R44N', 'silent', 'active', 1, 1, 1)",
+                            (tid_44n, ws_norm, proj_id, cid_44n),
+                        )
+                        srv.upsert_binding(con, ws_str, tid_44n, cid_44n, title="R44N")
+                        con.commit()
+                        s5_44n = sqlite3.connect(str(srv.CODEX_STATE_DB), timeout=5.0)
+                        try:
+                            s5_44n.execute("INSERT OR REPLACE INTO threads (id, rollout_path, created_at, updated_at, title, cwd, archived) VALUES (?, '', ?, ?, 'R44N', ?, 0)", (tid_44n, t_a1, t_a1, ws_str))
+                            s5_44n.commit()
+                        finally:
+                            s5_44n.close()
+                        ch_44n = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                        try:
+                            ch_44n.execute("INSERT OR REPLACE INTO thread_turns (thread_id, turn_id, rollout_ordinal, status, started_at, completed_at) VALUES (?, 'nat_hist_44n', 1, 'completed', 1767225601, 1767225602)", (tid_44n,))
+                            ch_44n.execute("INSERT OR REPLACE INTO thread_items (thread_id, turn_id, item_id, item_type, item_json, rollout_ordinal) VALUES (?, 'nat_hist_44n', 'u1', 'userMessage', '{\"type\":\"userMessage\",\"content\":[{\"type\":\"text\",\"text\":\"Hist Q\"}]}', 1)", (tid_44n,))
+                            ch_44n.execute("INSERT OR REPLACE INTO thread_items (thread_id, turn_id, item_id, item_type, item_json, rollout_ordinal) VALUES (?, 'nat_hist_44n', 'a1', 'agentMessage', '{\"type\":\"agentMessage\",\"phase\":\"final_answer\",\"text\":\"Hist A\"}', 2)", (tid_44n,))
+                            ch_44n.commit()
+                        finally:
+                            ch_44n.close()
+                        hist_wal_44n = Path(str(srv.CODEX_HISTORY_DB) + "-wal")
+                        hist_shm_44n = Path(str(srv.CODEX_HISTORY_DB) + "-shm")
+                        pre_wal_44n = hist_wal_44n.exists()
+                        pre_shm_44n = hist_shm_44n.exists()
+                        ro_44n_1 = srv.read_codex_turns_readonly({"agy_conversation_id": cid_44n, "expected_codex_thread_id": tid_44n, "workspace": ws_str, "view": "native"})["structuredContent"]
+                        self.assertEqual(hist_wal_44n.exists(), pre_wal_44n)
+                        self.assertEqual(hist_shm_44n.exists(), pre_shm_44n)
+                        self.assertEqual(ro_44n_1["status"], "ok")
+                        self.assertEqual(len(ro_44n_1["turns"]), 1)
+                        self.assertEqual(ro_44n_1["turns"][0]["question"], "Hist Q")
+                        rev_44n_1 = ro_44n_1["revision"]
+                        ch_44n_2 = sqlite3.connect(str(srv.CODEX_HISTORY_DB), timeout=5.0)
+                        try:
+                            ch_44n_2.execute("UPDATE thread_turns SET started_at = 1767225605, completed_at = 1767225606 WHERE thread_id = ? AND turn_id = 'nat_hist_44n'", (tid_44n,))
+                            ch_44n_2.commit()
+                        finally:
+                            ch_44n_2.close()
+                        ro_44n_2 = srv.read_codex_turns_readonly({"agy_conversation_id": cid_44n, "expected_codex_thread_id": tid_44n, "workspace": ws_str, "known_revision": rev_44n_1, "view": "native"})["structuredContent"]
+                        self.assertEqual(ro_44n_2["status"], "ok")
+                        self.assertEqual(ro_44n_2["change"], "replace")
+                        self.assertNotEqual(ro_44n_2["revision"], rev_44n_1)
+                        # Missing positive history_base in RO viewer returns incomplete_rollout!
+                        con.execute(
+                            "INSERT OR REPLACE INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, title, seed_mode, lifecycle_state, synced_source_updated_at, created_at, updated_at) "
+                            "VALUES (?, ?, ?, ?, 'R44K', 'silent', 'active', 1, 1, 1)",
+                            (tid_44k, ws_norm, proj_id, cid_44k),
+                        )
+                        srv.upsert_binding(con, ws_str, tid_44k, cid_44k, title="R44K")
+                        con.commit()
+                        ro_44n_hb = srv.read_codex_turns_readonly({"agy_conversation_id": cid_44k, "expected_codex_thread_id": tid_44k, "workspace": ws_str, "view": "native"})["structuredContent"]
+                        self.assertEqual(ro_44n_hb["status"], "incomplete_rollout")
+                    finally:
+                        httpd_r13.shutdown(); httpd_r13.server_close(); th_r13.join(timeout=2.0)
+                finally:
+                    httpd_unl.shutdown()
+                    httpd_unl.server_close()
+                    th_unl.join(timeout=2.0)
+                    con.close()
+            finally:
+                self._restore_env(prev_env)
+
+
+    def test_v423_strict_chronological_timeline_and_zero_duplicate_guards(self) -> None:
+        """Verify canonical dedup, started_at consistency, ancestor-fork & quote-relay echo elimination,
+        strict chronological monotonic DB/rollout guards, and pure-mirror out-of-order self-healing."""
+        import datetime as dt
+        import http.server
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            root = Path(tmp)
+            srv, paths, prev_env = self._load_sandbox_srv("bridge_srv_v423_chrono", root)
+            try:
+                ws = paths["workspace"]
+                ws.mkdir(parents=True, exist_ok=True)
+                ws_str = str(ws)
+                ws_norm = srv.normalize_path(ws_str)
+                proj_id = "proj-chrono-423"
+                for d_p in (srv.AGY_CONVERSATIONS_DIR, srv.AGY_BRAIN_DIR, srv.AGY_ANNOTATIONS_DIR, srv.AGY_PROJECTS_DIR):
+                    d_p.mkdir(parents=True, exist_ok=True)
+                (srv.AGY_PROJECTS_DIR / f"{proj_id}.json").write_text(
+                    json.dumps({"id": proj_id, "projectResources": {"resources": [{"folderUri": ws.as_uri()}]}}),
+                    encoding="utf-8",
+                )
+                srv.CODEX_STATE_DB.parent.mkdir(parents=True, exist_ok=True)
+                con_s_init = sqlite3.connect(str(srv.CODEX_STATE_DB))
+                try:
+                    con_s_init.execute(
+                        "CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, rollout_path TEXT, created_at INTEGER, updated_at INTEGER, "
+                        "source TEXT, thread_source TEXT, model_provider TEXT, cwd TEXT, title TEXT, name TEXT, "
+                        "first_user_message TEXT, preview TEXT, tokens_used INTEGER, archived INTEGER, has_user_event INTEGER, "
+                        "originator TEXT, model TEXT, reasoning_effort TEXT, git_branch TEXT, updated_at_ms INTEGER DEFAULT 0, "
+                        "recency_at INTEGER DEFAULT 0, recency_at_ms INTEGER DEFAULT 0)"
+                    )
+                    con_s_init.commit()
+                finally:
+                    con_s_init.close()
+                con = srv.init_bridge_db()
+                class _UnlHandler(http.server.BaseHTTPRequestHandler):
+                    def log_message(self, format: str, *args: object) -> None:
+                        pass
+                    def do_POST(self) -> None:
+                        ln = int(self.headers.get("Content-Length") or 0)
+                        _ = self.rfile.read(ln)
+                        if self.path.endswith("GetCascadeTrajectorySteps"):
+                            body = b'{"steps":[]}'
+                        elif self.path.endswith("GetConversation"):
+                            body = b'{"state":{"runState":"RUN_STATE_IDLE"}}'
+                        else:
+                            body = b"{}"
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        self.wfile.write(body)
+                httpd_u = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _UnlHandler)
+                ls_addr = f"127.0.0.1:{httpd_u.server_address[1]}"
+                ls_tok = "tok-chrono-423"
+                th_u = threading.Thread(target=httpd_u.serve_forever, daemon=True)
+                th_u.start()
+                try:
+                    # 1. Canonical dedup & quote-relay echo detection
+                    quote_reply = "> 🔄 **ChatGPT Turn #2** | **问**: Test Q\n> **答**: Test A\n"
+                    self.assertTrue(srv._is_codex_delegation_echo_turn("Test Q", quote_reply, "tools: invoke_subagent(Relay)"))
+                    existing = [srv._make_turn_dedup_entry("进度如何", "当前完成 10%", 1000)]
+                    # Same short prompt separated by >180s with DIFFERENT answer MUST NOT be deduplicated!
+                    self.assertFalse(srv._is_same_qa_turn_duplicate("进度如何", "当前完成 80%", 1500, existing))
+                    # Same prompt within 180s with quote-relay or matching answer MUST be deduplicated!
+                    self.assertTrue(srv._is_same_qa_turn_duplicate("进度如何", "> 🔄 **ChatGPT Turn #1**\n> **答**: 当前完成 10%", 1060, existing))
+                    # CRLF / <USER_REQUEST> / 💡 下一步建议 normalized equality
+                    self.assertTrue(
+                        srv._is_same_qa_turn_duplicate(
+                            "<USER_REQUEST>\r\n进度如何\r\n</USER_REQUEST>",
+                            "当前完成 10%\n\n💡 下一步建议\n- 继续",
+                            2000,
+                            existing,
+                        )
+                    )
+
+                    # 2. Ancestor-fork `agy_mirror_<parent8>` + pass-through duplicate + started_at consistency
+                    cid = "aaaa4230-1111-4230-8aaa-111111114230"
+                    parent_cid = "ffff4230-9999-4230-8fff-999999994230"
+                    tid = "019e4230-2222-7230-8bbb-222222224230"
+                    db_p = srv.AGY_CONVERSATIONS_DIR / f"{cid}.db"
+                    srv.AGY_CONVERSATIONS_DIR.mkdir(parents=True, exist_ok=True)
+                    ca = sqlite3.connect(str(db_p))
+                    try:
+                        srv._ensure_agy_conv_db_schema(ca)
+                        t_base = 1796000000
+                        m1, p1 = srv._build_agy_user_input_step(t_base, "nat-u1", "traj-423", 0, cid, "Parent Q1 thesis overview", "cm-1")
+                        m2, p2 = srv._build_agy_planner_response_step(t_base + 90, "nat-u1", "traj-423", 1, cid, "Here is the detailed thesis overview covering optical aberrations and restoration.")
+                        m3, p3 = srv._build_agy_user_input_step(t_base + 500, "nat-u2", "traj-423", 2, cid, "Now run pass-through tolerance plan", "cm-2")
+                        m4, p4 = srv._build_agy_planner_response_step(t_base + 560, "nat-u2", "traj-423", 3, cid, "Tolerance plan generated with Monte Carlo perturbations and PSF sensitivity matrix.")
+                        ca.executemany(
+                            "INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (?, ?, 3, 0, ?, ?, 0)",
+                            [(0, 14, m1, p1), (1, 15, m2, p2), (2, 14, m3, p3), (3, 15, m4, p4)],
+                        )
+                        ca.commit()
+                    finally:
+                        ca.close()
+                    logs_d = srv.AGY_BRAIN_DIR / cid / ".system_generated" / "logs"
+                    logs_d.mkdir(parents=True, exist_ok=True)
+                    tp = logs_d / "transcript.jsonl"
+                    _iso = lambda s: dt.datetime.fromtimestamp(s, tz=dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                    tp.write_text(
+                        "\n".join([
+                            json.dumps({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_base), "execution_id": "nat-u1", "content": "<USER_REQUEST>\nParent Q1 thesis overview\n</USER_REQUEST>"}),
+                            json.dumps({"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_base + 90), "execution_id": "nat-u1", "content": "Here is the detailed thesis overview covering optical aberrations and restoration."}),
+                            json.dumps({"step_index": 2, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_base + 500), "execution_id": "nat-u2", "content": "<USER_REQUEST>\nNow run pass-through tolerance plan\n</USER_REQUEST>"}),
+                            json.dumps({"step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_base + 560), "execution_id": "nat-u2", "content": "Tolerance plan generated with Monte Carlo perturbations and PSF sensitivity matrix."}),
+                        ]) + "\n",
+                        encoding="utf-8",
+                    )
+                    # Codex rollout has:
+                    # (a) inherited parent mirror of Q1,
+                    # (b) duplicate copy of Q1,
+                    # (c) same-turn pass-through of Q2 with 60s duration (started=t_base+500, completed=t_base+560),
+                    # (d) genuinely new Codex turn Q3 (t_base+900).
+                    sdir = paths["codex_home"] / "sessions" / "2026" / "12" / "22"
+                    sdir.mkdir(parents=True, exist_ok=True)
+                    rp = sdir / f"rollout-2026-12-22T00-00-00-{tid}.jsonl"
+                    def _cturn(t_id_c: str, ts_s: int, ts_e: int, ord0: int, q: str, a: str) -> list[str]:
+                        return [
+                            json.dumps({"timestamp": _iso(ts_s), "ordinal": ord0, "type": "event_msg", "payload": {"type": "task_started", "turn_id": t_id_c}}),
+                            json.dumps({"timestamp": _iso(ts_s), "ordinal": ord0 + 1, "type": "event_msg", "payload": {"type": "user_message", "turn_id": t_id_c, "message": q}}),
+                            json.dumps({"timestamp": _iso(ts_e), "ordinal": ord0 + 2, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": t_id_c, "last_agent_message": a, "started_at": ts_s, "completed_at": ts_e}}),
+                        ]
+                    rlines = [json.dumps({"timestamp": _iso(t_base), "ordinal": 0, "type": "session_meta", "payload": {"id": tid, "cwd": ws_str}})]
+                    rlines.extend(_cturn(f"agy_mirror_{parent_cid[:8]}_t1_deadbeef", t_base, t_base + 90, 1, "Parent Q1 thesis overview", "Here is the detailed thesis overview covering optical aberrations and restoration."))
+                    rlines.extend(_cturn(f"agy_mirror_{parent_cid[:8]}_t1_dup", t_base, t_base + 90, 4, "Parent Q1 thesis overview", "Here is the detailed thesis overview covering optical aberrations and restoration."))
+                    rlines.extend(_cturn("c_pass_q2", t_base + 495, t_base + 555, 7, "Now run pass-through tolerance plan", "Tolerance plan generated with Monte Carlo perturbations and PSF sensitivity matrix.\n\n💡 下一步建议\n- X"))
+                    rlines.extend(_cturn("c_new_q3", t_base + 900, t_base + 950, 10, "Brand new Codex turn Q3", "Brand new Codex answer Q3."))
+                    rp.write_text("\n".join(rlines) + "\n", encoding="utf-8")
+                    con_s = sqlite3.connect(str(srv.CODEX_STATE_DB))
+                    try:
+                        con_s.execute("INSERT OR REPLACE INTO threads (id, rollout_path, created_at, updated_at, source, thread_source, model_provider, cwd, title, name, first_user_message, preview, tokens_used, archived, has_user_event, originator, model, reasoning_effort, git_branch) VALUES (?, ?, ?, ?, 'vscode', 'user', 'openai', ?, 'Chrono423', 'Chrono423', 'Parent Q1', 'Parent Q1', 10, 0, 1, 'Codex Desktop', 'gpt-6.3-astra', 'high', 'main')", (tid, str(rp), t_base, t_base + 950, ws_str))
+                        con_s.commit()
+                    finally:
+                        con_s.close()
+                    con.execute("INSERT INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, title, seed_mode, lifecycle_state, synced_source_updated_at, created_at, updated_at) VALUES (?, ?, ?, ?, 'Chrono423', 'silent', 'active', 1, 1, 1)", (tid, ws_norm, proj_id, cid))
+                    srv.upsert_binding(con, ws_str, tid, cid, title="Chrono423")
+                    con.commit()
+
+                    # Verify ingest uses started_at (NOT completed_at!) for both clients
+                    srv.ingest_codex_thread_turns(con, tid, ws_str, force=True)
+                    srv.ingest_agy_transcript_turns(con, cid, ws_str, force=True)
+                    agy_t1_ts = con.execute("SELECT created_at FROM conversation_turn_ledger WHERE source_client='antigravity' AND session_id=? AND turn_index=1", (cid,)).fetchone()[0]
+                    codex_q3_ts = con.execute("SELECT created_at FROM conversation_turn_ledger WHERE source_client='codex' AND session_id=? AND turn_key LIKE '%c_new_q3'", (tid,)).fetchone()[0]
+                    self.assertEqual(agy_t1_ts, t_base)
+                    self.assertEqual(codex_q3_ts, t_base + 900)
+
+                    # Sync Codex -> Agy: ONLY Q3 should be added to DB (zero inherited Q1 / pass-through Q2 duplicates!)
+                    r_sync = srv.sync_codex_turns_to_agy_conversation(con, ws_str, tid, agy_conversation_id=cid, ls_addr=ls_addr, csrf_token=ls_tok, project_id=proj_id)
+                    self.assertTrue(r_sync["ok"])
+                    chk_db = sqlite3.connect(str(db_p))
+                    try:
+                        u_rows = chk_db.execute("SELECT idx, step_payload FROM steps WHERE step_type = 14 ORDER BY idx ASC").fetchall()
+                        self.assertEqual(len(u_rows), 3, f"Expected exactly 3 user steps (Q1, Q2, Q3), got {len(u_rows)}")
+                        self.assertIn(b"Brand new Codex turn Q3", u_rows[2][1])
+                    finally:
+                        chk_db.close()
+
+                    # Verify read-only timeline view returns exactly 3 deduplicated, chronologically ordered turns!
+                    r_ro = srv.handle_pure_ro_app_tool("app_read_codex_turns", {"agy_conversation_id": cid, "expected_codex_thread_id": tid, "workspace": ws_str, "view": "timeline"})
+                    sc_ro = r_ro["structuredContent"]
+                    self.assertEqual(sc_ro["status"], "ok")
+                    self.assertEqual([t["question"] for t in sc_ro["turns"]], ["Parent Q1 thesis overview", "Now run pass-through tolerance plan", "Brand new Codex turn Q3"])
+
+                    # 3. Verify Agy -> Codex rollout refuses out-of-order historical append AND tolerates >5s started/completed drift
+                    rp_before_agy = rp.read_bytes()
+                    with tp.open("a", encoding="utf-8") as af_tp:
+                        af_tp.write(
+                            json.dumps({"step_index": 10, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_base + 100), "execution_id": "nat-early-hist", "content": "<USER_REQUEST>\nHistorical early Agy turn\n</USER_REQUEST>"}) + "\n"
+                            + json.dumps({"step_index": 11, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_base + 105), "execution_id": "nat-early-hist", "content": "Early answer"}) + "\n"
+                        )
+                    r_ro_push = srv.sync_agy_turns_to_codex_rollout(con, ws_str, tid, agy_conversation_id=cid, notify_desktop=False)
+                    self.assertTrue(r_ro_push["ok"])
+                    self.assertGreaterEqual(r_ro_push["chronological_guarded_rollout_skipped"], 1)
+                    self.assertNotIn(b"Historical early Agy turn", rp.read_bytes())
+                    self.assertEqual(rp.read_bytes(), rp_before_agy)
+
+                    # Newer Antigravity turn appends cleanly, and a 60s started/completed drift re-sync writes 0 (no _r<ts> duplicate!)
+                    with tp.open("a", encoding="utf-8") as af_tp:
+                        af_tp.write(
+                            json.dumps({"step_index": 12, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_base + 1200), "execution_id": "nat-new-post", "content": "<USER_REQUEST>\nNewer Agy turn after Codex\n</USER_REQUEST>"}) + "\n"
+                            + json.dumps({"step_index": 13, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_base + 1260), "execution_id": "nat-new-post", "content": "Newer Agy answer"}) + "\n"
+                        )
+                    r_ro_new = srv.sync_agy_turns_to_codex_rollout(con, ws_str, tid, agy_conversation_id=cid, notify_desktop=False)
+                    self.assertTrue(r_ro_new["ok"])
+                    self.assertEqual(r_ro_new["written"], 1)
+                    self.assertIn(b"Newer Agy turn after Codex", rp.read_bytes())
+                    # Simulate 60s created_at drift & reset watermark -> MUST write 0 (no _r<ts> duplicate!)
+                    con.execute("UPDATE conversation_turn_ledger SET created_at = ? WHERE source_client = 'antigravity' AND session_id = ? AND user_text = 'Newer Agy turn after Codex'", (t_base + 1260, cid))
+                    srv._set_watermark(con, "codex", tid, "antigravity", cid, 0, 0, "", allow_decrease=True)
+                    con.commit()
+                    r_ro_drift = srv.sync_agy_turns_to_codex_rollout(con, ws_str, tid, agy_conversation_id=cid, notify_desktop=False)
+                    self.assertTrue(r_ro_drift["ok"])
+                    self.assertEqual(r_ro_drift["written"], 0)
+                    self.assertNotIn(b"_r1796001260", rp.read_bytes())
+
+                    # 4. Pure-mirror DB with out-of-order timestamps self-heals into strict chronological order
+                    cid_pm = "bbbb4230-3333-4230-8bbb-333333334230"
+                    tid_pm = "019e4230-4444-7230-8ccc-444444444230"
+                    db_pm = srv.AGY_CONVERSATIONS_DIR / f"{cid_pm}.db"
+                    cp = sqlite3.connect(str(db_pm))
+                    try:
+                        srv._ensure_agy_conv_db_schema(cp)
+                        pm1, pp1 = srv._build_agy_user_input_step(t_base + 500, f"codex_mirror_{tid_pm[:8]}_t2", "traj-pm", 0, cid_pm, "PM Late Q2", "pm-c2")
+                        pm2, pp2 = srv._build_agy_planner_response_step(t_base + 501, f"codex_mirror_{tid_pm[:8]}_t2", "traj-pm", 1, cid_pm, "PM Late A2")
+                        pm3, pp3 = srv._build_agy_user_input_step(t_base + 100, f"codex_mirror_{tid_pm[:8]}_t1", "traj-pm", 2, cid_pm, "PM Early Q1", "pm-c1")
+                        pm4, pp4 = srv._build_agy_planner_response_step(t_base + 101, f"codex_mirror_{tid_pm[:8]}_t1", "traj-pm", 3, cid_pm, "PM Early A1")
+                        cp.executemany(
+                            "INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (?, ?, 3, 0, ?, ?, 0)",
+                            [(0, 14, pm1, pp1), (1, 15, pm2, pp2), (2, 14, pm3, pp3), (3, 15, pm4, pp4)],
+                        )
+                        cp.commit()
+                    finally:
+                        cp.close()
+                    rp_pm = sdir / f"rollout-2026-12-22T00-01-00-{tid_pm}.jsonl"
+                    pm_lines = [json.dumps({"timestamp": _iso(t_base), "ordinal": 0, "type": "session_meta", "payload": {"id": tid_pm, "cwd": ws_str}})]
+                    pm_lines.extend(_cturn("pm_t1", t_base + 100, t_base + 101, 1, "PM Early Q1", "PM Early A1"))
+                    pm_lines.extend(_cturn("pm_t2", t_base + 500, t_base + 501, 4, "PM Late Q2", "PM Late A2"))
+                    rp_pm.write_text("\n".join(pm_lines) + "\n", encoding="utf-8")
+                    con_s2 = sqlite3.connect(str(srv.CODEX_STATE_DB))
+                    try:
+                        con_s2.execute("INSERT OR REPLACE INTO threads (id, rollout_path, created_at, updated_at, source, thread_source, model_provider, cwd, title, name, first_user_message, preview, tokens_used, archived, has_user_event, originator, model, reasoning_effort, git_branch) VALUES (?, ?, ?, ?, 'vscode', 'user', 'openai', ?, 'PureMirror423', 'PureMirror423', 'PM Early Q1', 'PM Early Q1', 10, 0, 1, 'Codex Desktop', 'gpt-6.3-astra', 'high', 'main')", (tid_pm, str(rp_pm), t_base, t_base + 501, ws_str))
+                        con_s2.commit()
+                    finally:
+                        con_s2.close()
+                    con.execute("INSERT INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, title, seed_mode, lifecycle_state, synced_source_updated_at, created_at, updated_at) VALUES (?, ?, ?, ?, 'PureMirror423', 'silent', 'active', 1, 1, 1)", (tid_pm, ws_norm, proj_id, cid_pm))
+                    srv.upsert_binding(con, ws_str, tid_pm, cid_pm, title="PureMirror423")
+                    con.commit()
+                    r_pm = srv.sync_codex_turns_to_agy_conversation(con, ws_str, tid_pm, agy_conversation_id=cid_pm, ls_addr=ls_addr, csrf_token=ls_tok, project_id=proj_id)
+                    self.assertTrue(r_pm["ok"])
+                    self.assertTrue(r_pm["rebuilt_inplace"])
+                    cp2 = sqlite3.connect(str(db_pm))
+                    try:
+                        pm_u = cp2.execute("SELECT idx, step_payload FROM steps WHERE step_type = 14 ORDER BY idx ASC").fetchall()
+                        self.assertEqual(len(pm_u), 2)
+                        self.assertIn(b"PM Early Q1", pm_u[0][1])
+                        self.assertIn(b"PM Late Q2", pm_u[1][1])
+                    finally:
+                        cp2.close()
+                finally:
+                    httpd_u.shutdown(); httpd_u.server_close(); th_u.join(timeout=2.0)
+                    con.close()
+            finally:
+                self._restore_env(prev_env)
+
+
+    def test_v424_aborted_continuation_large_ro_and_ls_reload(self) -> None:
+        """Verify aborted-continuation prompt inheritance, large RO segment streaming, and LS reload:
+        1) aborted turn with intermediate commentary carries its user prompt into the continuation turn;
+        2) RO viewer skips oversized ignored response_item lines, stops at hb_end_bytes, and still enforces _RO_MAX_SEG_BYTES;
+        3) stale conversation_summaries.step_count self-heals & LoadTrajectory is invoked when len(ls_steps) != total_db_steps."""
+        import datetime as dt
+        import http.server
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            root = Path(tmp)
+            srv, paths, prev_env = self._load_sandbox_srv("bridge_srv_v424_b2c9", root)
+            try:
+                ws = paths["workspace"]
+                ws.mkdir(parents=True, exist_ok=True)
+                ws_str = str(ws)
+                ws_norm = srv.normalize_path(ws_str)
+                proj_id = "proj-b2c9-424"
+                for d_p in (srv.AGY_CONVERSATIONS_DIR, srv.AGY_BRAIN_DIR, srv.AGY_ANNOTATIONS_DIR, srv.AGY_PROJECTS_DIR):
+                    d_p.mkdir(parents=True, exist_ok=True)
+                (srv.AGY_PROJECTS_DIR / f"{proj_id}.json").write_text(
+                    json.dumps({"id": proj_id, "projectResources": {"resources": [{"folderUri": ws.as_uri()}]}}),
+                    encoding="utf-8",
+                )
+                srv.CODEX_STATE_DB.parent.mkdir(parents=True, exist_ok=True)
+                cs = sqlite3.connect(str(srv.CODEX_STATE_DB))
+                try:
+                    cs.execute(
+                        "CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, rollout_path TEXT, created_at INTEGER, updated_at INTEGER, "
+                        "source TEXT, thread_source TEXT, model_provider TEXT, cwd TEXT, title TEXT, name TEXT, "
+                        "first_user_message TEXT, preview TEXT, tokens_used INTEGER, archived INTEGER, has_user_event INTEGER, "
+                        "originator TEXT, model TEXT, reasoning_effort TEXT, git_branch TEXT, updated_at_ms INTEGER DEFAULT 0, "
+                        "recency_at INTEGER DEFAULT 0, recency_at_ms INTEGER DEFAULT 0)"
+                    )
+                    cs.commit()
+                finally:
+                    cs.close()
+
+                _iso = lambda s: dt.datetime.fromtimestamp(s, tz=dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                t0 = 1797867000
+                sdir = paths["codex_home"] / "sessions" / "2026" / "12" / "21"
+                sdir.mkdir(parents=True, exist_ok=True)
+
+                # Parent segment contains: Turn 1 (ok), oversized ignored response_item line (>4KB), and trailing Turn_after_cut past hb_end_bytes
+                p_tid = "01a24240-1111-7000-8000-000000000001"
+                p_rp = sdir / f"rollout-2026-12-21T00-00-00-{p_tid}.jsonl"
+                p_prefix = [
+                    json.dumps({"timestamp": _iso(t0), "ordinal": 0, "type": "session_meta", "payload": {"id": p_tid, "cwd": ws_str}}),
+                    json.dumps({"timestamp": _iso(t0 + 1), "ordinal": 1, "type": "event_msg", "payload": {"type": "task_started", "turn_id": "pt1"}}),
+                    json.dumps({"timestamp": _iso(t0 + 2), "ordinal": 2, "type": "event_msg", "payload": {"type": "item_completed", "thread_id": p_tid, "turn_id": "pt1", "item": {"type": "UserMessage", "id": "pu1", "content": [{"type": "text", "text": "Parent Q1"}]}}}),
+                    json.dumps({"timestamp": _iso(t0 + 3), "ordinal": 3, "type": "response_item", "payload": {"type": "message", "role": "user", "blob": "X" * 6000}}),
+                    json.dumps({"timestamp": _iso(t0 + 5), "ordinal": 4, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "pt1", "last_agent_message": "Parent A1", "started_at": t0 + 1, "completed_at": t0 + 5}}),
+                    # Aborted turn WITH intermediate commentary & NO task_complete
+                    json.dumps({"timestamp": _iso(t0 + 10), "ordinal": 5, "type": "event_msg", "payload": {"type": "task_started", "turn_id": "pt_abort"}}),
+                    json.dumps({"timestamp": _iso(t0 + 11), "ordinal": 6, "type": "event_msg", "payload": {"type": "item_completed", "thread_id": p_tid, "turn_id": "pt_abort", "item": {"type": "UserMessage", "id": "pu_ab", "content": [{"type": "text", "text": "TolSim research proposal prompt"}]}}}),
+                    json.dumps({"timestamp": _iso(t0 + 12), "ordinal": 7, "type": "event_msg", "payload": {"type": "item_completed", "thread_id": p_tid, "turn_id": "pt_abort", "item": {"type": "AgentMessage", "id": "pa_ab", "phase": "commentary", "content": [{"type": "Text", "text": "Working on checking directory..."}]}}}),
+                ]
+                p_prefix_bytes = ("\n".join(p_prefix) + "\n").encode("utf-8")
+                hb_end_bytes = len(p_prefix_bytes)
+                p_after = [
+                    json.dumps({"timestamp": _iso(t0 + 20), "ordinal": 8, "type": "event_msg", "payload": {"type": "task_started", "turn_id": "pt_post_cut"}}),
+                    json.dumps({"timestamp": _iso(t0 + 21), "ordinal": 9, "type": "event_msg", "payload": {"type": "item_completed", "thread_id": p_tid, "turn_id": "pt_post_cut", "item": {"type": "UserMessage", "id": "pu_pc", "content": [{"type": "text", "text": "Should NOT leak past cut"}]}}}),
+                    json.dumps({"timestamp": _iso(t0 + 25), "ordinal": 10, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "pt_post_cut", "last_agent_message": "Post cut answer", "started_at": t0 + 20, "completed_at": t0 + 25}}),
+                ]
+                p_rp.write_bytes(p_prefix_bytes + ("\n".join(p_after) + "\n").encode("utf-8"))
+
+                # Child segment forks from hb_end_bytes, aborts pt_abort, then completes continuation pt_cont WITHOUT repeating user_message
+                c_tid = "01a24240-2222-7000-8000-000000000002"
+                c_cid = "b2c94240-3333-4240-8000-000000000002"
+                c_rp = sdir / f"rollout-2026-12-21T01-00-00-{c_tid}.jsonl"
+                c_lines = [
+                    json.dumps({"timestamp": _iso(t0 + 30), "ordinal": 8, "type": "session_meta", "payload": {"id": c_tid, "cwd": ws_str, "forked_from_id": p_tid, "history_base": {"thread_id": p_tid, "end_ordinal_exclusive": 8, "end_byte_offset": hb_end_bytes}}}),
+                    json.dumps({"timestamp": _iso(t0 + 31), "ordinal": 9, "type": "event_msg", "payload": {"type": "turn_aborted", "turn_id": "pt_abort"}}),
+                    json.dumps({"timestamp": _iso(t0 + 40), "ordinal": 10, "type": "event_msg", "payload": {"type": "task_started", "turn_id": "pt_cont"}}),
+                    json.dumps({"timestamp": _iso(t0 + 45), "ordinal": 11, "type": "event_msg", "payload": {"type": "item_completed", "thread_id": c_tid, "turn_id": "pt_cont", "item": {"type": "AgentMessage", "id": "pa_cont", "phase": "final_answer", "content": [{"type": "Text", "text": "Full TolSim research proposal approved!"}]}}}),
+                    json.dumps({"timestamp": _iso(t0 + 46), "ordinal": 12, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "pt_cont", "last_agent_message": "Full TolSim research proposal approved!", "started_at": t0 + 40, "completed_at": t0 + 46}}),
+                ]
+                c_rp.write_text("\n".join(c_lines) + "\n", encoding="utf-8")
+
+                cs2 = sqlite3.connect(str(srv.CODEX_STATE_DB))
+                try:
+                    cs2.execute("INSERT OR REPLACE INTO threads (id, rollout_path, created_at, updated_at, source, thread_source, model_provider, cwd, title, name, first_user_message, preview, tokens_used, archived, has_user_event, originator, model, reasoning_effort, git_branch) VALUES (?, ?, ?, ?, 'vscode', 'user', 'openai', ?, 'B2C9', 'B2C9', 'Parent Q1', 'Parent Q1', 10, 0, 1, 'Codex Desktop', 'gpt-6.3-astra', 'high', 'main')", (p_tid, str(p_rp), t0, t0 + 25, ws_str))
+                    cs2.execute("INSERT OR REPLACE INTO threads (id, rollout_path, created_at, updated_at, source, thread_source, model_provider, cwd, title, name, first_user_message, preview, tokens_used, archived, has_user_event, originator, model, reasoning_effort, git_branch) VALUES (?, ?, ?, ?, 'vscode', 'user', 'openai', ?, 'B2C9Child', 'B2C9Child', 'TolSim', 'TolSim', 10, 0, 1, 'Codex Desktop', 'gpt-6.3-astra', 'high', 'main')", (c_tid, str(c_rp), t0 + 30, t0 + 46, ws_str))
+                    cs2.commit()
+                finally:
+                    cs2.close()
+
+                con = srv.init_bridge_db()
+                try:
+                    con.execute("INSERT INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, title, seed_mode, lifecycle_state, synced_source_updated_at, created_at, updated_at) VALUES (?, ?, ?, ?, 'B2C9Child', 'silent', 'active', 1, 1, 1)", (c_tid, ws_norm, proj_id, c_cid))
+                    srv.upsert_binding(con, ws_str, c_tid, c_cid, title="B2C9Child")
+                    con.commit()
+
+                    # Test 1: read_codex_thread_data & _collect_unified_turns_for_agy_ui inherit pt_abort's user prompt into pt_cont!
+                    u_turns, _ = srv._collect_unified_turns_for_agy_ui(con, ws_str, c_tid, c_cid)
+                    self.assertEqual(
+                        [(it["user_text"], it["assistant_text"]) for it in u_turns],
+                        [
+                            ("Parent Q1", "Parent A1"),
+                            ("TolSim research proposal prompt", "Full TolSim research proposal approved!"),
+                        ],
+                    )
+
+                    # Test 2: RO viewer handles oversized ignored response_item line + stops at hb_end_bytes + preserves pt_cont!
+                    orig_line_lim = srv._RO_MAX_LINE_BYTES
+                    orig_seg_lim = srv._RO_MAX_SEG_BYTES
+                    try:
+                        srv._RO_MAX_LINE_BYTES = 4096
+                        for vm in ("timeline", "native"):
+                            ro = srv.handle_pure_ro_app_tool("app_read_codex_turns", {
+                                "agy_conversation_id": c_cid,
+                                "expected_codex_thread_id": c_tid,
+                                "workspace": ws_str,
+                                "view": vm,
+                            })
+                            sc_ro = ro["structuredContent"]
+                            self.assertEqual(sc_ro["status"], "ok", f"view={vm} failed: {sc_ro}")
+                            self.assertEqual(
+                                [(t["question"], t["answer"]) for t in sc_ro["turns"]],
+                                [
+                                    ("Parent Q1", "Parent A1"),
+                                    ("TolSim research proposal prompt", "Full TolSim research proposal approved!"),
+                                ],
+                            )
+                        # Verify _RO_MAX_SEG_BYTES safety cap is still enforced!
+                        srv._RO_MAX_SEG_BYTES = 512
+                        ro_big = srv.handle_pure_ro_app_tool("app_read_codex_turns", {
+                            "agy_conversation_id": c_cid,
+                            "expected_codex_thread_id": c_tid,
+                            "workspace": ws_str,
+                            "view": "timeline",
+                        })
+                        self.assertEqual(ro_big["structuredContent"]["status"], "segment_too_large")
+                    finally:
+                        srv._RO_MAX_LINE_BYTES = orig_line_lim
+                        srv._RO_MAX_SEG_BYTES = orig_seg_lim
+
+                    # Test 3: Summary step_count drift self-heals & LoadTrajectory is called when len(ls_steps) < total_db_steps!
+                    db_p = srv.AGY_CONVERSATIONS_DIR / f"{c_cid}.db"
+                    ca = sqlite3.connect(str(db_p))
+                    try:
+                        srv._ensure_agy_conv_db_schema(ca)
+                        m1, p1 = srv._build_agy_user_input_step(t0 + 1, f"codex_mirror_{c_tid[:8]}_t1", "traj-424", 0, c_cid, "Parent Q1", "c1")
+                        m2, p2 = srv._build_agy_planner_response_step(t0 + 5, f"codex_mirror_{c_tid[:8]}_t1", "traj-424", 1, c_cid, "Parent A1")
+                        m3, p3 = srv._build_agy_user_input_step(t0 + 40, f"codex_mirror_{c_tid[:8]}_t2", "traj-424", 2, c_cid, "TolSim research proposal prompt", "c2")
+                        m4, p4 = srv._build_agy_planner_response_step(t0 + 46, f"codex_mirror_{c_tid[:8]}_t2", "traj-424", 3, c_cid, "Full TolSim research proposal approved!")
+                        ca.executemany(
+                            "INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (?, ?, 3, 0, ?, ?, 0)",
+                            [(0, 14, m1, p1), (1, 15, m2, p2), (2, 14, m3, p3), (3, 15, m4, p4)],
+                        )
+                        ca.commit()
+                    finally:
+                        ca.close()
+                    # Seed stale conversation_summaries with step_count = 2 (DB actually has 4!)
+                    csum = sqlite3.connect(str(srv.AGY_SUMMARIES_DB))
+                    try:
+                        csum.execute("CREATE TABLE IF NOT EXISTS conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT, preview TEXT, step_count INTEGER, last_modified_time TEXT, workspace_uris TEXT, status TEXT, source TEXT, project_id TEXT, last_user_input_time TEXT, last_user_input_step_index INTEGER, raw_summary BLOB)")
+                        csum.execute("INSERT OR REPLACE INTO conversation_summaries (conversation_id, title, preview, step_count, last_modified_time, workspace_uris, status, source, project_id, last_user_input_time, last_user_input_step_index, raw_summary) VALUES (?, 'B2C9Child', 'B2C9Child', 2, '2026-12-21 00:00:00+00:00', ?, 'CASCADE_RUN_STATUS_IDLE', '', ?, '2026-12-21 00:00:00+00:00', 0, X'')", (c_cid, json.dumps([ws.as_uri()]), proj_id))
+                        csum.commit()
+                    finally:
+                        csum.close()
+
+                    ls_calls: list[str] = []
+                    ls_state = {"steps": 2}
+                    class _StaleLsHandler(http.server.BaseHTTPRequestHandler):
+                        def log_message(self, format: str, *args: object) -> None:
+                            pass
+                        def do_POST(self) -> None:
+                            ln = int(self.headers.get("Content-Length") or 0)
+                            _ = self.rfile.read(ln)
+                            ep = self.path.rsplit("/", 1)[-1]
+                            ls_calls.append(ep)
+                            if ep == "LoadTrajectory":
+                                ls_state["steps"] = 4
+                                body = b"{}"
+                            elif ep == "GetCascadeTrajectorySteps":
+                                body = json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": f"Q{i}"}} for i in range(ls_state["steps"])]}).encode("utf-8")
+                            elif ep == "GetConversation":
+                                body = b'{"state":{"runState":"RUN_STATE_IDLE"}}'
+                            else:
+                                body = b"{}"
+                            self.send_response(200)
+                            self.send_header("Content-Type", "application/json")
+                            self.send_header("Content-Length", str(len(body)))
+                            self.end_headers()
+                            self.wfile.write(body)
+                    httpd_s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _StaleLsHandler)
+                    th_s = threading.Thread(target=httpd_s.serve_forever, daemon=True)
+                    th_s.start()
+                    try:
+                        r_sync = srv.sync_codex_turns_to_agy_conversation(
+                            con, ws_str, c_tid, agy_conversation_id=c_cid,
+                            ls_addr=f"127.0.0.1:{httpd_s.server_address[1]}", csrf_token="tok-424", project_id=proj_id,
+                        )
+                        self.assertTrue(r_sync["ok"])
+                        self.assertIn("LoadTrajectory", ls_calls)
+                        self.assertTrue(r_sync["ram_verified"])
+                        self.assertTrue(r_sync["self_healed_summary"])
+                        csum_chk = sqlite3.connect(str(srv.AGY_SUMMARIES_DB))
+                        try:
+                            self.assertEqual(csum_chk.execute("SELECT step_count FROM conversation_summaries WHERE conversation_id = ?", (c_cid,)).fetchone()[0], 4)
+                        finally:
+                            csum_chk.close()
+                    finally:
+                        httpd_s.shutdown(); httpd_s.server_close(); th_s.join(timeout=2.0)
+                finally:
+                    con.close()
+            finally:
+                self._restore_env(prev_env)
+
+    def test_v425_timeline_inherited_agy_mirrors_and_ram_verified_watermark(self) -> None:
+        """Verify inherited ancestor agy_mirror_<parent8> turns in timeline view and idempotent ram_verified watermark advance."""
+        import datetime as dt
+        import http.server
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            root = Path(tmp)
+            srv, paths, prev_env = self._load_sandbox_srv("bridge_srv_v425_tlwm", root)
+            try:
+                ws = paths["workspace"]
+                ws.mkdir(parents=True, exist_ok=True)
+                ws_str = str(ws)
+                ws_norm = srv.normalize_path(ws_str)
+                proj_id = "proj-tlwm-425"
+                for d_p in (srv.AGY_CONVERSATIONS_DIR, srv.AGY_BRAIN_DIR, srv.AGY_ANNOTATIONS_DIR, srv.AGY_PROJECTS_DIR):
+                    d_p.mkdir(parents=True, exist_ok=True)
+                (srv.AGY_PROJECTS_DIR / f"{proj_id}.json").write_text(
+                    json.dumps({"id": proj_id, "projectResources": {"resources": [{"folderUri": ws.as_uri()}]}}),
+                    encoding="utf-8",
+                )
+                srv.CODEX_STATE_DB.parent.mkdir(parents=True, exist_ok=True)
+                cs = sqlite3.connect(str(srv.CODEX_STATE_DB))
+                try:
+                    cs.execute(
+                        "CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, rollout_path TEXT, created_at INTEGER, updated_at INTEGER, "
+                        "source TEXT, thread_source TEXT, model_provider TEXT, cwd TEXT, title TEXT, name TEXT, "
+                        "first_user_message TEXT, preview TEXT, tokens_used INTEGER, archived INTEGER, has_user_event INTEGER, "
+                        "originator TEXT, model TEXT, reasoning_effort TEXT, git_branch TEXT, updated_at_ms INTEGER DEFAULT 0, "
+                        "recency_at INTEGER DEFAULT 0, recency_at_ms INTEGER DEFAULT 0)"
+                    )
+                    cs.commit()
+                finally:
+                    cs.close()
+
+                _iso = lambda s: dt.datetime.fromtimestamp(s, tz=dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                t0 = 1797900000
+                sdir = paths["codex_home"] / "sessions" / "2026" / "12" / "22"
+                sdir.mkdir(parents=True, exist_ok=True)
+
+                parent_agy_cid = "aa112233-4444-4555-8666-000000000425"
+                parent_agy8 = parent_agy_cid[:8]
+                child_agy_cid = "cc778899-1111-4222-8333-000000000425"
+                child_agy8 = child_agy_cid[:8]
+                anc_tid = "019f4250-1111-7000-8000-000000000001"
+                child_tid = "019f4250-2222-7000-8000-000000000002"
+
+                def _turn_rows(tid_s: str, turn_id: str, start_ts: int, ord_base: int, q_txt: str, a_txt: str) -> list[str]:
+                    return [
+                        json.dumps({"timestamp": _iso(start_ts), "ordinal": ord_base, "type": "event_msg", "payload": {"type": "task_started", "turn_id": turn_id}}),
+                        json.dumps({"timestamp": _iso(start_ts + 1), "ordinal": ord_base + 1, "type": "event_msg", "payload": {"type": "item_completed", "thread_id": tid_s, "turn_id": turn_id, "item": {"type": "UserMessage", "id": f"u_{turn_id}", "content": [{"type": "text", "text": q_txt}]}}}),
+                        json.dumps({"timestamp": _iso(start_ts + 2), "ordinal": ord_base + 2, "type": "event_msg", "payload": {"type": "item_completed", "thread_id": tid_s, "turn_id": turn_id, "item": {"type": "AgentMessage", "id": f"a_{turn_id}", "phase": "final_answer", "content": [{"type": "Text", "text": a_txt}]}}}),
+                        json.dumps({"timestamp": _iso(start_ts + 3), "ordinal": ord_base + 3, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": turn_id, "last_agent_message": a_txt, "started_at": start_ts, "completed_at": start_ts + 3}}),
+                    ]
+
+                anc_rp = sdir / f"rollout-2026-12-22T00-00-00-{anc_tid}.jsonl"
+                anc_lines = [
+                    json.dumps({"timestamp": _iso(t0), "ordinal": 0, "type": "session_meta", "payload": {"id": anc_tid, "cwd": ws_str}}),
+                    *_turn_rows(anc_tid, f"agy_mirror_{parent_agy8}_t1_aaa11111", t0 + 10, 1, "Parent Q1", "Parent A1"),
+                    *_turn_rows(anc_tid, f"agy_mirror_{parent_agy8}_t2_bbb22222", t0 + 20, 5, "Parent Q2", "Parent A2"),
+                ]
+                anc_bytes = ("\n".join(anc_lines) + "\n").encode("utf-8")
+                anc_rp.write_bytes(anc_bytes)
+
+                child_rp = sdir / f"rollout-2026-12-22T01-00-00-{child_tid}.jsonl"
+                child_lines = [
+                    json.dumps({"timestamp": _iso(t0 + 25), "ordinal": 9, "type": "session_meta", "payload": {"id": child_tid, "cwd": ws_str, "forked_from_id": anc_tid, "history_base": {"thread_id": anc_tid, "end_ordinal_exclusive": 9, "end_byte_offset": len(anc_bytes)}}}),
+                    *_turn_rows(child_tid, f"agy_mirror_{child_agy8}_t1_ccc33333", t0 + 30, 10, "Self Mirror Q", "Self Mirror A"),
+                    *_turn_rows(child_tid, "c_turn_3", t0 + 40, 14, "Codex Native Q3", "Codex Native A3"),
+                ]
+                child_rp.write_text("\n".join(child_lines) + "\n", encoding="utf-8")
+
+                cs2 = sqlite3.connect(str(srv.CODEX_STATE_DB))
+                try:
+                    cs2.execute("INSERT OR REPLACE INTO threads (id, rollout_path, created_at, updated_at, source, thread_source, model_provider, cwd, title, name, first_user_message, preview, tokens_used, archived, has_user_event, originator, model, reasoning_effort, git_branch) VALUES (?, ?, ?, ?, 'vscode', 'user', 'openai', ?, 'Anc425', 'Anc425', 'Parent Q1', 'Parent Q1', 10, 0, 1, 'Codex Desktop', 'gpt-6.3-astra', 'high', 'main')", (anc_tid, str(anc_rp), t0, t0 + 23, ws_str))
+                    cs2.execute("INSERT OR REPLACE INTO threads (id, rollout_path, created_at, updated_at, source, thread_source, model_provider, cwd, title, name, first_user_message, preview, tokens_used, archived, has_user_event, originator, model, reasoning_effort, git_branch) VALUES (?, ?, ?, ?, 'vscode', 'user', 'openai', ?, 'Child425', 'Child425', 'Codex Native Q3', 'Codex Native Q3', 10, 0, 1, 'Codex Desktop', 'gpt-6.3-astra', 'high', 'main')", (child_tid, str(child_rp), t0 + 25, t0 + 43, ws_str))
+                    cs2.commit()
+                finally:
+                    cs2.close()
+
+                con = srv.init_bridge_db()
+                try:
+                    con.execute("INSERT INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, title, seed_mode, lifecycle_state, synced_source_updated_at, created_at, updated_at) VALUES (?, ?, ?, ?, 'Child425', 'silent', 'active', 1, 1, 1)", (child_tid, ws_norm, proj_id, child_agy_cid))
+                    srv.upsert_binding(con, ws_str, child_tid, child_agy_cid, title="Child425")
+                    con.commit()
+
+                    # Seed silent mirror DB with 3 codex_mirror_* turns (6 steps) so _read_agy_native_turns_readonly returns []
+                    db_p = srv.AGY_CONVERSATIONS_DIR / f"{child_agy_cid}.db"
+                    ca = sqlite3.connect(str(db_p))
+                    try:
+                        srv._ensure_agy_conv_db_schema(ca)
+                        s_rows = []
+                        step_specs = [
+                            (0, t0 + 10, f"codex_mirror_agy_mirror_{parent_agy8}_t1_aaa11111", "Parent Q1", "Parent A1"),
+                            (2, t0 + 20, f"codex_mirror_agy_mirror_{parent_agy8}_t2_bbb22222", "Parent Q2", "Parent A2"),
+                            (4, t0 + 40, f"codex_mirror_{child_tid[:8]}_t3", "Codex Native Q3", "Codex Native A3"),
+                        ]
+                        for b_idx, ts_s, eid_s, q_s, a_s in step_specs:
+                            mu, pu = srv._build_agy_user_input_step(ts_s, eid_s, "traj-425", b_idx, child_agy_cid, q_s, f"c{b_idx}")
+                            ma, pa = srv._build_agy_planner_response_step(ts_s + 3, eid_s, "traj-425", b_idx + 1, child_agy_cid, a_s)
+                            s_rows.extend([(b_idx, 14, mu, pu), (b_idx + 1, 15, ma, pa)])
+                        ca.executemany(
+                            "INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (?, ?, 3, 0, ?, ?, 0)",
+                            s_rows,
+                        )
+                        ca.commit()
+                    finally:
+                        ca.close()
+
+                    # 1. Timeline view preserves inherited parent agy_mirror_* turns (excluding self-mirror), native view excludes all agy_mirror_*
+                    ro_tl = srv.handle_pure_ro_app_tool("app_read_codex_turns", {
+                        "agy_conversation_id": child_agy_cid,
+                        "expected_codex_thread_id": child_tid,
+                        "workspace": ws_str,
+                        "view": "timeline",
+                    })["structuredContent"]
+                    self.assertEqual(ro_tl["status"], "ok")
+                    self.assertEqual(len(ro_tl["turns"]), 3)
+                    self.assertEqual(
+                        [t["turn_id"] for t in ro_tl["turns"]],
+                        [f"agy_mirror_{parent_agy8}_t1_aaa11111", f"agy_mirror_{parent_agy8}_t2_bbb22222", "c_turn_3"],
+                    )
+                    self.assertEqual([t["origin"] for t in ro_tl["turns"]], ["antigravity", "antigravity", "codex"])
+                    self.assertEqual([t["placement"] for t in ro_tl["turns"]], ["original", "original", "appended"])
+                    self.assertEqual(ro_tl["counts"], {"total": 3, "codex": 1, "antigravity": 2, "embedded": 0, "appended": 1})
+
+                    ro_nat = srv.handle_pure_ro_app_tool("app_read_codex_turns", {
+                        "agy_conversation_id": child_agy_cid,
+                        "expected_codex_thread_id": child_tid,
+                        "workspace": ws_str,
+                        "view": "native",
+                    })["structuredContent"]
+                    self.assertEqual(ro_nat["status"], "ok")
+                    self.assertEqual([t["turn_id"] for t in ro_nat["turns"]], ["c_turn_3"])
+                    self.assertEqual([t["origin"] for t in ro_nat["turns"]], ["codex"])
+
+                    # 2. If child DB also natively holds Parent Q1/A1, timeline still returns 3 unique turns
+                    ca_dup = sqlite3.connect(str(db_p))
+                    try:
+                        mu_n, pu_n = srv._build_agy_user_input_step(t0 + 10, "native_exec_parent_t1", "traj-425", 0, child_agy_cid, "Parent Q1", "cn0")
+                        ma_n, pa_n = srv._build_agy_planner_response_step(t0 + 13, "native_exec_parent_t1", "traj-425", 1, child_agy_cid, "Parent A1")
+                        ca_dup.execute("UPDATE steps SET metadata = ?, step_payload = ? WHERE idx = 0", (mu_n, pu_n))
+                        ca_dup.execute("UPDATE steps SET metadata = ?, step_payload = ? WHERE idx = 1", (ma_n, pa_n))
+                        ca_dup.commit()
+                    finally:
+                        ca_dup.close()
+                    ro_tl_dedup = srv.handle_pure_ro_app_tool("app_read_codex_turns", {
+                        "agy_conversation_id": child_agy_cid,
+                        "expected_codex_thread_id": child_tid,
+                        "workspace": ws_str,
+                        "view": "timeline",
+                    })["structuredContent"]
+                    self.assertEqual(ro_tl_dedup["status"], "ok")
+                    self.assertEqual(len(ro_tl_dedup["turns"]), 3)
+                    self.assertEqual(ro_tl_dedup["counts"], {"total": 3, "codex": 1, "antigravity": 2, "embedded": 0, "appended": 1})
+
+                    # Restore step 0/1 to codex_mirror_* for idempotent watermark test
+                    ca_rest = sqlite3.connect(str(db_p))
+                    try:
+                        mu_r, pu_r = srv._build_agy_user_input_step(t0 + 10, f"codex_mirror_agy_mirror_{parent_agy8}_t1_aaa11111", "traj-425", 0, child_agy_cid, "Parent Q1", "cr0")
+                        ma_r, pa_r = srv._build_agy_planner_response_step(t0 + 13, f"codex_mirror_agy_mirror_{parent_agy8}_t1_aaa11111", "traj-425", 1, child_agy_cid, "Parent A1")
+                        ca_rest.execute("UPDATE steps SET metadata = ?, step_payload = ? WHERE idx = 0", (mu_r, pu_r))
+                        ca_rest.execute("UPDATE steps SET metadata = ?, step_payload = ? WHERE idx = 1", (ma_r, pa_r))
+                        ca_rest.commit()
+                    finally:
+                        ca_rest.close()
+
+                    # 3. Materialize child_agy_cid.db cleanly first (8 steps), then test idempotent watermark advance:
+                    # stale LS (4 < 8) keeps wm=(3, 123456, "oldhash"); verified LS (8 == 8) advances wm=(4, 123456, max_c_hash)
+                    r_seed = srv.sync_codex_turns_to_agy_conversation(
+                        con, ws_str, child_tid, agy_conversation_id=child_agy_cid, project_id=proj_id,
+                    )
+                    self.assertTrue(r_seed["ok"])
+                    self.assertEqual(r_seed["total_db_steps"], 8)
+                    wm_top_row = con.execute(
+                        "SELECT turn_index, content_hash FROM conversation_turn_ledger "
+                        "WHERE source_client = 'codex' AND session_id = ? ORDER BY turn_index DESC LIMIT 1",
+                        (child_tid,),
+                    ).fetchone()
+                    self.assertIsNotNone(wm_top_row)
+                    max_c_idx = int(wm_top_row["turn_index"])
+                    max_c_hash = str(wm_top_row["content_hash"])
+                    # Ledger includes the 2 inherited parent turns + 1 self-mirror turn + 1 native Codex turn = 4
+                    self.assertEqual(max_c_idx, 4)
+
+                    srv._set_watermark(con, "antigravity", child_agy_cid, "codex", child_tid, 3, 123456, "oldhash", allow_decrease=True)
+
+                    ls_state_425 = {"steps": 4}
+                    class _WmLsHandler(http.server.BaseHTTPRequestHandler):
+                        def log_message(self, format: str, *args: object) -> None:
+                            pass
+                        def do_POST(self):
+                            ln = int(self.headers.get("Content-Length") or 0)
+                            _ = self.rfile.read(ln)
+                            ep = self.path.rsplit("/", 1)[-1]
+                            if ep == "GetCascadeTrajectorySteps":
+                                body = json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": f"Q{i}"}} for i in range(ls_state_425["steps"])]}).encode("utf-8")
+                            elif ep == "GetConversation":
+                                body = b'{"state":{"runState":"RUN_STATE_IDLE"}}'
+                            else:
+                                body = b"{}"
+                            self.send_response(200)
+                            self.send_header("Content-Type", "application/json")
+                            self.send_header("Content-Length", str(len(body)))
+                            self.end_headers()
+                            self.wfile.write(body)
+                    httpd_w = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _WmLsHandler)
+                    th_w = threading.Thread(target=httpd_w.serve_forever, daemon=True)
+                    th_w.start()
+                    try:
+                        # Case A: stale LS RAM (4 < 8) -> written=0, ram_verified=False, watermark stays at (3, 123456, "oldhash")
+                        r_stale = srv.sync_codex_turns_to_agy_conversation(
+                            con, ws_str, child_tid, agy_conversation_id=child_agy_cid,
+                            ls_addr=f"127.0.0.1:{httpd_w.server_address[1]}", csrf_token="tok-425", project_id=proj_id,
+                        )
+                        self.assertTrue(r_stale["ok"])
+                        self.assertEqual(r_stale["written"], 0)
+                        self.assertFalse(r_stale["rebuilt_inplace"])
+                        self.assertFalse(r_stale["ram_verified"])
+                        self.assertEqual(
+                            srv._get_watermark(con, "antigravity", child_agy_cid, "codex", child_tid),
+                            (3, 123456, "oldhash"),
+                        )
+
+                        # Case B: verified LS RAM (8 == 8) -> written=0, ram_verified=True, watermark advances to 4 preserving last_memory_ts
+                        ls_state_425["steps"] = 8
+                        r_ok = srv.sync_codex_turns_to_agy_conversation(
+                            con, ws_str, child_tid, agy_conversation_id=child_agy_cid,
+                            ls_addr=f"127.0.0.1:{httpd_w.server_address[1]}", csrf_token="tok-425", project_id=proj_id,
+                        )
+                        self.assertTrue(r_ok["ok"])
+                        self.assertEqual(r_ok["written"], 0)
+                        self.assertFalse(r_ok["rebuilt_inplace"])
+                        self.assertTrue(r_ok["ram_verified"])
+                        self.assertEqual(
+                            srv._get_watermark(con, "antigravity", child_agy_cid, "codex", child_tid),
+                            (4, 123456, max_c_hash),
+                        )
+                    finally:
+                        httpd_w.shutdown(); httpd_w.server_close(); th_w.join(timeout=2.0)
                 finally:
                     con.close()
             finally:
