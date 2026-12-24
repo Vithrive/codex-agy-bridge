@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cross-platform stdio MCP & lifecycle bridge between Antigravity (Gemini) and Codex (ChatGPT) — v4.2.2.
+"""Cross-platform stdio MCP & lifecycle bridge between Antigravity (Gemini) and Codex (ChatGPT) — v4.2.3.
 
 Features:
 - Zero third-party dependencies (Python 3.10+ stdlib only; Windows, macOS, and Linux).
@@ -75,7 +75,7 @@ if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 SERVER_NAME = "codex-agy-bridge"
-SERVER_VERSION = "4.2.2"
+SERVER_VERSION = "4.2.3"
 BRIDGE_DB_SCHEMA_VERSION = 420
 BRIDGE_SCHEMA_VERSION = BRIDGE_DB_SCHEMA_VERSION
 DEFAULT_PROTOCOL_VERSION = "2025-03-26"
@@ -10320,6 +10320,485 @@ def codex_revert_from_turn(
     return {"ok": reverted_ok, "reverted": reverted_ok, "used_rpc": used_rpc}
 
 
+def _prune_undone_mirror_lines_in_transcripts(
+    logs_dir: Path,
+    agy_id: str,
+    tid: str,
+    undone_eids: set[str],
+    undone_prompts_canon: set[str],
+    keep_eids: set[str],
+    is_fork_protected: bool = False,
+    fork_base_c_idx: int = 0,
+) -> int:
+    """Safely prune ONLY undone `codex_mirror_*` turn blocks from transcript*.jsonl; NEVER touch native Antigravity lines."""
+    if not logs_dir.is_dir():
+        return 0
+    clean_undone_eids = {str(x).strip() for x in (undone_eids or set()) if str(x).strip()}
+    clean_keep_eids = {str(x).strip() for x in (keep_eids or set()) if str(x).strip()}
+    clean_undone_prompts = {str(x).strip() for x in (undone_prompts_canon or set()) if str(x).strip()}
+    removed_lines_total = 0
+
+    def _block_should_drop(blk: list[bytes]) -> bool:
+        has_native = False
+        has_mirror = False
+        blk_eids: set[str] = set()
+        blk_user_prompts: set[str] = set()
+        for ln_b in blk:
+            s_b = ln_b.strip()
+            if not s_b:
+                continue
+            try:
+                obj = json.loads(s_b.decode("utf-8", errors="replace"))
+            except Exception:
+                return False
+            if not isinstance(obj, dict):
+                return False
+            eid = str(obj.get("execution_id") or "").strip()
+            msrc = str(obj.get("mirror_source") or "").strip().lower()
+            is_mir = (msrc == "codex") or eid.startswith("codex_mirror_")
+            if is_mir:
+                has_mirror = True
+                if eid:
+                    blk_eids.add(eid)
+            else:
+                has_native = True
+            if str(obj.get("type") or "") == "USER_INPUT":
+                u_c = _canonical_turn_text(_strip_user_request_wrappers(str(obj.get("content") or "")))
+                if u_c:
+                    blk_user_prompts.add(u_c)
+        if has_native or not has_mirror:
+            return False
+        if blk_eids & clean_undone_eids:
+            return True
+        for eid in blk_eids:
+            if eid in clean_keep_eids:
+                return False
+            if _is_own_codex_mirror_exec_id(eid, tid, agy_id, is_fork_protected, fork_base_c_idx):
+                if (blk_user_prompts & clean_undone_prompts) or not clean_undone_prompts:
+                    return True
+                return True
+        if not blk_eids and (blk_user_prompts & clean_undone_prompts):
+            return True
+        return False
+
+    with _TRANSCRIPT_WRITE_LOCK:
+        for tfname in ("transcript.jsonl", "transcript_full.jsonl"):
+            tp = logs_dir / tfname
+            if not tp.is_file():
+                continue
+            try:
+                orig_bytes = tp.read_bytes()
+            except OSError:
+                continue
+            if not orig_bytes:
+                continue
+            parts = orig_bytes.split(b"\n")
+            if parts and parts[-1] == b"":
+                parts.pop()
+            blocks: list[tuple[str, list[bytes]]] = []
+            for ln in parts:
+                is_user_start = False
+                ln_eid = ""
+                s_ln = ln.strip()
+                if s_ln:
+                    try:
+                        ob = json.loads(s_ln.decode("utf-8", errors="replace"))
+                        if isinstance(ob, dict):
+                            is_user_start = str(ob.get("type") or "") == "USER_INPUT"
+                            ln_eid = str(ob.get("execution_id") or "").strip()
+                    except Exception:
+                        is_user_start = False
+                if is_user_start or not blocks or (ln_eid and blocks[-1][0] and ln_eid != blocks[-1][0]):
+                    blocks.append((ln_eid, [ln]))
+                else:
+                    blocks[-1][1].append(ln)
+            kept_lines: list[bytes] = []
+            dropped_here = 0
+            for _, blk in blocks:
+                if _block_should_drop(blk):
+                    dropped_here += len(blk)
+                else:
+                    kept_lines.extend(blk)
+            if dropped_here <= 0:
+                continue
+            new_bytes = (b"\n".join(kept_lines) + b"\n") if kept_lines else b""
+            fh = None
+            locked = False
+            try:
+                fh = _open_unbuffered_rw(tp)
+                if _has_mandatory_full_range_file_lock():
+                    if not _try_lock_fd_full_range(fh.fileno()):
+                        continue
+                    locked = True
+                fh.seek(0)
+                cur_bytes = fh.read()
+                if cur_bytes != orig_bytes:
+                    continue
+                fh.seek(0)
+                _fh_write_all(fh, new_bytes)
+                fh.truncate(len(new_bytes))
+                fh.flush()
+                removed_lines_total += dropped_here
+            except OSError as exc:
+                if fh is not None:
+                    try:
+                        fh.seek(0)
+                        _fh_write_all(fh, orig_bytes)
+                        fh.truncate(len(orig_bytes))
+                        fh.flush()
+                    except OSError:
+                        pass
+                log_err(f"Warning: mirror-only transcript prune skipped for {tp}: {exc}")
+            finally:
+                if fh is not None:
+                    if locked:
+                        try:
+                            _unlock_fd_full_range(fh.fileno())
+                        except OSError:
+                            pass
+                    try:
+                        fh.close()
+                    except OSError:
+                        pass
+    return removed_lines_total
+
+
+def _revert_codex_via_branched_segment(
+    bridge_con: sqlite3.Connection,
+    thread_id: str,
+    before_turn_id: str,
+    cwd: str = "",
+    agy_conversation_id: str = "",
+    create_new_thread: bool = False,
+    notify_desktop: bool = True,
+) -> dict[str, Any]:
+    """Non-destructively roll back Codex to strictly before `before_turn_id` via a `history_base` branch segment.
+
+    - `create_new_thread=False` (Tier 1): creates a new tip segment `<tid>_<branch_id>.jsonl` pointing at the exact
+      `history_base` byte/ordinal cutoff without modifying any existing `.jsonl` / `.jsonl.zst` segment.
+    - `create_new_thread=True` (Tier 2 fallback): creates a brand-new forked Codex thread `new_tid` cut at
+      `before_turn_id`, leaving the original thread `tid` 100% untouched, and rebinds `agy_conversation_id` to `new_tid`.
+    """
+    tid = (thread_id or "").strip()
+    b_tid = (before_turn_id or "").strip()
+    agy_id = (agy_conversation_id or "").strip()
+    if not tid or not b_tid:
+        return {"ok": False, "reverted": False, "reason": "invalid_args"}
+
+    if not create_new_thread:
+        if is_codex_thread_writer_locked(tid):
+            return {"ok": False, "reverted": False, "cannot_modify_inplace": True, "reason": "writer_locked"}
+        ro_chk = _BridgeConnProxy(bridge_con, suppress_commit=True, suppress_sv_cache=True, suppress_rsc_write=True)
+        if _is_codex_thread_turn_active_anywhere(tid, bridge_con=ro_chk):
+            return {"ok": False, "reverted": False, "cannot_modify_inplace": True, "reason": "turn_in_progress"}
+
+    ro_proxy = _BridgeConnProxy(bridge_con, suppress_commit=True, suppress_sv_cache=True, suppress_rsc_write=True)
+    cfg_rp_str = ""
+    old_cwd = (cwd or "").strip()
+    old_title = ""
+    old_thread_row: dict[str, Any] = {}
+    if CODEX_STATE_DB.is_file():
+        con_ro = open_ro_sqlite(CODEX_STATE_DB)
+        if con_ro is not None:
+            try:
+                cur_tr = con_ro.execute("SELECT * FROM threads WHERE id = ?", (tid,))
+                cols_tr = [str(d[0]) for d in (cur_tr.description or ())]
+                tr = cur_tr.fetchone()
+                if tr is not None:
+                    old_thread_row = {cols_tr[i]: tr[i] for i in range(len(cols_tr))}
+                    cfg_rp_str = strip_win_extended_prefix(str(old_thread_row.get("rollout_path") or "")).strip()
+                    if not old_cwd:
+                        old_cwd = strip_win_extended_prefix(str(old_thread_row.get("cwd") or "")).strip()
+                    old_title = str(old_thread_row.get("title") or old_thread_row.get("name") or "").strip()
+            finally:
+                con_ro.close()
+
+    if not old_title and agy_id:
+        br = bridge_con.execute(
+            "SELECT title FROM session_bindings WHERE agy_conversation_id = ? LIMIT 1", (agy_id,)
+        ).fetchone()
+        if br and br[0]:
+            old_title = str(br[0]).strip()
+
+    # Discover own segments + ancestor chain (ordered oldest -> newest)
+    own_segs = [s for s in _list_rollout_segments(tid, cfg_rp_str, bridge_con=ro_proxy) if s.is_file()]
+    search_segs: list[Path] = list(own_segs)
+    seen_anc: set[str] = {tid}
+    anc_q: list[str] = []
+    for sp_o in own_segs:
+        try:
+            ho = _read_rollout_segment_header_meta(sp_o, strict=False)
+        except Exception:
+            continue
+        if not old_cwd and ho.get("cwd"):
+            old_cwd = strip_win_extended_prefix(str(ho.get("cwd") or "")).strip()
+        for cand_a in (str(ho.get("forked_from_id") or "").strip(), str(ho.get("hb_tid") or "").strip()):
+            if cand_a and cand_a not in seen_anc:
+                anc_q.append(cand_a)
+    for _ in range(16):
+        if not anc_q:
+            break
+        nxt_a = anc_q.pop(0)
+        if not nxt_a or nxt_a in seen_anc:
+            continue
+        seen_anc.add(nxt_a)
+        for sp_a in _list_rollout_segments(nxt_a, bridge_con=ro_proxy):
+            if sp_a.is_file() and sp_a not in search_segs:
+                search_segs.insert(0, sp_a)
+                try:
+                    ha = _read_rollout_segment_header_meta(sp_a, strict=False)
+                    for ca2 in (str(ha.get("forked_from_id") or "").strip(), str(ha.get("hb_tid") or "").strip()):
+                        if ca2 and ca2 not in seen_anc:
+                            anc_q.append(ca2)
+                except Exception:
+                    pass
+
+    hit_seg: Path | None = None
+    cut_off = 0
+    cut_ord = 0
+    hit_hdr: dict[str, Any] = {}
+    hit_undone_tids: set[str] = {b_tid}
+    for sp_c in reversed(search_segs):
+        try:
+            raw_b = _read_rollout_segment_raw_jsonl_bytes(sp_c)
+            c_res = _find_turn_cut_in_bytes(raw_b, b_tid, strict=True)
+        except Exception:
+            continue
+        if c_res is not None:
+            hit_seg = sp_c
+            cut_off, cut_ord = c_res
+            try:
+                hit_hdr = _read_rollout_segment_header_meta(sp_c, strict=False)
+            except Exception:
+                hit_hdr = {}
+            for ln_u in raw_b[cut_off:].splitlines():
+                if b'"turn_id"' not in ln_u:
+                    continue
+                try:
+                    ob_u = json.loads(ln_u.decode("utf-8", errors="replace"))
+                    pl_u = ob_u.get("payload") if isinstance(ob_u, dict) else None
+                    if isinstance(pl_u, dict) and pl_u.get("turn_id"):
+                        hit_undone_tids.add(str(pl_u["turn_id"]))
+                except Exception:
+                    continue
+            break
+
+    if hit_seg is None:
+        return {"ok": False, "reverted": False, "reason": "turn_not_found"}
+
+    parent_bid = _extract_seg_branch_id_v41(hit_seg, str(hit_hdr.get("payload_id") or ""), tid)
+    eff_cwd = old_cwd or cwd or str(Path.home())
+    ts_now = now_ts()
+    dt_now = dt.datetime.fromtimestamp(ts_now, tz=dt.timezone.utc)
+    sess_day_dir = CODEX_DIR / "sessions" / f"{dt_now.year:04d}" / f"{dt_now.month:02d}" / f"{dt_now.day:02d}"
+    sess_day_dir.mkdir(parents=True, exist_ok=True)
+    ts_stamp = dt_now.strftime("%Y-%m-%dT%H-%M-%S")
+    ts_iso = dt_now.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    if not create_new_thread:
+        new_bid = str(uuid.uuid4())
+        new_seg = sess_day_dir / f"rollout-{ts_stamp}-{tid}_{new_bid}.jsonl"
+        meta_obj = {
+            "timestamp": ts_iso,
+            "ordinal": cut_ord,
+            "type": "session_meta",
+            "payload": {
+                "id": tid,
+                "cwd": eff_cwd,
+                "history_mode": "branched",
+                "history_base": {
+                    "thread_id": parent_bid,
+                    "end_ordinal_exclusive": cut_ord,
+                    "end_byte_offset": cut_off,
+                },
+            },
+        }
+        seg_bytes = (json.dumps(meta_obj, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+        if not _atomic_create_new_file_no_clobber(new_seg, seg_bytes):
+            return {"ok": False, "reverted": False, "cannot_modify_inplace": True, "reason": "segment_create_failed"}
+
+        if not CODEX_STATE_DB.is_file():
+            try:
+                new_seg.unlink()
+            except OSError:
+                pass
+            return {"ok": False, "reverted": False, "cannot_modify_inplace": True, "reason": "state_db_missing"}
+        try:
+            con_sw = sqlite3.connect(str(CODEX_STATE_DB), timeout=5.0)
+            try:
+                con_sw.execute("PRAGMA busy_timeout=5000")
+                cur_sw = con_sw.execute(
+                    "UPDATE threads SET rollout_path = ?, updated_at = MAX(updated_at, ?), updated_at_ms = MAX(updated_at_ms, ?) WHERE id = ?",
+                    (str(new_seg), ts_now, ts_now * 1000, tid),
+                )
+                if cur_sw.rowcount < 1:
+                    con_sw.rollback()
+                    raise sqlite3.OperationalError("thread row not found in state_5.sqlite")
+                con_sw.commit()
+            finally:
+                con_sw.close()
+        except Exception:
+            try:
+                new_seg.unlink()
+            except OSError:
+                pass
+            return {"ok": False, "reverted": False, "cannot_modify_inplace": True, "reason": "state_db_protected"}
+
+        # Best-effort history DB prune (never fail rollback if locked/missing)
+        if CODEX_HISTORY_DB.is_file():
+            try:
+                con_hw = sqlite3.connect(str(CODEX_HISTORY_DB), timeout=1.0, isolation_level=None)
+                try:
+                    con_hw.execute("PRAGMA busy_timeout=1000")
+                    con_hw.execute("BEGIN IMMEDIATE")
+                    tbls_h = {str(r[0]) for r in con_hw.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+                    ph_u = ",".join("?" for _ in hit_undone_tids)
+                    u_list = sorted(hit_undone_tids)
+                    if "thread_items" in tbls_h:
+                        con_hw.execute(
+                            f"DELETE FROM thread_items WHERE thread_id = ? AND (rollout_ordinal >= ? OR turn_id IN ({ph_u}))",
+                            (tid, cut_ord, *u_list),
+                        )
+                    if "thread_turns" in tbls_h:
+                        con_hw.execute(
+                            f"DELETE FROM thread_turns WHERE thread_id = ? AND (rollout_ordinal >= ? OR turn_id IN ({ph_u}))",
+                            (tid, cut_ord, *u_list),
+                        )
+                    if "thread_history_projection_state" in tbls_h:
+                        con_hw.execute(
+                            "UPDATE thread_history_projection_state SET next_rollout_ordinal = MIN(next_rollout_ordinal, ?) WHERE thread_id = ?",
+                            (cut_ord, tid),
+                        )
+                    con_hw.execute("COMMIT")
+                except Exception:
+                    try:
+                        if con_hw.in_transaction:
+                            con_hw.execute("ROLLBACK")
+                    except Exception:
+                        pass
+                finally:
+                    con_hw.close()
+            except Exception:
+                pass
+
+        _invalidate_codex_state_cache(tid)
+        _ROLLOUT_SEGMENTS_MEM_CACHE.pop(tid, None)
+        _SEGMENT_EVENTS_MEM_CACHE.clear()
+        bridge_con.execute("DELETE FROM rollout_segment_cache WHERE thread_id = ?", (tid,))
+        bridge_con.execute("DELETE FROM source_versions WHERE source_client = 'codex_revert_state' AND session_id = ?", (tid,))
+        if not getattr(bridge_con, "_suppress_commit", False):
+            bridge_con.commit()
+        ingest_codex_thread_turns(bridge_con, tid, eff_cwd, force=True, export_transcript=False, suppress_revert_flag=True)
+        bridge_con.execute("DELETE FROM source_versions WHERE source_client = 'codex_revert_state' AND session_id = ?", (tid,))
+        if not getattr(bridge_con, "_suppress_commit", False):
+            bridge_con.commit()
+        if notify_desktop:
+            _sync_codex_desktop_catalog_db(tid, action="upsert")
+            _notify_codex_desktop_ipc(tid, event="updated", cwd=eff_cwd)
+        return {
+            "ok": True,
+            "reverted": True,
+            "branched_new_thread": False,
+            "codex_thread_id": tid,
+            "rollout_path": str(new_seg),
+            "before_turn_id": b_tid,
+        }
+
+    # Mode B (Tier 2 fallback): create brand-new forked Codex thread `new_tid`, leaving `tid` 100% untouched
+    new_tid = str(uuid.uuid4())
+    new_seg = sess_day_dir / f"rollout-{ts_stamp}-{new_tid}.jsonl"
+    meta_obj_b = {
+        "timestamp": ts_iso,
+        "ordinal": cut_ord,
+        "type": "session_meta",
+        "payload": {
+            "id": new_tid,
+            "cwd": eff_cwd,
+            "forked_from_id": tid,
+            "history_mode": "branched",
+            "history_base": {
+                "thread_id": parent_bid,
+                "end_ordinal_exclusive": cut_ord,
+                "end_byte_offset": cut_off,
+            },
+        },
+    }
+    seg_bytes_b = (json.dumps(meta_obj_b, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+    if not _atomic_create_new_file_no_clobber(new_seg, seg_bytes_b):
+        return {"ok": False, "reverted": False, "reason": "new_thread_segment_create_failed"}
+
+    base_t = old_title or "Codex Session"
+    branch_title = base_t if base_t.endswith("(回退分支)") else f"{base_t} (回退分支)"
+    if CODEX_STATE_DB.is_file():
+        try:
+            con_sw_b = sqlite3.connect(str(CODEX_STATE_DB), timeout=5.0)
+            try:
+                con_sw_b.execute("PRAGMA busy_timeout=5000")
+                t_cols = [str(r[1]) for r in con_sw_b.execute("PRAGMA table_info(threads)").fetchall()]
+                if t_cols:
+                    row_vals: dict[str, Any] = {c: old_thread_row.get(c) for c in t_cols}
+                    overrides = {
+                        "id": new_tid,
+                        "rollout_path": str(new_seg),
+                        "title": branch_title,
+                        "name": branch_title,
+                        "cwd": eff_cwd,
+                        "created_at": ts_now,
+                        "updated_at": ts_now,
+                        "updated_at_ms": ts_now * 1000,
+                        "recency_at": ts_now,
+                        "recency_at_ms": ts_now * 1000,
+                        "archived": 0,
+                    }
+                    for ok_k, ok_v in overrides.items():
+                        if ok_k in row_vals:
+                            row_vals[ok_k] = ok_v
+                    col_sql = ", ".join(t_cols)
+                    ph_sql = ", ".join("?" for _ in t_cols)
+                    con_sw_b.execute(
+                        f"INSERT OR REPLACE INTO threads ({col_sql}) VALUES ({ph_sql})",
+                        [row_vals[c] for c in t_cols],
+                    )
+                    con_sw_b.commit()
+            finally:
+                con_sw_b.close()
+        except Exception as exc_sw_b:
+            log_err(f"Warning: state_5.sqlite protected during branched Codex thread create ({new_tid}): {exc_sw_b}")
+
+    if agy_id:
+        bridge_con.execute(
+            "UPDATE session_bindings SET codex_thread_id = ?, title = ?, updated_at = ? WHERE agy_conversation_id = ?",
+            (new_tid, branch_title, ts_now, agy_id),
+        )
+        bridge_con.execute(
+            "UPDATE agy_mirrors SET codex_thread_id = ?, title = ?, last_synced_codex_title = ?, updated_at = ? WHERE agy_conversation_id = ?",
+            (new_tid, branch_title, branch_title, ts_now, agy_id),
+        )
+    _invalidate_codex_state_cache(new_tid)
+    _ROLLOUT_SEGMENTS_MEM_CACHE.pop(new_tid, None)
+    _SEGMENT_EVENTS_MEM_CACHE.clear()
+    bridge_con.execute("DELETE FROM rollout_segment_cache WHERE thread_id = ?", (new_tid,))
+    bridge_con.execute("DELETE FROM source_versions WHERE source_client = 'codex_revert_state' AND session_id = ?", (new_tid,))
+    if not getattr(bridge_con, "_suppress_commit", False):
+        bridge_con.commit()
+    ingest_codex_thread_turns(bridge_con, new_tid, eff_cwd, force=True, export_transcript=False, suppress_revert_flag=True)
+    bridge_con.execute("DELETE FROM source_versions WHERE source_client = 'codex_revert_state' AND session_id = ?", (new_tid,))
+    if not getattr(bridge_con, "_suppress_commit", False):
+        bridge_con.commit()
+    if notify_desktop:
+        _sync_codex_desktop_catalog_db(new_tid, action="upsert")
+        _notify_codex_desktop_ipc(new_tid, event="created", cwd=eff_cwd)
+    return {
+        "ok": True,
+        "reverted": True,
+        "branched_new_thread": True,
+        "codex_thread_id": new_tid,
+        "previous_codex_thread_id": tid,
+        "rollout_path": str(new_seg),
+        "before_turn_id": b_tid,
+    }
+
+
 def _parse_agy_jsonl_turn_spans(tpath: Path, include_chunks: bool = True) -> tuple[list[str], list[dict[str, Any]]]:
     """Parse mutable tail JSONL lines and non-handoff-seed user turn spans across rotated chunks + tail."""
     logs_dir = tpath.parent
@@ -12070,6 +12549,7 @@ def reconcile_agy_rollback_to_codex(
     ls_addr: str = "",
     csrf_token: str = "",
     notify_desktop: bool = True,
+    allow_cross_client_rollback: bool = True,
 ) -> dict[str, Any]:
     """Detect Antigravity 'Undo to this point' (both pure UI step revert and post-undo replacement turns) and revert Codex to match."""
     tid = (codex_thread_id or "").strip()
@@ -12092,7 +12572,8 @@ def reconcile_agy_rollback_to_codex(
     # v4.2.2 P1-1/P1-2/P2-7: ALWAYS converge any write-ahead pending Undo recovery BEFORE LS probing!
     try:
         return _reconcile_agy_rollback_to_codex_inner(
-            bridge_con, cwd, tid, agy_id, ls_addr, csrf_token, notify_desktop, _cleanup_live_uncommitted_tx
+            bridge_con, cwd, tid, agy_id, ls_addr, csrf_token, notify_desktop, _cleanup_live_uncommitted_tx,
+            allow_cross_client_rollback=allow_cross_client_rollback,
         )
     finally:
         _cleanup_live_uncommitted_tx()
@@ -12107,6 +12588,7 @@ def _reconcile_agy_rollback_to_codex_inner(
     csrf_token: str,
     notify_desktop: bool,
     _cleanup_live_uncommitted_tx: Any,
+    allow_cross_client_rollback: bool = True,
 ) -> dict[str, Any]:
     pend_res = _resume_pending_undo_recovery(bridge_con, cwd, tid, agy_id, notify_desktop=notify_desktop)
     if pend_res is not None:
@@ -12186,6 +12668,291 @@ def _reconcile_agy_rollback_to_codex_inner(
                     (agy_id,),
                 ).fetchone()
                 prev_hwm = int(hwm_row["total_turns"] or 0) if hwm_row else 0
+
+                if allow_cross_client_rollback and cur_ls_len > 0:
+                    # Generalized cross-client rollback detector (handles mixed native+Codex sessions,
+                    # `.jsonl.zst` segments, stale `ram_loaded=False` flags, pure Undo, and Undo+replacement).
+                    tl_saved_row = bridge_con.execute(
+                        "SELECT source_marker FROM source_versions WHERE source_client = 'agy_timeline_state' AND session_id = ?",
+                        (agy_id,),
+                    ).fetchone()
+                    mh_saved_row = bridge_con.execute(
+                        "SELECT source_marker FROM source_versions WHERE source_client = 'agy_codex_mirror_hashes' AND session_id = ?",
+                        (agy_id,),
+                    ).fetchone()
+                    has_prior_proof = bool(
+                        (prev_hwm > 0 and cur_ls_len < prev_hwm)
+                        or (tl_saved_row and tl_saved_row["source_marker"])
+                        or (mh_saved_row and mh_saved_row["source_marker"])
+                    )
+                    is_mixed_or_native_gen = _has_original_agy_session_data(bridge_con, agy_id) or (
+                        bridge_con.execute(
+                            "SELECT 1 FROM conversation_turn_ledger "
+                            "WHERE source_client = 'codex' AND session_id = ? AND is_handoff_seed = 0 "
+                            "AND INSTR(turn_key, 'agy_mirror_') = 0 AND (TRIM(user_text) != '' OR TRIM(assistant_text) != '') LIMIT 1",
+                            (tid,),
+                        ).fetchone()
+                        is not None
+                    )
+                    if has_prior_proof and is_mixed_or_native_gen:
+                        live_ro_gen = _BridgeConnProxy(
+                            bridge_con, suppress_commit=True, suppress_sv_cache=True, suppress_rsc_write=True
+                        )
+                        if _validate_codex_rollout_readable(tid, live_ro_gen):
+                            c_data_gen = read_codex_thread_data(
+                                thread_id=tid,
+                                last_n_turns=0,
+                                include_commands=False,
+                                include_commentary=False,
+                                max_chars=2_000_000,
+                                bridge_con=live_ro_gen,
+                            )
+                            if (
+                                not bool(c_data_gen.get("incomplete_segments"))
+                                and str(c_data_gen.get("source_used") or "") != "none"
+                                and _validate_codex_rollout_readable(tid, live_ro_gen)
+                            ):
+                                c_parsed_gen = [
+                                    (
+                                        str(ct.get("turn_id") or ""),
+                                        "\n\n".join(
+                                            e[6:].strip() for e in (ct.get("entries") or []) if e.startswith("USER: ")
+                                        ).strip(),
+                                    )
+                                    for ct in (c_data_gen.get("turns") or [])
+                                ]
+                                ls_canon = [_canonical_turn_text(u) for u in ls_user_inputs]
+                                c_canon = [_canonical_turn_text(u) for _, u in c_parsed_gen]
+                                k_c_gen = 0
+                                max_g = min(len(ls_canon), len(c_canon))
+                                while k_c_gen < max_g and ls_canon[k_c_gen] == c_canon[k_c_gen]:
+                                    k_c_gen += 1
+                                if k_c_gen < len(c_parsed_gen):
+                                    first_undone_cid, first_undone_cu = c_parsed_gen[k_c_gen]
+                                    first_undone_cu_canon = c_canon[k_c_gen]
+                                    db_turns_cur = _extract_turns_from_agy_db_steps(agy_id)
+                                    db_prompts_canon = {
+                                        _canonical_turn_text(str(dt_c.get("user_text") or ""))
+                                        for dt_c in db_turns_cur
+                                    }
+                                    ls_tail_canon = set(ls_canon[k_c_gen:])
+                                    absent_from_agy = bool(
+                                        first_undone_cu_canon
+                                        and first_undone_cu_canon not in ls_tail_canon
+                                        and first_undone_cu_canon not in db_prompts_canon
+                                    )
+                                    if absent_from_agy:
+                                        known_prev_prompts: set[str] = {
+                                            _canonical_turn_text(str(dt_d.get("user_text") or ""))
+                                            for dt_d in disk_turns
+                                        }
+                                        known_prev_eids: set[str] = {
+                                            str(dt_d.get("exec_id") or "").strip()
+                                            for dt_d in disk_turns
+                                            if dt_d.get("exec_id")
+                                        }
+                                        if tl_saved_row and tl_saved_row["source_marker"]:
+                                            try:
+                                                tl_sv_o = json.loads(str(tl_saved_row["source_marker"]))
+                                                for tl_it in (tl_sv_o.get("timeline") or []):
+                                                    tu = _canonical_turn_text(str(tl_it.get("user_text") or ""))
+                                                    if tu:
+                                                        known_prev_prompts.add(tu)
+                                                    te = str(tl_it.get("exec_id") or "").strip()
+                                                    if te:
+                                                        known_prev_eids.add(te)
+                                            except Exception:
+                                                pass
+                                        if mh_saved_row and mh_saved_row["source_marker"]:
+                                            try:
+                                                mh_sv_o = json.loads(str(mh_saved_row["source_marker"]))
+                                                if isinstance(mh_sv_o, dict):
+                                                    known_prev_eids.update(str(ek) for ek in mh_sv_o.keys())
+                                            except Exception:
+                                                pass
+                                        prev_in_agy = bool(
+                                            first_undone_cu_canon in known_prev_prompts
+                                            or f"codex_mirror_{first_undone_cid}" in known_prev_eids
+                                            or f"codex_mirror_{tid[:8]}_t{k_c_gen + 1}" in known_prev_eids
+                                            or any(first_undone_cid and first_undone_cid in ek for ek in known_prev_eids)
+                                        )
+                                        # Rollback proven ONLY if:
+                                        # - never regress across fork_base_c_idx on forked sessions, AND
+                                        # - either LS RAM genuinely shrank (prev_hwm > 0 and cur_ls_len < prev_hwm),
+                                        #   or a matched prefix (k_c_gen > 0) genuinely diverged with a replacement turn (k_c_gen < k_ls).
+                                        fb_chk_g = bridge_con.execute(
+                                            "SELECT source_marker, total_turns FROM source_versions "
+                                            "WHERE source_client = 'agy_fork_base_codex_idx' AND session_id = ?",
+                                            (agy_id,),
+                                        ).fetchone()
+                                        fb_idx_g = (
+                                            int(fb_chk_g["total_turns"] or 0)
+                                            if fb_chk_g
+                                            and (
+                                                str(fb_chk_g["source_marker"] or "") == tid
+                                                or str(fb_chk_g["source_marker"] or "").startswith(f"{tid}:")
+                                            )
+                                            else 0
+                                        )
+                                        genuine_shrink_g = bool(prev_hwm > 0 and cur_ls_len < prev_hwm)
+                                        genuine_mid_diverge_g = bool(k_c_gen > 0 and k_c_gen < k_ls)
+                                        rollback_proven = bool(
+                                            prev_in_agy
+                                            and k_c_gen >= fb_idx_g
+                                            and (genuine_shrink_g or genuine_mid_diverge_g)
+                                        )
+                                        if rollback_proven:
+                                            c_rev_br = _revert_codex_via_branched_segment(
+                                                bridge_con,
+                                                tid,
+                                                first_undone_cid,
+                                                cwd=cwd,
+                                                agy_conversation_id=agy_id,
+                                                create_new_thread=False,
+                                                notify_desktop=notify_desktop,
+                                            )
+                                            if not c_rev_br.get("reverted") and c_rev_br.get("cannot_modify_inplace"):
+                                                c_rev_br = _revert_codex_via_branched_segment(
+                                                    bridge_con,
+                                                    tid,
+                                                    first_undone_cid,
+                                                    cwd=cwd,
+                                                    agy_conversation_id=agy_id,
+                                                    create_new_thread=True,
+                                                    notify_desktop=notify_desktop,
+                                                )
+                                            if c_rev_br.get("reverted"):
+                                                eff_tid = str(c_rev_br.get("codex_thread_id") or tid)
+                                                ts_gen = now_ts()
+                                                undone_tail_prompts = set(c_canon[k_c_gen:])
+                                                undone_tail_eids = {
+                                                    f"codex_mirror_{cid_u}" for cid_u, _ in c_parsed_gen[k_c_gen:] if cid_u
+                                                }
+                                                undone_tail_eids.update(
+                                                    f"codex_mirror_{tid[:8]}_t{idx_u + 1}"
+                                                    for idx_u in range(k_c_gen, len(c_parsed_gen))
+                                                )
+                                                keep_eids_gen = {
+                                                    str(dt_k.get("exec_id") or "").strip()
+                                                    for dt_k in db_turns_cur
+                                                    if dt_k.get("exec_id")
+                                                }
+                                                keep_eids_gen.update(
+                                                    f"codex_mirror_{cid_k}" for cid_k, _ in c_parsed_gen[:k_c_gen] if cid_k
+                                                )
+                                                keep_eids_gen.update(
+                                                    f"codex_mirror_{tid[:8]}_t{idx_k + 1}"
+                                                    for idx_k in range(k_c_gen)
+                                                )
+                                                _prune_undone_mirror_lines_in_transcripts(
+                                                    logs_dir,
+                                                    agy_id,
+                                                    tid,
+                                                    undone_eids=undone_tail_eids,
+                                                    undone_prompts_canon=undone_tail_prompts,
+                                                    keep_eids=keep_eids_gen,
+                                                )
+                                                bridge_con.execute(
+                                                    "DELETE FROM source_versions WHERE source_client = 'agy_step_cap' AND session_id = ?",
+                                                    (agy_id,),
+                                                )
+                                                ingest_agy_transcript_turns(bridge_con, agy_id, cwd, force=True)
+                                                surv_native_cnt = sum(
+                                                    1 for dt_s in db_turns_cur[:k_c_gen] if not dt_s.get("is_mirror")
+                                                )
+                                                surv_native_hash = ""
+                                                if surv_native_cnt > 0:
+                                                    nr_g = bridge_con.execute(
+                                                        "SELECT content_hash FROM conversation_turn_ledger "
+                                                        "WHERE source_client = 'antigravity' AND session_id = ? AND turn_index = ?",
+                                                        (agy_id, surv_native_cnt),
+                                                    ).fetchone()
+                                                    if nr_g:
+                                                        surv_native_hash = str(nr_g["content_hash"] or "")
+                                                _set_watermark(
+                                                    bridge_con, "codex", eff_tid, "antigravity", agy_id,
+                                                    surv_native_cnt, 0, surv_native_hash, allow_decrease=True,
+                                                )
+                                                c_top_g = bridge_con.execute(
+                                                    "SELECT turn_index, content_hash FROM conversation_turn_ledger "
+                                                    "WHERE source_client = 'codex' AND session_id = ? ORDER BY turn_index DESC LIMIT 1",
+                                                    (eff_tid,),
+                                                ).fetchone()
+                                                c_max_g = int(c_top_g["turn_index"]) if c_top_g else 0
+                                                c_hash_g = str(c_top_g["content_hash"] or "") if c_top_g else ""
+                                                _, prev_ac_mem_g, _ = _get_watermark(bridge_con, "antigravity", agy_id, "codex", tid)
+                                                _set_watermark(
+                                                    bridge_con, "antigravity", agy_id, "codex", eff_tid,
+                                                    c_max_g, prev_ac_mem_g, c_hash_g, allow_decrease=True,
+                                                )
+                                                u_turns_g, _ = _collect_unified_turns_for_agy_ui(bridge_con, cwd, eff_tid, agy_id)
+                                                c_hashes_g = {
+                                                    str(it["exec_id"]): _turn_content_hash(str(it["user_text"] or "").strip(), str(it["assistant_text"] or "").strip())
+                                                    for it in u_turns_g
+                                                    if str(it["exec_id"]).startswith("codex_mirror_")
+                                                }
+                                                u_sig_g = hashlib.sha1(
+                                                    "|".join(
+                                                        f"{it['exec_id']}:{_turn_content_hash(str(it['user_text']), str(it['assistant_text']))}"
+                                                        for it in u_turns_g
+                                                    ).encode("utf-8", errors="replace")
+                                                ).hexdigest()[:16]
+                                                bridge_con.execute(
+                                                    """
+                                                    INSERT INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at)
+                                                    VALUES ('agy_codex_mirror_hashes', ?, ?, ?, ?)
+                                                    ON CONFLICT(source_client, session_id) DO UPDATE SET
+                                                        source_marker = excluded.source_marker,
+                                                        total_turns = excluded.total_turns,
+                                                        updated_at = excluded.updated_at
+                                                    """,
+                                                    (agy_id, json.dumps(c_hashes_g, ensure_ascii=False, separators=(",", ":")), len(c_hashes_g), ts_gen),
+                                                )
+                                                bridge_con.execute(
+                                                    """
+                                                    INSERT INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at)
+                                                    VALUES ('agy_ui_materialized_ram', ?, ?, ?, ?)
+                                                    ON CONFLICT(source_client, session_id) DO UPDATE SET
+                                                        source_marker = excluded.source_marker,
+                                                        total_turns = excluded.total_turns,
+                                                        updated_at = excluded.updated_at
+                                                    """,
+                                                    (agy_id, f"{eff_tid}:{u_sig_g}", c_max_g, ts_gen),
+                                                )
+                                                bridge_con.execute(
+                                                    """
+                                                    INSERT INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at)
+                                                    VALUES ('agy_ls_step_hwm', ?, '', ?, ?)
+                                                    ON CONFLICT(source_client, session_id) DO UPDATE SET
+                                                        total_turns = excluded.total_turns,
+                                                        updated_at = excluded.updated_at
+                                                    """,
+                                                    (agy_id, cur_ls_len, ts_gen),
+                                                )
+                                                if tl_saved_row and tl_saved_row["source_marker"]:
+                                                    try:
+                                                        tl_clr = json.loads(str(tl_saved_row["source_marker"]))
+                                                        tl_clr["had_rewind"] = False
+                                                        tl_clr["rewound_users"] = []
+                                                        tl_clr["rewound_exec_ids"] = []
+                                                        bridge_con.execute(
+                                                            "UPDATE source_versions SET source_marker = ?, total_turns = 0, updated_at = ? "
+                                                            "WHERE source_client = 'agy_timeline_state' AND session_id = ?",
+                                                            (json.dumps(tl_clr, ensure_ascii=False, separators=(",", ":")), ts_gen, agy_id),
+                                                        )
+                                                    except Exception:
+                                                        pass
+                                                bridge_con.commit()
+                                                res_gen: dict[str, Any] = {
+                                                    "reverted": True,
+                                                    "kept_turns": k_c_gen,
+                                                    "before_turn_id": first_undone_cid,
+                                                    "codex_thread_id": eff_tid,
+                                                    "branched_new_thread": bool(c_rev_br.get("branched_new_thread")),
+                                                }
+                                                if c_rev_br.get("branched_new_thread"):
+                                                    res_gen["previous_codex_thread_id"] = tid
+                                                return res_gen
 
                 if cur_ls_len > prev_hwm and k_ls >= m_ram:
                     bridge_con.execute(
@@ -13255,14 +14022,85 @@ def _reconcile_agy_rollback_to_codex_inner(
     if not is_undone_in_agy:
         return {"reverted": False}
 
-    # v4.2.2 Non-Destructive Law: NEVER revert or truncate native non-`agy_mirror_` Codex turns!
+    # v4.2.2 Non-Destructive Law: when allow_cross_client_rollback=False, NEVER revert native Codex turns.
     tl_kept_eids_rw = {str(it.get("exec_id") or "").strip() for it in timeline if str(it.get("exec_id") or "").strip()}
     rw_has_native, rw_undone_tids, rw_needs_sel = _plan_selective_codex_mirror_undo(
         tid, agy_id, c_parsed[k:], tl_kept_eids_rw, rewound_exec_ids
     )
     if rw_has_native:
+        if not allow_cross_client_rollback:
+            _mark_rewind_reconciled()
+            return {"reverted": False, "protected_native_codex": True}
+        # Never allow a chunk/pre-fork rewind signal to roll back across `agy_fork_base_codex_idx`!
+        fb_rw_row = bridge_con.execute(
+            "SELECT source_marker, total_turns FROM source_versions "
+            "WHERE source_client = 'agy_fork_base_codex_idx' AND session_id = ?",
+            (agy_id,),
+        ).fetchone()
+        fb_rw_idx = (
+            int(fb_rw_row["total_turns"] or 0)
+            if fb_rw_row
+            and (
+                str(fb_rw_row["source_marker"] or "") == tid
+                or str(fb_rw_row["source_marker"] or "").startswith(f"{tid}:")
+            )
+            else 0
+        )
+        if fb_rw_idx > 0 and k < fb_rw_idx:
+            _mark_rewind_reconciled()
+            return {"reverted": False}
+        before_tid_br = str(c_parsed[k][0])
+        c_rev_br2 = _revert_codex_via_branched_segment(
+            bridge_con, tid, before_tid_br, cwd=cwd, agy_conversation_id=agy_id,
+            create_new_thread=False, notify_desktop=notify_desktop,
+        )
+        if not c_rev_br2.get("reverted") and c_rev_br2.get("cannot_modify_inplace"):
+            c_rev_br2 = _revert_codex_via_branched_segment(
+                bridge_con, tid, before_tid_br, cwd=cwd, agy_conversation_id=agy_id,
+                create_new_thread=True, notify_desktop=notify_desktop,
+            )
+        if not c_rev_br2.get("reverted"):
+            return {"reverted": False, "deferred_writer_active": True}
+        eff_tid2 = str(c_rev_br2.get("codex_thread_id") or tid)
         _mark_rewind_reconciled()
-        return {"reverted": False, "protected_native_codex": True}
+        logs_dir_rw = AGY_BRAIN_DIR / agy_id / ".system_generated" / "logs"
+        undone_p_rw = {_canonical_turn_text(cu) for _, cu in c_parsed[k:] if cu}
+        undone_e_rw = {f"codex_mirror_{cid_u}" for cid_u, _ in c_parsed[k:] if cid_u}
+        _prune_undone_mirror_lines_in_transcripts(
+            logs_dir_rw, agy_id, tid, undone_eids=undone_e_rw, undone_prompts_canon=undone_p_rw, keep_eids=tl_kept_eids_rw
+        )
+        surv_nat_rw = sum(1 for item in timeline[:k] if not item.get("is_mirror"))
+        surv_nat_h_rw = ""
+        if surv_nat_rw > 0:
+            nr_rw = bridge_con.execute(
+                "SELECT content_hash FROM conversation_turn_ledger WHERE source_client = 'antigravity' AND session_id = ? AND turn_index = ?",
+                (agy_id, surv_nat_rw),
+            ).fetchone()
+            if nr_rw:
+                surv_nat_h_rw = str(nr_rw["content_hash"] or "")
+        _set_watermark(bridge_con, "codex", eff_tid2, "antigravity", agy_id, surv_nat_rw, 0, surv_nat_h_rw, allow_decrease=True)
+        c_top_rw = bridge_con.execute(
+            "SELECT turn_index, content_hash FROM conversation_turn_ledger WHERE source_client = 'codex' AND session_id = ? ORDER BY turn_index DESC LIMIT 1",
+            (eff_tid2,),
+        ).fetchone()
+        _, prev_ac_m_rw, _ = _get_watermark(bridge_con, "antigravity", agy_id, "codex", tid)
+        _set_watermark(
+            bridge_con, "antigravity", agy_id, "codex", eff_tid2,
+            int(c_top_rw["turn_index"]) if c_top_rw else 0,
+            prev_ac_m_rw,
+            str(c_top_rw["content_hash"] or "") if c_top_rw else "",
+            allow_decrease=True,
+        )
+        out_br2: dict[str, Any] = {
+            "reverted": True,
+            "kept_turns": k,
+            "before_turn_id": before_tid_br,
+            "codex_thread_id": eff_tid2,
+            "branched_new_thread": bool(c_rev_br2.get("branched_new_thread")),
+        }
+        if c_rev_br2.get("branched_new_thread"):
+            out_br2["previous_codex_thread_id"] = tid
+        return out_br2
     if not rw_undone_tids:
         _mark_rewind_reconciled()
         return {"reverted": False}
@@ -13415,7 +14253,7 @@ def sync_agy_turns_to_codex_rollout(
     if not partner_agy:
         return {"ok": True, "written": 0, "pending_turns": 0, "locked": False}
 
-    reconcile_agy_rollback_to_codex(
+    rec_res = reconcile_agy_rollback_to_codex(
         bridge_con,
         cwd,
         tid,
@@ -13424,6 +14262,8 @@ def sync_agy_turns_to_codex_rollout(
         csrf_token=csrf_token,
         notify_desktop=notify_desktop,
     )
+    if rec_res.get("branched_new_thread") and rec_res.get("codex_thread_id"):
+        tid = str(rec_res["codex_thread_id"]).strip()
     if bridge_con.execute(
         "SELECT 1 FROM source_versions WHERE source_client = 'agy_pending_undo_recovery' AND session_id = ?",
         (partner_agy,),
@@ -16753,6 +17593,114 @@ def _maybe_self_heal_agy_summary_store(
     return True
 
 
+def _create_branched_agy_conversation_for_codex_rollback(
+    bridge_con: sqlite3.Connection,
+    cwd: str,
+    tid: str,
+    old_agy_id: str,
+    project_id: str = "",
+    ls_addr: str = "",
+    csrf_token: str = "",
+    preferred_title: str = "",
+) -> dict[str, Any]:
+    """Fallback when Codex rolls back past native Antigravity turns or `<old_agy_id>.db` is read-only/protected.
+
+    Leaves `old_agy_id` (DB, transcript, SummaryStore) 100% untouched, creates a new branched Antigravity conversation
+    bound 1:1 to `tid`, and materializes the exact surviving Codex turns into it.
+    """
+    ts_br = now_ts()
+    old_title = (preferred_title or "").strip()
+    if not old_title:
+        mr = bridge_con.execute(
+            "SELECT title FROM agy_mirrors WHERE codex_thread_id = ? AND agy_conversation_id = ? LIMIT 1",
+            (tid, old_agy_id),
+        ).fetchone()
+        if mr and mr[0]:
+            old_title = str(mr[0]).strip()
+    if not old_title:
+        br = bridge_con.execute(
+            "SELECT title FROM session_bindings WHERE agy_conversation_id = ? LIMIT 1",
+            (old_agy_id,),
+        ).fetchone()
+        if br and br[0]:
+            old_title = str(br[0]).strip()
+    base_t = old_title or "Antigravity Session"
+    branch_title = base_t if base_t.endswith("(回退分支)") else f"{base_t} (回退分支)"
+    new_agy_id = str(uuid.uuid4())
+    eff_pid = project_id or resolve_agy_project_id(cwd) or ""
+    ws_norm = normalize_path(cwd)
+
+    bridge_con.execute(
+        "UPDATE agy_mirrors SET agy_conversation_id = ?, title = ?, last_synced_agy_title = ?, updated_at = ? "
+        "WHERE codex_thread_id = ?",
+        (new_agy_id, branch_title, branch_title, ts_br, tid),
+    )
+    bridge_con.execute(
+        "DELETE FROM session_bindings WHERE codex_thread_id = ? AND agy_conversation_id = ?",
+        (tid, old_agy_id),
+    )
+    upsert_binding(
+        bridge_con,
+        workspace=cwd,
+        codex_thread_id=tid,
+        agy_conversation_id=new_agy_id,
+        title=branch_title,
+        notes=f"Branched rollback session from {old_agy_id[:8]}",
+        update_workspace_default=False,
+    )
+    bridge_con.execute(
+        "DELETE FROM source_versions WHERE source_client IN ('agy_fork_base_codex_idx', 'agy_codex_mirror_hashes', 'agy_ui_materialized_ram', 'agy_ls_step_hwm') AND session_id = ?",
+        (new_agy_id,),
+    )
+    bridge_con.execute(
+        "UPDATE source_versions SET total_turns = 0, updated_at = ? WHERE source_client = 'codex_revert_state' AND session_id = ?",
+        (ts_br, tid),
+    )
+    bridge_con.commit()
+
+    mat_res = sync_codex_turns_to_agy_conversation(
+        bridge_con,
+        cwd,
+        tid,
+        agy_conversation_id=new_agy_id,
+        ls_addr=ls_addr,
+        csrf_token=csrf_token,
+        project_id=eff_pid,
+        preferred_title=branch_title,
+        load_if_unloaded=True,
+    )
+    if AGY_SUMMARIES_DB.exists():
+        try:
+            csum_p = sqlite3.connect(str(AGY_SUMMARIES_DB), timeout=5.0)
+            try:
+                has_cp = csum_p.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='conversation_parents'").fetchone()
+                if has_cp is not None:
+                    csum_p.execute(
+                        "INSERT OR REPLACE INTO conversation_parents (conversation_id, parent_id) VALUES (?, ?)",
+                        (new_agy_id, old_agy_id),
+                    )
+                    csum_p.commit()
+            finally:
+                csum_p.close()
+        except Exception:
+            pass
+    c_top_b = bridge_con.execute(
+        "SELECT turn_index, content_hash FROM conversation_turn_ledger WHERE source_client = 'codex' AND session_id = ? ORDER BY turn_index DESC LIMIT 1",
+        (tid,),
+    ).fetchone()
+    if c_top_b:
+        _set_watermark(
+            bridge_con, "antigravity", new_agy_id, "codex", tid,
+            int(c_top_b["turn_index"] or 0), 0, str(c_top_b["content_hash"] or ""), allow_decrease=True,
+        )
+    out_br: dict[str, Any] = dict(mat_res)
+    out_br["agy_conversation_id"] = new_agy_id
+    out_br["previous_agy_conversation_id"] = old_agy_id
+    out_br["branched_new_session"] = True
+    out_br["rebuilt_inplace"] = False
+    return out_br
+
+
 def sync_codex_turns_to_agy_conversation(
     bridge_con: sqlite3.Connection,
     cwd: str,
@@ -17103,6 +18051,34 @@ def sync_codex_turns_to_agy_conversation(
     if codex_just_reverted:
         has_pending_revert_cleanup = True
 
+    # Tier 2 non-destructive fallback: if Codex rolled back PAST native Antigravity turns in a protected session,
+    # NEVER touch the original Antigravity conversation; create a brand-new branched Antigravity session instead!
+    if not is_new_db and needs_inplace_rebuild and is_protected_pre and (codex_just_reverted or reverted_tids_set):
+        try:
+            native_db_turns_chk = [t for t in _extract_turns_from_agy_db_steps(agy_id) if not t.get("is_mirror")]
+            if native_db_turns_chk:
+                codex_led_chk = bridge_con.execute(
+                    "SELECT user_text, created_at FROM conversation_turn_ledger "
+                    "WHERE source_client = 'codex' AND session_id = ? ORDER BY turn_index ASC",
+                    (tid,),
+                ).fetchall()
+                rev_has_own_agy_mir = any(f"agy_mirror_{agy_id[:8]}_" in str(rt) for rt in reverted_tids_set)
+                max_nat_ts_chk = max(int(t.get("started_ts") or 0) for t in native_db_turns_chk)
+                max_c_ts_chk = max((int(r["created_at"] or 0) for r in codex_led_chk), default=0)
+                c_prompts_chk = {_canonical_turn_text(str(r["user_text"] or "")) for r in codex_led_chk}
+                any_nat_missing = any(
+                    _canonical_turn_text(str(t.get("user_text") or "")) not in c_prompts_chk
+                    for t in native_db_turns_chk
+                )
+                if not codex_led_chk or (max_c_ts_chk > 0 and max_nat_ts_chk > max_c_ts_chk and any_nat_missing):
+                    return _create_branched_agy_conversation_for_codex_rollback(
+                        bridge_con, cwd, tid, agy_id,
+                        project_id=eff_pid, ls_addr=eff_ls_addr, csrf_token=eff_ls_tok,
+                        preferred_title=preferred_title,
+                    )
+        except Exception:
+            pass
+
     # v4.1.6 Zero-Tombstone Law: NEVER unload same-UUID trajectories via LS delete-trajectory RPC!
     # v4.2.2 P1 #3: Hold an atomic `BEGIN IMMEDIATE` write transaction across `existing_rows` inspection,
     # ownership validation, conditional DELETE/UPDATE (`WHERE idx=? AND step_type=? AND metadata=?`), and INSERT OR IGNORE.
@@ -17112,6 +18088,7 @@ def sync_codex_turns_to_agy_conversation(
     chronological_guarded_db_skipped = 0
     to_insert_transcript: list[dict[str, Any]] = []
     preserved_prefix_mirror_u_idx: dict[str, int] = {}
+    deleted_own_mirror_eids: set[str] = set()
     tx_active = False
     try:
         _ensure_agy_conv_db_schema(con_a)
@@ -18141,6 +19118,23 @@ def sync_codex_turns_to_agy_conversation(
         con_a.execute("COMMIT")
         tx_active = False
         total_db_steps = int(con_a.execute("SELECT COUNT(*) FROM steps").fetchone()[0])
+    except sqlite3.OperationalError:
+        if tx_active:
+            try:
+                con_a.execute("ROLLBACK")
+            except Exception:
+                pass
+        if not is_new_db and needs_inplace_rebuild and (codex_just_reverted or reverted_tids_set):
+            try:
+                con_a.close()
+            except Exception:
+                pass
+            return _create_branched_agy_conversation_for_codex_rollback(
+                bridge_con, cwd, tid, agy_id,
+                project_id=eff_pid, ls_addr=eff_ls_addr, csrf_token=eff_ls_tok,
+                preferred_title=preferred_title,
+            )
+        raise
     except Exception:
         if tx_active:
             try:
@@ -18149,11 +19143,28 @@ def sync_codex_turns_to_agy_conversation(
                 pass
         raise
     finally:
-        con_a.close()
+        try:
+            con_a.close()
+        except Exception:
+            pass
 
-    # Sync transcript.jsonl & transcript_full.jsonl (non-destructive mirror-only prune on protected sessions)
+    # Sync transcript.jsonl & transcript_full.jsonl (mirror-only prune on protected sessions during Codex rollback)
     if needs_inplace_rebuild:
         if is_protected_fork_or_native:
+            if codex_just_reverted or reverted_tids_set or deleted_own_mirror_eids:
+                undone_t_eids = (set(deleted_own_mirror_eids) - set(expected_exec_ids)) | {
+                    f"codex_mirror_{rt}" for rt in reverted_tids_set if rt and not str(rt).startswith("codex_mirror_")
+                }
+                _prune_undone_mirror_lines_in_transcripts(
+                    logs_dir,
+                    agy_id,
+                    tid,
+                    undone_eids=undone_t_eids,
+                    undone_prompts_canon=set(),
+                    keep_eids=expected_exec_ids,
+                    is_fork_protected=is_fork_protected,
+                    fork_base_c_idx=fork_base_c_idx,
+                )
             for tfname in ("transcript.jsonl", "transcript_full.jsonl"):
                 tpath_rb = logs_dir / tfname
                 if tfname == "transcript_full.jsonl" and not has_full_stream:
@@ -25363,6 +26374,9 @@ def handle_tool_call_result(name: str, args: dict[str, Any], bridge_con: sqlite3
                 )
                 if sync_res_s.get("deferred_busy"):
                     banner = "当前会话正在运行中，已跳过底层写入以保护活跃会话（零写入时间线仍可实时查看）。"
+                elif sync_res_s.get("branched_new_session"):
+                    new_cid_b = str(sync_res_s.get("agy_conversation_id") or "")
+                    banner = f"检测到回退越过原生轮次或原会话库受保护：已保留原会话不动，并自动创建回退分支会话 {new_cid_b[:8]}… 完成同步。"
                 elif int(sync_res_s.get("written") or 0) > 0:
                     guarded_n = int(sync_res_s.get("chronological_guarded_db_skipped") or 0)
                     ram_ok = bool(sync_res_s.get("ram_verified"))

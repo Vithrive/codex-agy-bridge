@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Comprehensive zero-dependency QA & security audit suite for codex-agy-bridge v4.2.2 plugin package.
+"""Comprehensive zero-dependency QA & security audit suite for codex-agy-bridge v4.2.3 plugin package.
 
 Validates:
 1. Privacy & zero-hardcoded-path scan across the entire repository (including this test file),
@@ -331,7 +331,7 @@ class Test02ManifestLauncherAndHookContracts(unittest.TestCase):
         self.assertEqual(unexpected, set(), f"Unsupported top-level keys in plugin.json: {unexpected}")
 
         self.assertEqual(data.get("name"), "codex-agy-bridge")
-        self.assertEqual(data.get("version"), "4.2.2")
+        self.assertEqual(data.get("version"), "4.2.3")
         self.assertTrue(str(data.get("displayName") or "").strip())
         self.assertTrue(str(data.get("description") or "").strip())
 
@@ -417,7 +417,7 @@ class Test02ManifestLauncherAndHookContracts(unittest.TestCase):
             by_id = {r["id"]: r for r in responses}
             init_res = by_id[1]["result"]
             self.assertEqual(init_res["serverInfo"]["name"], "codex-agy-bridge")
-            self.assertEqual(init_res["serverInfo"]["version"], "4.2.2")
+            self.assertEqual(init_res["serverInfo"]["version"], "4.2.3")
 
             tools = by_id[2]["result"]["tools"]
             tool_names = {t["name"] for t in tools}
@@ -437,7 +437,7 @@ class Test02ManifestLauncherAndHookContracts(unittest.TestCase):
 
             html_contents = by_id[4]["result"]["contents"]
             self.assertEqual(len(html_contents), 1)
-            self.assertIn("4.2.2", html_contents[0]["text"])
+            self.assertIn("4.2.3", html_contents[0]["text"])
             self.assertIn("<html", html_contents[0]["text"].lower())
 
     def test_hooks_json_contract_and_shell_execution(self) -> None:
@@ -677,7 +677,7 @@ class Test04CodexBootstrapStampAndInstallerLifecycle(unittest.TestCase):
                 env=codex_mcp_env,
             )
             by_id = {r["id"]: r for r in codex_mcp_res}
-            self.assertEqual(by_id[10]["result"]["serverInfo"]["version"], "4.2.2")
+            self.assertEqual(by_id[10]["result"]["serverInfo"]["version"], "4.2.3")
             self.assertGreater(len(by_id[11]["result"]["tools"]), 5)
 
     def test_rich_preexisting_codex_home_surgical_upgrade_stamp_fastpath_and_uninstall(self) -> None:
@@ -888,7 +888,7 @@ class Test04CodexBootstrapStampAndInstallerLifecycle(unittest.TestCase):
             self.assertEqual(cp_doc.returncode, 0, cp_doc.stderr)
             doc_json = json.loads(cp_doc.stdout)
             self.assertTrue(doc_json["ok"])
-            self.assertEqual(doc_json["version"], "4.2.2")
+            self.assertEqual(doc_json["version"], "4.2.3")
             self.assertTrue(doc_json["checks"]["python"]["ok"])
             self.assertTrue(doc_json["checks"]["bundle"]["ok"])
             self.assertTrue(doc_json["checks"]["codex_home"]["has_config_toml"])
@@ -1458,7 +1458,7 @@ class Test07V412ForkModelEffortNotices(unittest.TestCase):
                 assert spec and spec.loader
                 srv = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(srv)
-                self.assertEqual(srv.SERVER_VERSION, "4.2.2")
+                self.assertEqual(srv.SERVER_VERSION, "4.2.3")
                 self.assertEqual(srv.BRIDGE_DB_SCHEMA_VERSION, 420)
                 self.assertEqual(srv.BRIDGE_SCHEMA_VERSION, 420)
 
@@ -1771,7 +1771,7 @@ rl.on("line", (line) => {
                     }
                 )
                 _wait_ids([0], timeout_s=10.0)
-                self.assertEqual(responses[0][1]["result"]["serverInfo"]["version"], "4.2.2")
+                self.assertEqual(responses[0][1]["result"]["serverInfo"]["version"], "4.2.3")
 
                 db_path = paths["data_dir"] / "bridge_state.sqlite"
                 wal_path = Path(str(db_path) + "-wal")
@@ -1908,7 +1908,7 @@ rl.on("line", (line) => {
 
                 toggle_sc = responses[3][1]["result"].get("structuredContent") or {}
                 self.assertIn("ChatGPT (Codex)", str(toggle_sc.get("status_banner") or ""))
-                self.assertIn("4.2.2", responses[4][1]["result"]["contents"][0]["text"])
+                self.assertIn("4.2.3", responses[4][1]["result"]["contents"][0]["text"])
                 self.assertEqual(responses[5][1]["result"], {})
 
                 # Wait for both concurrent slow requests to finish cleanly as well
@@ -2137,7 +2137,7 @@ class Test09SummaryStorePreservationAndSelfHeal(unittest.TestCase):
                 spec.loader.exec_module(srv)
                 srv._sync_runtime_paths_from_env()
 
-                self.assertEqual(srv.SERVER_VERSION, "4.2.2")
+                self.assertEqual(srv.SERVER_VERSION, "4.2.3")
                 self.assertEqual(srv.BRIDGE_SCHEMA_VERSION, 420)
                 self.assertTrue(srv.AGY_SUMMARIES_DB.is_relative_to(td_path))
                 self.assertTrue(srv.BRIDGE_DB.is_relative_to(td_path))
@@ -2939,7 +2939,7 @@ for _ in range(150):
                 srv = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(srv)
                 srv._sync_runtime_paths_from_env()
-                self.assertEqual(srv.SERVER_VERSION, "4.2.2")
+                self.assertEqual(srv.SERVER_VERSION, "4.2.3")
                 self.assertEqual(srv.BRIDGE_SCHEMA_VERSION, 420)
 
                 try:
@@ -2976,7 +2976,7 @@ for _ in range(150):
                         }
                     )
                     _wait_b([0, 10, 11], timeout_s=10.0)
-                    self.assertEqual(responses_b[0][1]["result"]["serverInfo"]["version"], "4.2.2")
+                    self.assertEqual(responses_b[0][1]["result"]["serverInfo"]["version"], "4.2.3")
 
                     _send_b(
                         {
@@ -3958,7 +3958,7 @@ class Test11ZeroTombstoneAndChunkRewindIsolation(unittest.TestCase):
                 spec.loader.exec_module(srv)
                 srv._sync_runtime_paths_from_env()
 
-                self.assertEqual(srv.SERVER_VERSION, "4.2.2")
+                self.assertEqual(srv.SERVER_VERSION, "4.2.3")
                 self.assertEqual(srv.BRIDGE_SCHEMA_VERSION, 420)
                 self.assertTrue(srv.AGY_SUMMARIES_DB.is_relative_to(td_path))
                 self.assertTrue(srv.BRIDGE_DB.is_relative_to(td_path))
@@ -4620,7 +4620,8 @@ class Test11ZeroTombstoneAndChunkRewindIsolation(unittest.TestCase):
                         self.assertNotEqual(tl_obj_b["rewind_sig"], "")
 
                         rec_b = srv.reconcile_agy_rollback_to_codex(
-                            con, ws_str, fork_codex_tid, fork_agy_cid, ls_addr=ls_addr, csrf_token=ls_tok, notify_desktop=False
+                            con, ws_str, fork_codex_tid, fork_agy_cid, ls_addr=ls_addr, csrf_token=ls_tok, notify_desktop=False,
+                            allow_cross_client_rollback=False,
                         )
                         # v4.2.2 Non-Destructive Law: native Codex turns codex_post_t9 & codex_post_t10 MUST NOT be deleted!
                         self.assertFalse(rec_b.get("reverted"))
@@ -4730,7 +4731,7 @@ class Test12V420AstraPersistentAndFullAuditFixes(unittest.TestCase):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
             srv, paths, prev_env = self._load_sandbox_srv("bridge_srv_v420_astra", Path(td))
             try:
-                self.assertEqual(srv.SERVER_VERSION, "4.2.2")
+                self.assertEqual(srv.SERVER_VERSION, "4.2.3")
                 self.assertEqual(srv.BRIDGE_DB_SCHEMA_VERSION, 420)
                 self.assertEqual(srv._normalize_codex_model_and_effort("GPT-6.3 Astra", "Persistent"), ("gpt-6.3-astra", "persistent"))
                 self.assertEqual(srv._normalize_codex_model_and_effort("GPT-6.3 Astra", "Ultra"), ("gpt-6.3-astra", "ultra"))
@@ -7793,7 +7794,7 @@ class Test13V421ZeroMutationCodexTurnsViewer(unittest.TestCase):
             prev_env = self._apply_sandbox_env(sb)
             try:
                 srv = self._load_isolated_server()
-                self.assertEqual(srv.SERVER_VERSION, "4.2.2")
+                self.assertEqual(srv.SERVER_VERSION, "4.2.3")
                 self.assertEqual(srv.BRIDGE_DB_SCHEMA_VERSION, 420)
 
                 sess_dir = sb["codex_home"] / "sessions" / "2026" / "12" / "21"
@@ -8133,7 +8134,7 @@ class Test13V421ZeroMutationCodexTurnsViewer(unittest.TestCase):
                 ts_txt = (REPO_ROOT / "ui_src" / "router.ts").read_text(encoding="utf-8")
                 self.assertIn("app_read_codex_turns", html_txt)
                 self.assertIn("textContent", html_txt)
-                self.assertIn("4.2.2", html_txt)
+                self.assertIn("4.2.3", html_txt)
                 self.assertNotIn("updateModelContext", ts_txt)
                 self.assertNotIn("ui/update-model-context", ts_txt)
                 self.assertNotIn("localStorage", ts_txt)
@@ -8406,7 +8407,7 @@ class Test15V422NonDestructiveTimestampEmbedAndDisplay(unittest.TestCase):
             ws_str = str(ws_dir)
             ws_dir.mkdir(parents=True, exist_ok=True)
             try:
-                self.assertEqual(srv.SERVER_VERSION, "4.2.2")
+                self.assertEqual(srv.SERVER_VERSION, "4.2.3")
                 proj_id = "aaaa0422-0000-4111-8222-333333330422"
                 for d_p in (srv.AGY_CONVERSATIONS_DIR, srv.AGY_BRAIN_DIR, srv.AGY_ANNOTATIONS_DIR, srv.AGY_PROJECTS_DIR):
                     d_p.mkdir(parents=True, exist_ok=True)
@@ -9447,7 +9448,7 @@ class Test15V422NonDestructiveTimestampEmbedAndDisplay(unittest.TestCase):
                         return rv
                     srv._has_original_agy_session_data = _inject_native_before_lock
                     try:
-                        r_u3 = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_u3, cid_u3, ls_addr=u3_addr, csrf_token="tok-u3", notify_desktop=False)
+                        r_u3 = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_u3, cid_u3, ls_addr=u3_addr, csrf_token="tok-u3", notify_desktop=False, allow_cross_client_rollback=False)
                         self.assertFalse(r_u3.get("reverted"))
                         self.assertTrue(r_u3.get("protected_original_session"))
                         self.assertIn(b"Race Native Saved", u3_tc.read_bytes())
@@ -9672,7 +9673,7 @@ class Test15V422NonDestructiveTimestampEmbedAndDisplay(unittest.TestCase):
                             return res_o
                         srv._has_original_agy_session_data = _inject_native_db_after_precheck
                         try:
-                            r_u4_race = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_u4, cid_u4, ls_addr=u4_addr, csrf_token="tok-u4", notify_desktop=False)
+                            r_u4_race = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_u4, cid_u4, ls_addr=u4_addr, csrf_token="tok-u4", notify_desktop=False, allow_cross_client_rollback=False)
                         finally:
                             srv._has_original_agy_session_data = orig_orig_check
                         self.assertFalse(r_u4_race.get("reverted"))
@@ -10026,7 +10027,7 @@ class Test15V422NonDestructiveTimestampEmbedAndDisplay(unittest.TestCase):
                             return rv
                         srv._has_original_agy_session_data = _inj_nat_db
                         try:
-                            r_u6_db = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_u6, cid_u6, ls_addr=u6_addr, csrf_token="tok-u6", notify_desktop=False)
+                            r_u6_db = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_u6, cid_u6, ls_addr=u6_addr, csrf_token="tok-u6", notify_desktop=False, allow_cross_client_rollback=False)
                         finally:
                             srv._has_original_agy_session_data = orig_o_u6
                         self.assertEqual(rev_calls[0], 0, "DB native protection check MUST happen BEFORE codex_revert_from_turn!")
@@ -10367,7 +10368,7 @@ class Test15V422NonDestructiveTimestampEmbedAndDisplay(unittest.TestCase):
                             cpb.close()
                         self.assertTrue(srv._has_original_agy_session_data(con, cid_pb), "Native step mentioning codex_mirror_note in tool_id MUST be protected!")
                         wa_ls_body[0] = json.dumps({"steps": [{"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": "PB Q1"}}, {"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"}]}).encode("utf-8")
-                        r_pb = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_pb, cid_pb, ls_addr=r7_addr, csrf_token="tok-r7", notify_desktop=False)
+                        r_pb = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_pb, cid_pb, ls_addr=r7_addr, csrf_token="tok-r7", notify_desktop=False, allow_cross_client_rollback=False)
                         self.assertFalse(r_pb.get("reverted"))
                         self.assertTrue(r_pb.get("protected_original_session"))
 
@@ -15229,6 +15230,355 @@ class Test15V422NonDestructiveTimestampEmbedAndDisplay(unittest.TestCase):
                     con.close()
             finally:
                 self._restore_env(prev_env)
+
+    def test_v426_bidirectional_rollback_and_branch_fallbacks(self) -> None:
+        """Verify full bidirectional rollback (Agy->Codex via history_base branch, Codex->Agy mirror-only prune)
+        and non-destructive branch/new-session fallbacks when locked, protected, or crossing native turns."""
+        import compression.zstd as _zstd_426
+        import datetime as dt
+        import http.server
+
+        _iso = lambda s: dt.datetime.fromtimestamp(s, tz=dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        def _make_turn_lines(tid_s: str, turn_id: str, start_ts: int, ord_base: int, q_txt: str, a_txt: str) -> list[str]:
+            return [
+                json.dumps({"timestamp": _iso(start_ts), "ordinal": ord_base, "type": "event_msg", "payload": {"type": "task_started", "turn_id": turn_id}}),
+                json.dumps({"timestamp": _iso(start_ts + 1), "ordinal": ord_base + 1, "type": "event_msg", "payload": {"type": "item_completed", "thread_id": tid_s, "turn_id": turn_id, "item": {"type": "UserMessage", "id": f"u_{turn_id}", "content": [{"type": "text", "text": q_txt}]}}}),
+                json.dumps({"timestamp": _iso(start_ts + 2), "ordinal": ord_base + 2, "type": "event_msg", "payload": {"type": "item_completed", "thread_id": tid_s, "turn_id": turn_id, "item": {"type": "AgentMessage", "id": f"a_{turn_id}", "phase": "final_answer", "content": [{"type": "Text", "text": a_txt}]}}}),
+                json.dumps({"timestamp": _iso(start_ts + 3), "ordinal": ord_base + 3, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": turn_id, "last_agent_message": a_txt, "started_at": start_ts, "completed_at": start_ts + 3}}),
+            ]
+
+        def _seed_mixed_case(label: str, tag: str, use_zst: bool = True):
+            root = Path(tempfile.mkdtemp(prefix=f"rb426_{label}_"))
+            srv, paths, prev_env = self._load_sandbox_srv(f"bridge_srv_v426_{label}", root)
+            ws = paths["workspace"]
+            ws.mkdir(parents=True, exist_ok=True)
+            ws_str = str(ws)
+            ws_norm = srv.normalize_path(ws_str)
+            proj_id = f"proj-426-{label}"
+            for d_p in (srv.AGY_CONVERSATIONS_DIR, srv.AGY_BRAIN_DIR, srv.AGY_ANNOTATIONS_DIR, srv.AGY_PROJECTS_DIR):
+                d_p.mkdir(parents=True, exist_ok=True)
+            (srv.AGY_PROJECTS_DIR / f"{proj_id}.json").write_text(
+                json.dumps({"id": proj_id, "projectResources": {"resources": [{"folderUri": ws.as_uri()}]}}),
+                encoding="utf-8",
+            )
+            srv.CODEX_STATE_DB.parent.mkdir(parents=True, exist_ok=True)
+            cs = sqlite3.connect(str(srv.CODEX_STATE_DB))
+            cs.execute(
+                "CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, rollout_path TEXT, created_at INTEGER, updated_at INTEGER, "
+                "source TEXT, thread_source TEXT, model_provider TEXT, cwd TEXT, title TEXT, name TEXT, "
+                "first_user_message TEXT, preview TEXT, tokens_used INTEGER, archived INTEGER, has_user_event INTEGER, "
+                "originator TEXT, model TEXT, reasoning_effort TEXT, git_branch TEXT, updated_at_ms INTEGER DEFAULT 0, "
+                "recency_at INTEGER DEFAULT 0, recency_at_ms INTEGER DEFAULT 0)"
+            )
+            cs.commit()
+            cs.close()
+
+            tid = f"019f4260-{tag}-7000-8000-000000000001"
+            cid = f"dd{tag}-1111-4260-8333-000000000001"
+            t0 = 1797950000
+            sdir = paths["codex_home"] / "sessions" / "2026" / "12" / "22"
+            sdir.mkdir(parents=True, exist_ok=True)
+            # 5 turns: T1(codex), T2(agy native mirrored), T3(codex), T4(codex), T5(codex)
+            turn_specs = [
+                ("ct_1", t0 + 10, "Q1 Codex", "A1 Codex", True),
+                (f"agy_mirror_{cid[:8]}_t1_11111111", t0 + 20, "Q2 Native Agy", "A2 Native Agy", False),
+                ("ct_3", t0 + 30, "Q3 Codex Target", "A3 Codex Target", True),
+                ("ct_4", t0 + 40, "Q4 Codex Undo1", "A4 Codex Undo1", True),
+                ("ct_5", t0 + 50, "Q5 Codex Undo2", "A5 Codex Undo2", True),
+            ]
+            raw_lines = [json.dumps({"timestamp": _iso(t0), "ordinal": 0, "type": "session_meta", "payload": {"id": tid, "cwd": ws_str}})]
+            ord_cur = 1
+            for t_id_i, ts_i, q_i, a_i, _ in turn_specs:
+                raw_lines.extend(_make_turn_lines(tid, t_id_i, ts_i, ord_cur, q_i, a_i))
+                ord_cur += 4
+            raw_b = ("\n".join(raw_lines) + "\n").encode("utf-8")
+            rp_base = sdir / f"rollout-2026-12-22T00-00-00-{tid}.jsonl"
+            if use_zst:
+                rp_file = sdir / f"rollout-2026-12-22T00-00-00-{tid}.jsonl.zst"
+                rp_file.write_bytes(_zstd_426.compress(raw_b))
+            else:
+                rp_file = rp_base
+                rp_file.write_bytes(raw_b)
+
+            cs2 = sqlite3.connect(str(srv.CODEX_STATE_DB))
+            cs2.execute(
+                "INSERT OR REPLACE INTO threads (id, rollout_path, created_at, updated_at, source, thread_source, model_provider, cwd, title, name, first_user_message, preview, tokens_used, archived, has_user_event, originator, model, reasoning_effort, git_branch) "
+                "VALUES (?, ?, ?, ?, 'vscode', 'user', 'openai', ?, 'RB426', 'RB426', 'Q1 Codex', 'Q1 Codex', 10, 0, 1, 'Codex Desktop', 'gpt-6.3-astra', 'high', 'main')",
+                (tid, str(rp_base), t0, t0 + 53, ws_str),
+            )
+            cs2.commit()
+            cs2.close()
+
+            con = srv.init_bridge_db()
+            con.execute(
+                "INSERT INTO agy_mirrors (codex_thread_id, workspace_norm, agy_project_id, agy_conversation_id, title, seed_mode, lifecycle_state, synced_source_updated_at, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, 'RB426', 'silent', 'active', 1, 1, 1)",
+                (tid, ws_norm, proj_id, cid),
+            )
+            srv.upsert_binding(con, ws_str, tid, cid, title="RB426")
+            con.commit()
+
+            # Seed Agy DB (10 steps = 5 turns) + gen_metadata marker + compact & full transcripts (with stale ram_loaded=False on T3..T5)
+            db_p = srv.AGY_CONVERSATIONS_DIR / f"{cid}.db"
+            ca = sqlite3.connect(str(db_p))
+            srv._ensure_agy_conv_db_schema(ca)
+            ca.execute("INSERT INTO gen_metadata (idx, data) VALUES (0, ?)", (b"keep-gen-426",))
+            logs_d = srv.AGY_BRAIN_DIR / cid / ".system_generated" / "logs"
+            logs_d.mkdir(parents=True, exist_ok=True)
+            tx_lines = []
+            s_rows = []
+            for idx_t, (t_id_i, ts_i, q_i, a_i, is_mir) in enumerate(turn_specs):
+                b_i = idx_t * 2
+                eid = f"codex_mirror_{tid[:8]}_t{idx_t + 1}" if is_mir else f"nat_exec_426_{idx_t}"
+                mu, pu = srv._build_agy_user_input_step(ts_i, eid, "traj-426", b_i, cid, q_i, f"cm{b_i}")
+                ma, pa = srv._build_agy_planner_response_step(ts_i + 2, eid, "traj-426", b_i + 1, cid, a_i)
+                s_rows.extend([(b_i, 14, mu, pu), (b_i + 1, 15, ma, pa)])
+                base_u = {"step_index": b_i, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(ts_i), "execution_id": eid, "ram_loaded": (idx_t < 2), "content": f"<USER_REQUEST>\n{q_i}\n</USER_REQUEST>"}
+                base_a = {"step_index": b_i + 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(ts_i + 2), "execution_id": eid, "ram_loaded": (idx_t < 2), "content": a_i}
+                if is_mir:
+                    base_u["mirror_source"] = "codex"
+                    base_a["mirror_source"] = "codex"
+                tx_lines.extend([json.dumps(base_u, ensure_ascii=False), json.dumps(base_a, ensure_ascii=False)])
+            ca.executemany(
+                "INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (?, ?, 3, 0, ?, ?, 0)",
+                s_rows,
+            )
+            ca.commit()
+            ca.close()
+            (logs_d / "transcript.jsonl").write_text("\n".join(tx_lines) + "\n", encoding="utf-8")
+            (logs_d / "transcript_full.jsonl").write_text("\n".join(tx_lines) + "\n", encoding="utf-8")
+
+            csum = sqlite3.connect(str(srv.AGY_SUMMARIES_DB))
+            csum.execute("CREATE TABLE IF NOT EXISTS conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT, preview TEXT, step_count INTEGER, last_modified_time TEXT, workspace_uris TEXT, status TEXT, source TEXT, project_id TEXT, last_user_input_time TEXT, last_user_input_step_index INTEGER, raw_summary BLOB)")
+            csum.execute("INSERT OR REPLACE INTO conversation_summaries VALUES (?, 'RB426', 'RB426', 10, '2026-12-22 00:00:00+00:00', ?, 'CASCADE_RUN_STATUS_IDLE', '', ?, '2026-12-22 00:00:00+00:00', 8, X'')", (cid, json.dumps([ws.as_uri()]), proj_id))
+            csum.commit()
+            csum.close()
+
+            srv.ingest_codex_thread_turns(con, tid, ws_str, export_transcript=False)
+            srv.ingest_agy_transcript_turns(con, cid, ws_str, force=True)
+            # Record previous known timeline/hwm proof so Agy->Codex knows T4/T5 were previously shown
+            con.execute(
+                "INSERT OR REPLACE INTO source_versions (source_client, session_id, source_marker, total_turns, updated_at) VALUES ('agy_ls_step_hwm', ?, '', 10, ?)",
+                (cid, t0 + 55),
+            )
+            con.commit()
+            return root, srv, paths, prev_env, con, ws_str, proj_id, tid, cid, rp_file, db_p, logs_d, turn_specs
+
+        def _start_ls(ls_steps_box: list[list[dict[str, Any]]]):
+            class _H(http.server.BaseHTTPRequestHandler):
+                def log_message(self, *a): pass
+                def do_POST(self):
+                    _ = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                    ep = self.path.rsplit("/", 1)[-1]
+                    if ep == "GetCascadeTrajectorySteps":
+                        body = json.dumps({"steps": ls_steps_box[0]}).encode("utf-8")
+                    elif ep == "GetConversation":
+                        body = b'{"state":{"runState":"RUN_STATE_IDLE"}}'
+                    else:
+                        body = b"{}"
+                    self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+            httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _H)
+            th = threading.Thread(target=httpd.serve_forever, daemon=True); th.start()
+            return httpd, th, f"http://127.0.0.1:{httpd.server_address[1]}"
+
+        def _ls_step_list(specs):
+            out = []
+            for q_s in specs:
+                out.append({"type": "CORTEX_STEP_TYPE_USER_INPUT", "userInput": {"userResponse": q_s}})
+                out.append({"type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE"})
+            return out
+
+        # Case 1: Agy -> Codex pure UI Undo (5 -> 3 turns) on .jsonl.zst with ram_loaded=False flags!
+        root, srv, paths, prev_env, con, ws_str, proj_id, tid, cid, rp_file, db_p, logs_d, specs = _seed_mixed_case("c1", "0101")
+        try:
+            zst_sig_before = (rp_file.stat().st_size, rp_file.stat().st_mtime_ns)
+            ca = sqlite3.connect(str(db_p)); ca.execute("DELETE FROM steps WHERE idx >= 6"); ca.commit(); ca.close()
+            box = [_ls_step_list([s[2] for s in specs[:3]])]
+            httpd, th, addr = _start_ls(box)
+            try:
+                rec = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid, cid, ls_addr=addr, csrf_token="t", notify_desktop=False)
+                self.assertTrue(rec["reverted"], f"Case 1 failed: {rec}")
+                self.assertFalse(rec.get("branched_new_thread"))
+                self.assertEqual(rec["kept_turns"], 3)
+                # Original .jsonl.zst completely untouched!
+                self.assertEqual((rp_file.stat().st_size, rp_file.stat().st_mtime_ns), zst_sig_before)
+                cd = srv.read_codex_thread_data(tid, last_n_turns=50)
+                self.assertEqual([t["turn_id"] for t in cd["turns"]], ["ct_1", f"agy_mirror_{cid[:8]}_t1_11111111", "ct_3"])
+                # Transcripts pruned of mirror T4 & T5 while native T2 preserved
+                tx_c = (logs_d / "transcript.jsonl").read_text(encoding="utf-8")
+                self.assertIn("Q2 Native Agy", tx_c)
+                self.assertNotIn("Q4 Codex Undo1", tx_c)
+                self.assertNotIn("Q5 Codex Undo2", tx_c)
+                # Re-running sync_codex_turns_to_agy_conversation MUST NOT re-insert T4/T5!
+                r_c2a = srv.sync_codex_turns_to_agy_conversation(con, ws_str, tid, cid, ls_addr=addr, csrf_token="t", project_id=proj_id)
+                self.assertEqual(r_c2a["total_db_steps"], 6)
+            finally:
+                httpd.shutdown(); httpd.server_close(); th.join(timeout=2.0)
+        finally:
+            con.close(); self._restore_env(prev_env); shutil.rmtree(root, ignore_errors=True)
+
+        # Case 2: Agy -> Codex Undo (5 -> 3) + replacement Turn 4' -> Codex reverts T4/T5 AND appends T4' (4 turns total)
+        root, srv, paths, prev_env, con, ws_str, proj_id, tid, cid, rp_file, db_p, logs_d, specs = _seed_mixed_case("c2", "0202")
+        try:
+            ts_rep = specs[2][1] + 100
+            ca = sqlite3.connect(str(db_p))
+            ca.execute("DELETE FROM steps WHERE idx >= 6")
+            mu, pu = srv._build_agy_user_input_step(ts_rep, "rep_eid_426", "traj-426", 6, cid, "Q4 Replacement", "cm-rep")
+            ma, pa = srv._build_agy_planner_response_step(ts_rep + 2, "rep_eid_426", "traj-426", 7, cid, "A4 Replacement")
+            ca.executemany("INSERT INTO steps (idx, step_type, status, has_subtrajectory, metadata, step_payload, step_format) VALUES (?, ?, 3, 0, ?, ?, 0)", [(6, 14, mu, pu), (7, 15, ma, pa)])
+            ca.commit(); ca.close()
+            for fn in ("transcript.jsonl", "transcript_full.jsonl"):
+                lns = [ln for ln in (logs_d / fn).read_text(encoding="utf-8").splitlines() if "Undo1" not in ln and "Undo2" not in ln]
+                lns.append(json.dumps({"step_index": 6, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(ts_rep), "execution_id": "rep_eid_426", "content": "<USER_REQUEST>\nQ4 Replacement\n</USER_REQUEST>"}))
+                lns.append(json.dumps({"step_index": 7, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(ts_rep + 2), "execution_id": "rep_eid_426", "content": "A4 Replacement"}))
+                (logs_d / fn).write_text("\n".join(lns) + "\n", encoding="utf-8")
+            box = [_ls_step_list([specs[0][2], specs[1][2], specs[2][2], "Q4 Replacement"])]
+            httpd, th, addr = _start_ls(box)
+            try:
+                r_a2c = srv.sync_agy_turns_to_codex_rollout(con, ws_str, tid, cid, ls_addr=addr, csrf_token="t", notify_desktop=False)
+                self.assertTrue(r_a2c["ok"], f"Case 2 a2c failed: {r_a2c}")
+                cd = srv.read_codex_thread_data(tid, last_n_turns=50)
+                c_qs = [next((e[6:].strip() for e in t["entries"] if e.startswith("USER: ")), "") for t in cd["turns"]]
+                self.assertEqual(c_qs, ["Q1 Codex", "Q2 Native Agy", "Q3 Codex Target", "Q4 Replacement"])
+            finally:
+                httpd.shutdown(); httpd.server_close(); th.join(timeout=2.0)
+        finally:
+            con.close(); self._restore_env(prev_env); shutil.rmtree(root, ignore_errors=True)
+
+        # Case 3: Agy -> Codex Tier 2 fallback (writer-locked Codex thread) -> creates new forked Codex thread & rebinds!
+        root, srv, paths, prev_env, con, ws_str, proj_id, tid, cid, rp_file, db_p, logs_d, specs = _seed_mixed_case("c3", "0303")
+        try:
+            ca = sqlite3.connect(str(db_p)); ca.execute("DELETE FROM steps WHERE idx >= 6"); ca.commit(); ca.close()
+            box = [_ls_step_list([s[2] for s in specs[:3]])]
+            httpd, th, addr = _start_ls(box)
+            orig_locked = srv.is_codex_thread_writer_locked
+            srv.is_codex_thread_writer_locked = lambda t_id: (t_id == tid)
+            try:
+                rec = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid, cid, ls_addr=addr, csrf_token="t", notify_desktop=False)
+                self.assertTrue(rec["reverted"], f"Case 3 failed: {rec}")
+                self.assertTrue(rec["branched_new_thread"])
+                new_tid = rec["codex_thread_id"]
+                self.assertNotEqual(new_tid, tid)
+                # Original thread remains untouched at 5 turns; new branch thread has exact 3 turns
+                self.assertEqual(len(srv.read_codex_thread_data(tid, last_n_turns=50)["turns"]), 5)
+                self.assertEqual(len(srv.read_codex_thread_data(new_tid, last_n_turns=50)["turns"]), 3)
+                # Binding switched to new_tid
+                bound_t = con.execute("SELECT codex_thread_id FROM session_bindings WHERE agy_conversation_id = ?", (cid,)).fetchone()[0]
+                self.assertEqual(bound_t, new_tid)
+            finally:
+                srv.is_codex_thread_writer_locked = orig_locked
+                httpd.shutdown(); httpd.server_close(); th.join(timeout=2.0)
+        finally:
+            con.close(); self._restore_env(prev_env); shutil.rmtree(root, ignore_errors=True)
+
+        # Case 4: Codex -> Agy Tier 1 (rollback 5 -> 3 post-native turns) -> DB, transcripts, summary, RO timeline ALL revert!
+        root, srv, paths, prev_env, con, ws_str, proj_id, tid, cid, rp_file, db_p, logs_d, specs = _seed_mixed_case("c4", "0404")
+        try:
+            # Create Codex history_base branch segment reverting to turn 3 (ct_3)
+            raw_b = _zstd_426.decompress(rp_file.read_bytes())
+            cut_off, cut_ord = srv._find_turn_cut_in_bytes(raw_b, "ct_4", strict=True)
+            seg2 = rp_file.parent / f"rollout-2026-12-22T02-00-00-{tid}_019f4260-9999-7000-8000-000000000002.jsonl"
+            seg2.write_text(json.dumps({"timestamp": _iso(specs[2][1] + 5), "ordinal": cut_ord, "type": "session_meta", "payload": {"id": tid, "cwd": ws_str, "history_mode": "branched", "history_base": {"thread_id": tid, "end_ordinal_exclusive": cut_ord, "end_byte_offset": cut_off}}}) + "\n", encoding="utf-8")
+            cs3 = sqlite3.connect(str(srv.CODEX_STATE_DB)); cs3.execute("UPDATE threads SET rollout_path = ?, updated_at = ? WHERE id = ?", (str(seg2), specs[2][1] + 5, tid)); cs3.commit(); cs3.close()
+            srv._invalidate_codex_state_cache(tid)
+            srv.ingest_codex_thread_turns(con, tid, ws_str, export_transcript=False)
+            box = [[]]  # unloaded LS RAM
+            httpd, th, addr = _start_ls(box)
+            try:
+                r_c2a = srv.sync_codex_turns_to_agy_conversation(con, ws_str, tid, cid, ls_addr=addr, csrf_token="t", project_id=proj_id)
+                self.assertTrue(r_c2a["ok"])
+                self.assertFalse(r_c2a.get("branched_new_session", False))
+                self.assertEqual(r_c2a["total_db_steps"], 6)
+                ca_chk = sqlite3.connect(str(db_p))
+                self.assertEqual(ca_chk.execute("SELECT data FROM gen_metadata WHERE idx = 0").fetchone()[0], b"keep-gen-426")
+                ca_chk.close()
+                for fn in ("transcript.jsonl", "transcript_full.jsonl"):
+                    txt = (logs_d / fn).read_text(encoding="utf-8")
+                    self.assertIn("Q2 Native Agy", txt)
+                    self.assertIn("Q3 Codex Target", txt)
+                    self.assertNotIn("Q4 Codex Undo1", txt)
+                    self.assertNotIn("Q5 Codex Undo2", txt)
+            finally:
+                httpd.shutdown(); httpd.server_close(); th.join(timeout=2.0)
+        finally:
+            con.close(); self._restore_env(prev_env); shutil.rmtree(root, ignore_errors=True)
+
+        # Case 5: Codex -> Agy Tier 2 fallback (Codex rolls back PAST native Agy turn T2 to T1!) -> original cid untouched, new branch session created!
+        root, srv, paths, prev_env, con, ws_str, proj_id, tid, cid, rp_file, db_p, logs_d, specs = _seed_mixed_case("c5", "0505")
+        try:
+            orig_db_sig = (db_p.stat().st_size, db_p.stat().st_mtime_ns)
+            orig_tx_bytes = (logs_d / "transcript.jsonl").read_bytes()
+            raw_b = _zstd_426.decompress(rp_file.read_bytes())
+            cut_off, cut_ord = srv._find_turn_cut_in_bytes(raw_b, f"agy_mirror_{cid[:8]}_t1_11111111", strict=True)
+            seg2 = rp_file.parent / f"rollout-2026-12-22T02-00-00-{tid}_019f4260-9999-7000-8000-000000000005.jsonl"
+            seg2.write_text(json.dumps({"timestamp": _iso(specs[0][1] + 5), "ordinal": cut_ord, "type": "session_meta", "payload": {"id": tid, "cwd": ws_str, "history_mode": "branched", "history_base": {"thread_id": tid, "end_ordinal_exclusive": cut_ord, "end_byte_offset": cut_off}}}) + "\n", encoding="utf-8")
+            cs3 = sqlite3.connect(str(srv.CODEX_STATE_DB)); cs3.execute("UPDATE threads SET rollout_path = ?, updated_at = ? WHERE id = ?", (str(seg2), specs[0][1] + 5, tid)); cs3.commit(); cs3.close()
+            srv._invalidate_codex_state_cache(tid)
+            srv.ingest_codex_thread_turns(con, tid, ws_str, export_transcript=False)
+            box = [[]]
+            httpd, th, addr = _start_ls(box)
+            try:
+                r_c2a = srv.sync_codex_turns_to_agy_conversation(con, ws_str, tid, cid, ls_addr=addr, csrf_token="t", project_id=proj_id)
+                self.assertTrue(r_c2a["ok"])
+                self.assertTrue(r_c2a.get("branched_new_session"), f"Case 5 expected branch: {r_c2a}")
+                new_cid = r_c2a["agy_conversation_id"]
+                self.assertNotEqual(new_cid, cid)
+                self.assertEqual(r_c2a["total_db_steps"], 2)
+                # Original Agy DB & transcript 100% untouched!
+                self.assertEqual((db_p.stat().st_size, db_p.stat().st_mtime_ns), orig_db_sig)
+                self.assertEqual((logs_d / "transcript.jsonl").read_bytes(), orig_tx_bytes)
+                bound_c = con.execute(
+                    "SELECT agy_conversation_id FROM session_bindings WHERE codex_thread_id = ? AND agy_conversation_id != '' ORDER BY updated_at DESC LIMIT 1",
+                    (tid,),
+                ).fetchone()[0]
+                self.assertEqual(bound_c, new_cid)
+            finally:
+                httpd.shutdown(); httpd.server_close(); th.join(timeout=2.0)
+        finally:
+            con.close(); self._restore_env(prev_env); shutil.rmtree(root, ignore_errors=True)
+
+        # Case 6: Codex -> Agy Tier 2 fallback (target DB raises OperationalError / read-only) -> original untouched, new branch session created!
+        root, srv, paths, prev_env, con, ws_str, proj_id, tid, cid, rp_file, db_p, logs_d, specs = _seed_mixed_case("c6", "0606")
+        try:
+            orig_tx_bytes = (logs_d / "transcript.jsonl").read_bytes()
+            raw_b = _zstd_426.decompress(rp_file.read_bytes())
+            cut_off, cut_ord = srv._find_turn_cut_in_bytes(raw_b, "ct_4", strict=True)
+            seg2 = rp_file.parent / f"rollout-2026-12-22T02-00-00-{tid}_019f4260-9999-7000-8000-000000000006.jsonl"
+            seg2.write_text(json.dumps({"timestamp": _iso(specs[2][1] + 5), "ordinal": cut_ord, "type": "session_meta", "payload": {"id": tid, "cwd": ws_str, "history_mode": "branched", "history_base": {"thread_id": tid, "end_ordinal_exclusive": cut_ord, "end_byte_offset": cut_off}}}) + "\n", encoding="utf-8")
+            cs3 = sqlite3.connect(str(srv.CODEX_STATE_DB)); cs3.execute("UPDATE threads SET rollout_path = ?, updated_at = ? WHERE id = ?", (str(seg2), specs[2][1] + 5, tid)); cs3.commit(); cs3.close()
+            srv._invalidate_codex_state_cache(tid)
+            srv.ingest_codex_thread_turns(con, tid, ws_str, export_transcript=False)
+            # Trigger OperationalError specifically on the protected original DB during BEGIN IMMEDIATE
+            orig_connect = sqlite3.connect
+            class _RoDbProxy:
+                def __init__(self, real): self._r = real
+                def execute(self, sql, *a, **kw):
+                    if "BEGIN IMMEDIATE" in sql.upper():
+                        raise sqlite3.OperationalError("attempt to write a readonly database")
+                    return self._r.execute(sql, *a, **kw)
+                def __getattr__(self, name): return getattr(self._r, name)
+            def _ro_connect(p, *a, **kw):
+                real = orig_connect(p, *a, **kw)
+                if str(p) == str(db_p):
+                    return _RoDbProxy(real)
+                return real
+            srv.sqlite3.connect = _ro_connect  # type: ignore[method-assign]
+            box = [[]]
+            httpd, th, addr = _start_ls(box)
+            try:
+                r_c2a = srv.sync_codex_turns_to_agy_conversation(con, ws_str, tid, cid, ls_addr=addr, csrf_token="t", project_id=proj_id)
+                self.assertTrue(r_c2a["ok"])
+                self.assertTrue(r_c2a.get("branched_new_session"), f"Case 6 expected branch: {r_c2a}")
+                new_cid = r_c2a["agy_conversation_id"]
+                self.assertNotEqual(new_cid, cid)
+                self.assertEqual(r_c2a["total_db_steps"], 6)
+                self.assertEqual((logs_d / "transcript.jsonl").read_bytes(), orig_tx_bytes)
+            finally:
+                srv.sqlite3.connect = orig_connect  # type: ignore[method-assign]
+                httpd.shutdown(); httpd.server_close(); th.join(timeout=2.0)
+        finally:
+            con.close(); self._restore_env(prev_env); shutil.rmtree(root, ignore_errors=True)
 
 
 if __name__ == "__main__":

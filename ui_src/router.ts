@@ -99,7 +99,7 @@ interface TurnViewerState {
 }
 
 const rootEl = document.getElementById("app") as HTMLElement;
-const app = new App({ name: "ChatGPT 开关", version: "4.2.2" }, {});
+const app = new App({ name: "ChatGPT 开关", version: "4.2.3" }, {});
 
 let currentSnapshot: RouterSnapshot = {};
 let busyId: string | null = null;
