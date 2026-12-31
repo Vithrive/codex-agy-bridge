@@ -442,6 +442,38 @@ class Test02ManifestLauncherAndHookContracts(unittest.TestCase):
             self.assertIn("4.2.3", html_contents[0]["text"])
             self.assertIn("<html", html_contents[0]["text"].lower())
 
+    def test_panel_language_across_mcp_restarts(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            env, _ = _make_sandbox_env(Path(td), extra={"CODEX_AGY_NO_AUTO_BOOTSTRAP": "1"})
+            cmd = [sys.executable, "-B", str(SERVER_PY)]
+
+            def request(method: str, **params: Any) -> dict[str, Any]:
+                responses = _run_mcp_session(
+                    cmd,
+                    [
+                        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+                        {"jsonrpc": "2.0", "id": 2, "method": method, "params": params},
+                    ],
+                    env,
+                )
+
+                return next(r["result"] for r in responses if r.get("id") == 2)
+
+            for lang, tag in (("en", "en"), ("zh", "zh-CN")):
+                result = request(
+                    "tools/call",
+                    name="app_set_route_mode",
+                    arguments={"action": "set_language", "language": lang},
+                )
+
+                self.assertEqual(result["structuredContent"]["language"], lang)
+
+                resource = request("resources/read", uri="ui://codex-agy-bridge/router.html")
+                html = resource["contents"][0]["text"]
+
+                self.assertIn(f'<html lang="{tag}">', html)
+                self.assertIn("panel-language", html)
+
     def test_hooks_json_contract_and_shell_execution(self) -> None:
         hooks_path = REPO_ROOT / "hooks.json"
         self.assertTrue(hooks_path.is_file())
@@ -8407,6 +8439,84 @@ class Test15V422NonDestructiveTimestampEmbedAndDisplay(unittest.TestCase):
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
+
+    def test_panel_language_is_independent_of_routing(self) -> None:
+        with tempfile.TemporaryDirectory() as td, ExitStack() as cleanup:
+            srv, paths, prev_env = self._load_sandbox_srv("bridge_panel_language", Path(td))
+            cleanup.callback(self._restore_env, prev_env)
+
+            con = srv.init_bridge_db()
+            cleanup.callback(con.close)
+
+            pref = paths["data_dir"] / ".router-language"
+            tool = "app_set_route_mode"
+            schema = next(t for t in srv.get_tool_definitions() if t["name"] == tool)
+            properties = schema["inputSchema"]["properties"]
+
+            self.assertEqual(srv._panel_language(), "zh")
+            self.assertFalse(pref.exists())
+            self.assertEqual(schema["_meta"]["ui"]["visibility"], ["app"])
+            self.assertIn("set_language", properties["action"]["enum"])
+            self.assertEqual(properties["language"]["enum"], sorted(srv._panel_locales()))
+
+            changes = con.total_changes
+
+            with (
+                patch.object(srv, "set_conversation_route_mode") as route,
+                patch.object(srv, "maybe_sync_session_lifecycle") as sync,
+            ):
+                for lang in ("en", "zh", "en"):
+                    args = {"action": "set_language", "language": lang}
+                    result = srv.handle_tool_call_result(tool, args, con)
+
+                    self.assertEqual(result["structuredContent"], {"kind": "panel_language", "language": lang})
+                    self.assertEqual(pref.read_text(encoding="utf-8").strip(), lang)
+
+                for bad in (None, "", "../en", ["en"], "not-a-language"):
+                    with self.assertRaises(ValueError):
+                        srv.handle_tool_call_result(tool, {"action": "set_language", "language": bad}, con)
+
+                route.assert_not_called()
+                sync.assert_not_called()
+
+            self.assertEqual(con.total_changes, changes)
+            self.assertTrue(srv._is_exclusively_bridge_data_dir(paths["data_dir"]))
+            self.assertEqual(srv.build_router_panel_snapshot(con)["language"], "en")
+
+            panel = next(t for t in srv.get_tool_definitions() if t["name"] == "chatgpt_router_panel")
+            entries = panel["_meta"]["com.google.antigravity/ui"]["entrypoints"]
+
+            self.assertEqual([e["title"] for e in entries], ["ChatGPT Switch"] * 2)
+
+            pref.write_bytes(b"\xff")
+            self.assertEqual(srv._panel_title(), "ChatGPT 开关")
+
+    def test_panel_locales_share_keys_and_placeholders(self) -> None:
+        with tempfile.TemporaryDirectory() as td, ExitStack() as cleanup:
+            srv, _, prev_env = self._load_sandbox_srv("bridge_panel_catalogs", Path(td))
+            cleanup.callback(self._restore_env, prev_env)
+
+            catalogs = srv._panel_locales()
+            files = (REPO_ROOT / "ui_src" / "locales").glob("*.json")
+
+            self.assertEqual(set(catalogs), {path.stem for path in files})
+            self.assertTrue({"zh", "en"} <= set(catalogs))
+
+            for code, messages in catalogs.items():
+                with self.subTest(language=code):
+                    self.assertEqual(messages.keys(), catalogs["zh"].keys())
+
+                    for key, value in messages.items():
+                        expected = re.findall(r"\{\w+\}", catalogs["zh"][key])
+
+                        self.assertTrue(value.strip(), key)
+                        self.assertCountEqual(re.findall(r"\{\w+\}", value), expected, key)
+
+                    result = {"written": 4, "chronological_guarded_db_skipped": 2, "ram_verified": True}
+                    banner = srv._sync_turns_banner(result, messages)
+
+                    self.assertEqual(banner, messages["syncWithEarlier"].format(written=4, earlier=2))
+                    self.assertEqual(srv._sync_turns_banner({}, messages), messages["syncCurrent"])
 
     def test_pure_qa_native_protection_lifecycle_refusal_and_timestamp_embed_append(self) -> None:
         import datetime as dt
