@@ -57,6 +57,7 @@ import types
 import unittest
 import uuid
 import xml.etree.ElementTree as ET
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -8376,6 +8377,16 @@ class Test13V421ZeroMutationCodexTurnsViewer(unittest.TestCase):
                 self._restore_env(prev_env)
 
 
+def _enable_fixture_locks(stack: ExitStack, srv: Any) -> None:
+    """Model cooperating writers only in the isolated undo and splice tests."""
+    stack.enter_context(patch.object(srv, "_try_lock_fd_full_range", srv._try_lock_fd_nonblocking))
+    stack.enter_context(patch.object(srv, "_unlock_fd_full_range", srv._unlock_fd))
+
+    for name in ("_reconcile_agy_rollback_to_codex_inner", "_insert_transcript_items_by_timestamp"):
+        scoped = patch.object(srv, "_has_mandatory_full_range_file_lock", lambda: True)
+        stack.enter_context(patch.object(srv, name, scoped(getattr(srv, name))))
+
+
 class Test15V422NonDestructiveTimestampEmbedAndDisplay(unittest.TestCase):
     """15. v4.2.2: Non-destructive underlying DB protection (zero overwrite/delete on original sessions)
     and chronological timestamp-ordered turn insertion + embedded/appended session display."""
@@ -8401,7 +8412,7 @@ class Test15V422NonDestructiveTimestampEmbedAndDisplay(unittest.TestCase):
         import datetime as dt
         import http.server
 
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td, ExitStack() as locks:
             root = Path(td)
             srv, paths, prev_env = self._load_sandbox_srv("bridge_srv_v422_nondest", root)
             ws_dir = paths["workspace"]
@@ -8470,6 +8481,7 @@ class Test15V422NonDestructiveTimestampEmbedAndDisplay(unittest.TestCase):
                 orig_a2_u = json.dumps({"step_index": 2, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE", "created_at": _iso(t_a2), "execution_id": "agy_native_u2", "content": "<USER_REQUEST>\nAgy Native Q2\n</USER_REQUEST>"}, ensure_ascii=False, separators=(",", ":"))
                 orig_a2_a = json.dumps({"step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": _iso(t_a2 + 5), "execution_id": "agy_native_u2", "content": "Agy Native A2"}, ensure_ascii=False, separators=(",", ":"))
                 tpath.write_text("\n".join([orig_a1_u, orig_a1_a, orig_a2_u, orig_a2_a]) + "\n", encoding="utf-8")
+                native_bytes = tpath.read_bytes()
 
                 # Seed Codex rollout initially with C1 (between A1 & A2) and C2 (after A2)
                 rp = sess_dir / f"rollout-2026-12-20T00-00-00-{tid}.jsonl"
@@ -8562,17 +8574,22 @@ class Test15V422NonDestructiveTimestampEmbedAndDisplay(unittest.TestCase):
                     finally:
                         chk_a.close()
 
-                    # Verify transcript preserved all 4 native lines verbatim & embedded C1 between A1 & A2, appended C2 after A2
+                    can_splice = srv._has_mandatory_full_range_file_lock()
+                    first_bytes = tpath.read_bytes()
                     t_lines_1 = tpath.read_text(encoding="utf-8").splitlines()
                     for orig_ln in (orig_a1_u, orig_a1_a, orig_a2_u, orig_a2_a):
                         self.assertIn(orig_ln, t_lines_1)
+
                     pos_a1 = t_lines_1.index(orig_a1_a)
                     pos_a2 = t_lines_1.index(orig_a2_u)
                     pos_c1 = next(i for i, ln in enumerate(t_lines_1) if "Codex Q1 Mid" in ln)
                     pos_c2 = next(i for i, ln in enumerate(t_lines_1) if "Codex Q2 Tail" in ln)
-                    self.assertLess(pos_a1, pos_c1)
-                    self.assertLess(pos_c1, pos_a2)
-                    self.assertLess(pos_a2, pos_c2)
+
+                    if can_splice:
+                        self.assertTrue(pos_a1 < pos_c1 < pos_a2 < pos_c2)
+                    else:
+                        self.assertTrue(first_bytes.startswith(native_bytes))
+                        self.assertTrue(pos_a1 < pos_a2 < pos_c1 < pos_c2)
 
                     # 2. Append an earlier-timestamped Codex turn C0 (t_c0=1500, between A1=1000 & C1=2000!) to rollout
                     rp_prefix_before = rp.read_bytes()
@@ -8615,7 +8632,7 @@ class Test15V422NonDestructiveTimestampEmbedAndDisplay(unittest.TestCase):
 
                     # 4. Sync C0 via sync_codex_turns_to_agy_conversation:
                     # Strict chronological law: C0 (1500) & C1 (2000) < max_native_db_ts (3000) MUST NOT be appended
-                    # out-of-order into `<cid>.db`, while they ARE chronologically embedded in transcript.jsonl!
+                    # out-of-order into `<cid>.db`.
                     r_sync_c0 = srv.sync_codex_turns_to_agy_conversation(con, ws_str, tid, agy_conversation_id=cid, ls_addr=unloaded_ls_addr, csrf_token=unloaded_ls_tok, project_id=proj_id)
                     self.assertTrue(r_sync_c0["ok"])
                     # Also append a post-native Codex turn C3 (3500, between A2=3000 & C2=4000) to verify tail re-sequencing!
@@ -8654,12 +8671,19 @@ class Test15V422NonDestructiveTimestampEmbedAndDisplay(unittest.TestCase):
                     t_lines_2 = tpath.read_text(encoding="utf-8").splitlines()
                     for orig_ln in (orig_a1_u, orig_a1_a, orig_a2_u, orig_a2_a):
                         self.assertIn(orig_ln, t_lines_2)
+
                     p_a1_2 = t_lines_2.index(orig_a1_a)
                     p_c0_2 = next(i for i, ln in enumerate(t_lines_2) if "Codex Q0 EarlyLate" in ln)
                     p_c1_2 = next(i for i, ln in enumerate(t_lines_2) if "Codex Q1 Mid" in ln)
                     p_a2_2 = t_lines_2.index(orig_a2_u)
                     p_c2_2 = next(i for i, ln in enumerate(t_lines_2) if "Codex Q2 Tail" in ln)
-                    self.assertTrue(p_a1_2 < p_c0_2 < p_c1_2 < p_a2_2 < p_c2_2, f"Bad transcript order: {p_a1_2, p_c0_2, p_c1_2, p_a2_2, p_c2_2}")
+                    p_c3_2 = next(i for i, ln in enumerate(t_lines_2) if "Codex Q3 PostMid" in ln)
+
+                    if can_splice:
+                        self.assertTrue(p_a1_2 < p_c0_2 < p_c1_2 < p_a2_2 < p_c3_2 < p_c2_2)
+                    else:
+                        self.assertTrue(tpath.read_bytes().startswith(first_bytes))
+                        self.assertTrue(p_a1_2 < p_a2_2 < p_c1_2 < p_c2_2 < p_c0_2 < p_c3_2)
 
                     # 5. Lifecycle & Delete refusal on original sessions (both Antigravity & Codex)
                     con.execute("DELETE FROM agy_mirrors WHERE codex_thread_id = ?", (tid,))
@@ -8854,8 +8878,10 @@ class Test15V422NonDestructiveTimestampEmbedAndDisplay(unittest.TestCase):
                     srv._insert_transcript_items_by_timestamp(u2028_tp, [early_item], "")
                     raw_u_lines = [ln for ln in u2028_tp.read_bytes().split(b"\n") if ln]
                     self.assertEqual(len(raw_u_lines), 2)
-                    self.assertEqual(raw_u_lines[1], u2028_orig_line)
-                    self.assertEqual(json.loads(raw_u_lines[1].decode("utf-8"))["content"], "Hello\u2028World")
+
+                    native_index = 1 if can_splice else 0
+                    self.assertEqual(raw_u_lines[native_index], u2028_orig_line)
+                    self.assertEqual(json.loads(raw_u_lines[native_index].decode("utf-8"))["content"], "Hello\u2028World")
 
                     # 10. P1 #4: Structured turn_id check catches unfinished user-only turn & body mentioning 'agy_mirror_'
                     rp_body_spoof = sess_dir / "rollout-2026-12-20T02-00-00-spoof.jsonl"
@@ -9330,8 +9356,25 @@ class Test15V422NonDestructiveTimestampEmbedAndDisplay(unittest.TestCase):
                                 srv._unlock_fd(ud_fd)
                         finally:
                             os.close(ud_fd)
-                        r_ud_ok = srv.reconcile_agy_rollback_to_codex(con, ws_str, tid_ud, cid_ud, ls_addr=ud_ls_addr, csrf_token="tok-ud", notify_desktop=False)
-                        self.assertTrue(r_ud_ok.get("reverted"))
+
+                        def undo_after_unlock() -> dict[str, Any]:
+                            return srv.reconcile_agy_rollback_to_codex(
+                                con, ws_str, tid_ud, cid_ud,
+                                ls_addr=ud_ls_addr, csrf_token="tok-ud", notify_desktop=False,
+                            )
+
+                        r_ud_ok = undo_after_unlock()
+
+                        if not can_splice:
+                            self.assertFalse(r_ud_ok["reverted"])
+                            self.assertTrue(r_ud_ok["deferred_writer_active"])
+                            self.assertEqual(ud_tp.read_text(encoding="utf-8"), ud_tp_orig)
+                            self.assertIn("UD Q2", rp_ud.read_text(encoding="utf-8"))
+
+                            _enable_fixture_locks(locks, srv)
+                            r_ud_ok = undo_after_unlock()
+
+                        self.assertTrue(r_ud_ok.get("reverted"), r_ud_ok)
                         ud_tp_after = ud_tp.read_text(encoding="utf-8")
                         rp_ud_after = rp_ud.read_text(encoding="utf-8")
                         self.assertIn("UD Q1", ud_tp_after)
@@ -13323,7 +13366,6 @@ class Test15V422NonDestructiveTimestampEmbedAndDisplay(unittest.TestCase):
                         orig_42b_b = r42b_rp.read_bytes()
                         nat_42b = (json.dumps({"timestamp": _iso(t_a1 + 30), "ordinal": 99, "type": "event_msg", "payload": {"type": "task_complete", "turn_id": "e712ce25-1a68-4815-bfd0-17e7c92ee631", "last_agent_message": "late native"}}) + "\n").encode("utf-8")
                         orig_fh_w_42b = srv._fh_write_all
-                        orig_has_lock_42b = srv._has_mandatory_full_range_file_lock
                         late_fired_42b = [False]
                         def _late_append_42b(fh_in: Any, data_in: bytes) -> None:
                             orig_fh_w_42b(fh_in, data_in)
@@ -13331,22 +13373,21 @@ class Test15V422NonDestructiveTimestampEmbedAndDisplay(unittest.TestCase):
                                 late_fired_42b[0] = True
                                 with orig_open_38(r42b_rp, "ab") as f_ap:
                                     f_ap.write(nat_42b)
-                        srv._fh_write_all = _late_append_42b
-                        try:
-                            r_42b_lk = srv.codex_revert_from_turn(con, tid_42b, f"agy_mirror_{cid_42b[:8]}_t2", cwd=ws_str, suppress_revert_flag=True)
-                        finally:
-                            srv._fh_write_all = orig_fh_w_42b
-                        self.assertTrue(late_fired_42b[0])
-                        self.assertFalse(r_42b_lk.get("reverted"))
-                        self.assertEqual(r42b_rp.read_bytes(), orig_42b_b)
+
+                        if can_splice:
+                            with patch.object(srv, "_fh_write_all", _late_append_42b):
+                                r_42b_lk = srv.codex_revert_from_turn(con, tid_42b, f"agy_mirror_{cid_42b[:8]}_t2", cwd=ws_str, suppress_revert_flag=True)
+                            self.assertTrue(late_fired_42b[0])
+                            self.assertFalse(r_42b_lk.get("reverted"))
+                            self.assertEqual(r42b_rp.read_bytes(), orig_42b_b)
+
                         late_fired_42b[0] = False
-                        srv._fh_write_all = _late_append_42b
-                        srv._has_mandatory_full_range_file_lock = lambda: False
-                        try:
+                        with (
+                            patch.object(srv, "_fh_write_all", _late_append_42b),
+                            patch.object(srv, "_has_mandatory_full_range_file_lock", return_value=False),
+                        ):
                             r_42b = srv.codex_revert_from_turn(con, tid_42b, f"agy_mirror_{cid_42b[:8]}_t2", cwd=ws_str, suppress_revert_flag=True)
-                        finally:
-                            srv._fh_write_all = orig_fh_w_42b
-                            srv._has_mandatory_full_range_file_lock = orig_has_lock_42b
+
                         self.assertTrue(late_fired_42b[0])
                         self.assertFalse(r_42b.get("reverted"))
                         self.assertTrue(r_42b.get("protected_native_codex"))
