@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "esbuild router.ts --bundle --minify --format=iife --target=es2020"
+    "build": "node build.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "^1.0.0"
