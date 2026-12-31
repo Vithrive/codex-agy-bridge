@@ -63,6 +63,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -762,6 +763,7 @@ _BRIDGE_MANAGED_DATA_NAMES = frozenset(
         ".lifecycle_sync.lock",
         ".codex_bootstrap_stamp.json",
         ".python_runtime.json",
+        ".router-language",
         "transcripts",
     }
 )
@@ -19796,6 +19798,89 @@ def _get_archived_agy_ids(bridge_con: sqlite3.Connection) -> set[str]:
     }
 
 
+@cache
+def _panel_locales() -> dict[str, dict[str, str]]:
+    directory = BRIDGE_DIR.parent / "ui_src" / "locales"
+    tag_pattern = re.compile(r"[a-z]{2,3}(?:-[A-Za-z0-9]+)*")
+    catalogs = {}
+
+    for path in sorted(directory.glob("*.json")):
+        try:
+            messages = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+
+        if not isinstance(messages, dict) or not all(isinstance(v, str) for v in messages.values()):
+            continue
+
+        if tag_pattern.fullmatch(path.stem) and tag_pattern.fullmatch(messages.get("tag", "")):
+            catalogs[path.stem] = messages
+
+    return catalogs
+
+
+def _panel_language() -> str:
+    try:
+        code = (DATA_DIR / ".router-language").read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeError):
+        return "zh"
+
+    return code if code in _panel_locales() else "zh"
+
+
+def _panel_messages(code: str = "") -> dict[str, str]:
+    catalogs = _panel_locales()
+
+    return catalogs.get("zh", {}) | catalogs.get(code or _panel_language(), {})
+
+
+def _panel_title() -> str:
+    return _panel_messages().get("panelTitle", "ChatGPT")
+
+
+def _set_panel_language(code: Any) -> dict[str, Any]:
+    if not isinstance(code, str) or code not in _panel_locales():
+        raise ValueError("Unsupported panel language")
+
+    _atomic_write_text(DATA_DIR / ".router-language", code + "\n")
+
+    return {
+        "content": [],
+        "structuredContent": {"kind": "panel_language", "language": code},
+        "isError": False,
+    }
+
+
+def _sync_turns_banner(result: dict[str, Any], messages: dict[str, str]) -> str:
+    if result.get("deferred_busy"):
+        return messages["syncBusy"]
+
+    if result.get("branched_new_session"):
+        branch = str(result.get("agy_conversation_id") or "")[:8]
+
+        return messages["syncBranch"].format(branch=branch)
+
+    written = int(result.get("written") or 0)
+    earlier = int(result.get("chronological_guarded_db_skipped") or 0)
+    verified = bool(result.get("ram_verified"))
+
+    if written > 0:
+        key = "syncWithEarlier" if earlier > 0 else "syncAdded"
+        banner = messages[key].format(written=written, earlier=earlier)
+
+        return banner if verified else banner + messages["syncReload"]
+
+    if earlier > 0:
+        return messages["syncEarlier"].format(earlier=earlier)
+
+    steps = int(result.get("total_db_steps") or 0)
+
+    if steps > 0 and not verified:
+        return messages["syncCached"].format(steps=steps)
+
+    return messages["syncCurrent"]
+
+
 def build_router_panel_snapshot(
     bridge_con: sqlite3.Connection,
     cwd: str = "",
@@ -19804,6 +19889,8 @@ def build_router_panel_snapshot(
     run_lifecycle_sync: bool = False,
 ) -> dict[str, Any]:
     """Build structured snapshot for the ChatGPT <-> Gemini MCP App router panel."""
+    language = _panel_language()
+
     ws_norm_filter = normalize_path(cwd) if cwd else ""
     req_cid = (agy_conversation_id or "").strip()
 
@@ -19958,7 +20045,7 @@ def build_router_panel_snapshot(
                         "agy_conversation_id": active_cid,
                         "agy_title": compact_title(pb.get("title") or am.get("title") or active_cid, "", max_len=120),
                         "codex_thread_id": tid_cand,
-                        "codex_title": cm.get("title") or tid_cand or "(未绑定 Codex 会话)",
+                        "codex_title": cm.get("title") or tid_cand or _panel_messages(language).get("unlinkedTitle", ""),
                         "workspace": ws_raw,
                         "workspace_name": Path(ws_raw).name if ws_raw else "(workspace)",
                         "preset_model": cm.get("model") or "",
@@ -19987,6 +20074,7 @@ def build_router_panel_snapshot(
         "updated_at": fmt_ts(now_ts()),
         "active_conversation_id": active_cid if active_matched else "",
         "active_matched": active_matched,
+        "language": language,
         "status_banner": status_banner,
         "sessions": sessions,
     }
@@ -23327,6 +23415,8 @@ def run_codex_review_exec(
 # ---------------------------------------------------------------------------
 
 def get_tool_definitions() -> list[dict[str, Any]]:
+    panel_title = _panel_title()
+
     tools: list[dict[str, Any]] = [
         {
             "name": "workspace_brief",
@@ -23655,7 +23745,7 @@ def get_tool_definitions() -> list[dict[str, Any]]:
                 {
                     "name": "chatgpt_router_panel",
                     "description": (
-                        "Open the interactive 'ChatGPT 开关' control panel in Antigravity's side pane or inline UI, "
+                        "Open the interactive ChatGPT switch panel in Antigravity's side pane or inline UI, "
                         "letting the user click a button to toggle persistent ChatGPT (Codex + preset model) vs. Gemini mode."
                     ),
                     "inputSchema": {
@@ -23669,19 +23759,27 @@ def get_tool_definitions() -> list[dict[str, Any]]:
                         "ui": {"resourceUri": ROUTER_APP_URI},
                         "com.google.antigravity/ui": {
                             "entrypoints": [
-                                {"type": "aux_pane", "title": "ChatGPT 开关"},
-                                {"type": "global", "title": "ChatGPT 开关"},
+                                {"type": "aux_pane", "title": panel_title},
+                                {"type": "global", "title": panel_title},
                             ]
                         },
                     },
                 },
                 {
                     "name": "app_set_route_mode",
-                    "description": "App-only internal tool invoked by the ChatGPT 开关 UI to toggle or refresh route_mode.",
+                    "description": "App-only internal tool invoked by the ChatGPT switch panel to change the panel language, switch models or sync chats.",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
-                            "action": {"type": "string", "enum": ["toggle", "set", "refresh", "sync_lifecycle", "sync_session_turns"], "default": "refresh"},
+                            "action": {
+                                "type": "string",
+                                "enum": [
+                                    "toggle", "set", "refresh", "sync_lifecycle",
+                                    "sync_session_turns", "set_language",
+                                ],
+                                "default": "refresh",
+                            },
+                            "language": {"type": "string", "enum": sorted(_panel_locales())},
                             "agy_conversation_id": {"type": "string"},
                             "mode": {"type": "string", "enum": ["chatgpt", "gemini"]},
                             "cwd": {"type": "string"},
@@ -23696,7 +23794,7 @@ def get_tool_definitions() -> list[dict[str, Any]]:
                 {
                     "name": "app_read_codex_turns",
                     "description": (
-                        "App-only zero-write read-only tool invoked by the ChatGPT 开关 UI to display completed "
+                        "App-only zero-write read-only tool invoked by the ChatGPT switch panel to display completed "
                         "native Codex Q&A turns for an explicitly bound conversation without touching watermarks, "
                         "SQLite sidecars, or Language Server trajectory memory."
                     ),
@@ -26349,20 +26447,30 @@ def handle_tool_call_result(name: str, args: dict[str, Any], bridge_con: sqlite3
 
     if name == "app_set_route_mode":
         action = str(args.get("action") or "refresh").strip().lower()
-        cid = str(args.get("agy_conversation_id") or "").strip()
-        ws = str(args.get("cwd") or "").strip()
+
+        if action == "set_language":
+            return _set_panel_language(args.get("language"))
+
         if action not in ("refresh", "toggle", "set", "sync_lifecycle", "sync_session_turns"):
             raise ValueError(f"Unsupported app_set_route_mode action: {action}")
+
+        cid = str(args.get("agy_conversation_id") or "").strip()
+        ws = str(args.get("cwd") or "").strip()
+        messages = _panel_messages()
         banner = ""
+
         if action == "sync_session_turns":
             if not cid:
                 raise ValueError("app_set_route_mode action='sync_session_turns' requires agy_conversation_id")
+
             eff_ws_s = ws or _resolve_agy_conv_workspace(bridge_con, cid)
             bound_tid_s = _resolve_partner_codex_id(bridge_con, eff_ws_s, cid)
+
             if not bound_tid_s:
-                banner = "当前会话尚未建立精确 1:1 Codex 绑定，未执行底层写入。"
+                banner = messages["syncUnbound"]
             else:
                 ls_a_s, ls_t_s = _resolve_agy_ls_conn(bridge_con)
+
                 sync_res_s = sync_codex_turns_to_agy_conversation(
                     bridge_con,
                     eff_ws_s,
@@ -26372,33 +26480,9 @@ def handle_tool_call_result(name: str, args: dict[str, Any], bridge_con: sqlite3
                     csrf_token=ls_t_s,
                     load_if_unloaded=True,
                 )
-                if sync_res_s.get("deferred_busy"):
-                    banner = "当前会话正在运行中，已跳过底层写入以保护活跃会话（零写入时间线仍可实时查看）。"
-                elif sync_res_s.get("branched_new_session"):
-                    new_cid_b = str(sync_res_s.get("agy_conversation_id") or "")
-                    banner = f"检测到回退越过原生轮次或原会话库受保护：已保留原会话不动，并自动创建回退分支会话 {new_cid_b[:8]}… 完成同步。"
-                elif int(sync_res_s.get("written") or 0) > 0:
-                    guarded_n = int(sync_res_s.get("chronological_guarded_db_skipped") or 0)
-                    ram_ok = bool(sync_res_s.get("ram_verified"))
-                    if guarded_n > 0:
-                        banner = (
-                            f"已按问答时间戳无损插入 {int(sync_res_s['written'])} 轮新 Codex 问答至底层记录；"
-                            f"另有 {guarded_n} 轮历史问答已按时间轴嵌入 transcript 与时间线视图，避免破坏原生 DB 顺序。"
-                        )
-                    else:
-                        banner = f"已按问答时间戳无损插入 {int(sync_res_s['written'])} 轮 Codex 问答至底层记录（零覆盖/零删除原有数据）。"
-                    if not ram_ok:
-                        banner += "（当前会话已缓存在客户端内存中，请切换/重开会话标签页以刷新主对话区，或直接在下方时间线查看。）"
-                elif int(sync_res_s.get("chronological_guarded_db_skipped") or 0) > 0:
-                    guarded_n = int(sync_res_s["chronological_guarded_db_skipped"])
-                    banner = f"有 {guarded_n} 轮历史 Codex 问答已按时间轴嵌入 transcript 与时间线视图（避免乱序追加破坏原生 DB 顺序）。"
-                elif int(sync_res_s.get("total_db_steps") or 0) > 0 and not bool(sync_res_s.get("ram_verified")):
-                    banner = (
-                        f"底层数据库已是最新（共 {int(sync_res_s['total_db_steps'])} 步），"
-                        "但客户端内存仍停留在旧缓存；请切换/重开会话标签页刷新主对话区，或直接在下方时间线查看。"
-                    )
-                else:
-                    banner = "底层记录已是最新（无新增待插入的 Codex 问答，原有数据库零改动）。"
+
+                banner = _sync_turns_banner(sync_res_s, messages)
+
         elif action == "sync_lifecycle":
             ws_rows = bridge_con.execute("SELECT DISTINCT workspace_norm FROM agy_mirrors").fetchall()
             mirrored_ws = {str(r["workspace_norm"]) for r in ws_rows if r["workspace_norm"]}
@@ -26440,10 +26524,9 @@ def handle_tool_call_result(name: str, args: dict[str, Any], bridge_con: sqlite3
                         totals["deleted"] += int(sres.get("deleted_count") or 0)
                 except Exception as exc:
                     log_err(f"Warning: app sync_lifecycle failed for {target_ws}: {exc}")
-            banner = (
-                f"已完成 {synced_ws} 个工作区双向会话同步："
-                f"新增 {totals['created']} · 改名 {totals['renamed']} · 归档状态 {totals['archived']} · 删除 {totals['deleted']}"
-            )
+
+            banner = messages["syncSummary"].format(workspaces=synced_ws, **totals)
+
         elif action in ("toggle", "set"):
             if not cid:
                 raise ValueError(f"app_set_route_mode action='{action}' requires agy_conversation_id")
@@ -26457,12 +26540,12 @@ def handle_tool_call_result(name: str, args: dict[str, Any], bridge_con: sqlite3
                 if raw_mode not in ("chatgpt", "gemini"):
                     raise ValueError(f"Invalid app_set_route_mode mode '{raw_mode}'; expected 'chatgpt' or 'gemini'")
                 target_mode = raw_mode
+
             set_conversation_route_mode(bridge_con, cid, target_mode, workspace=ws)
-            banner = (
-                f"已切换会话 {cid[:8]}… 为 ChatGPT (Codex) 直通模式"
-                if target_mode == "chatgpt"
-                else f"已将会话 {cid[:8]}… 切回 Gemini 原生模式"
-            )
+
+            key = "routedCodex" if target_mode == "chatgpt" else "routedGemini"
+            banner = messages[key].format(chat=cid[:8])
+
         snap = build_router_panel_snapshot(bridge_con, cwd=ws, agy_conversation_id=cid, status_banner=banner)
         return {
             "content": [{"type": "text", "text": json.dumps(snap, ensure_ascii=False, indent=2)}],
@@ -34924,7 +35007,7 @@ def main() -> int:
                         res_list.append(
                             {
                                 "uri": ROUTER_APP_URI,
-                                "name": "ChatGPT 开关面板",
+                                "name": _panel_title(),
                                 "description": "Interactive ChatGPT (Codex + preset model) vs Gemini router UI",
                                 "mimeType": "text/html;profile=mcp-app",
                                 "_meta": {"ui": {"prefersBorder": False}},
@@ -34951,6 +35034,10 @@ def main() -> int:
                         )
                     else:
                         html_text = ROUTER_APP_HTML_PATH.read_text(encoding="utf-8", errors="replace")
+                        tag = _panel_messages().get("tag", "zh-CN")
+
+                        html_text = html_text.replace('<html lang="zh-CN">', f'<html lang="{tag}">', 1)
+
                         write_jsonrpc(
                             {
                                 "jsonrpc": "2.0",
