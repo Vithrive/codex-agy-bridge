@@ -59,6 +59,7 @@ import uuid
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 try:
     import tomllib
@@ -2699,8 +2700,9 @@ for _ in range(150):
     time.sleep(0.2)
 """
 
-        def _start_mock_ipc_endpoint() -> tuple[str | None, Any, list[dict[str, Any]], threading.Thread]:
-            """Start an isolated mock Codex IPC server (Windows Named Pipe on NT, socketpair on POSIX)."""
+        def _start_mock_ipc_endpoint(
+            socket_path: Path | None = None,
+        ) -> tuple[str | None, Any, list[dict[str, Any]], threading.Thread]:
             frames_seen: list[dict[str, Any]] = []
             if os.name == "nt":
                 k32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -2790,22 +2792,30 @@ for _ in range(150):
                 th_p.start()
                 return pipe_name, None, frames_seen, th_p
 
-            s_srv, s_cli = socket.socketpair()
-            srv_fp = s_srv.makefile("rwb", buffering=0)
-            cli_fp = s_cli.makefile("rwb", buffering=0)
+            if socket_path is not None:
+                listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                listener.settimeout(4.0)
+                listener.bind(str(socket_path))
+                listener.listen(1)
+            else:
+                s_srv, s_cli = socket.socketpair()
+                cli_fp = s_cli.makefile("rwb", buffering=0)
 
             def _posix_opener() -> tuple[Any, Any]:
                 def _close_cli() -> None:
-                    for obj_c in (cli_fp, s_cli):
-                        try:
-                            obj_c.close()
-                        except Exception:
-                            pass
+                    cli_fp.close()
+                    s_cli.close()
 
                 return cli_fp, _close_cli
 
             def _posix_worker() -> None:
-                try:
+                if socket_path is not None:
+                    with listener:
+                        conn, _ = listener.accept()
+                else:
+                    conn = s_srv
+
+                with conn, conn.makefile("rwb") as srv_fp:
                     while True:
                         hdr = srv_fp.read(4)
                         if not hdr or len(hdr) < 4:
@@ -2828,16 +2838,12 @@ for _ in range(150):
                         ).encode("utf-8")
                         srv_fp.write(struct.pack("<I", len(resp_bytes)) + resp_bytes)
                         srv_fp.flush()
-                finally:
-                    for obj_s in (srv_fp, s_srv):
-                        try:
-                            obj_s.close()
-                        except Exception:
-                            pass
 
             th_s = threading.Thread(target=_posix_worker, daemon=True)
             th_s.start()
-            return None, _posix_opener, frames_seen, th_s
+
+            opener = _posix_opener if socket_path is None else None
+            return None, opener, frames_seen, th_s
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
             td_path = Path(td)
@@ -3815,15 +3821,12 @@ for _ in range(150):
                         with ls_lock:
                             ls_run_states[q_agy_cid] = "RUN_STATE_RUNNING"
 
-                        pipe_qd, opener_qd, frames_qd, th_ipc_qd = _start_mock_ipc_endpoint()
-                        orig_ipc_opener = srv._open_codex_ipc_stream
-                        if pipe_qd:
-                            os.environ["CODEX_IPC_PIPE"] = pipe_qd
-                        elif opener_qd is not None:
-                            srv._open_codex_ipc_stream = opener_qd
-
+                        socket_path = td_path / "queue.sock"
+                        pipe_qd, _, frames_qd, th_ipc_qd = _start_mock_ipc_endpoint(socket_path)
+                        endpoint = {"CODEX_IPC_PIPE": pipe_qd} if pipe_qd else {"CODEX_IPC_SOCKET": str(socket_path)}
                         q_res_box: dict[str, Any] = {}
-                        try:
+
+                        with patch.dict(os.environ, endpoint):
                             def _q_worker() -> None:
                                 q_con = srv.init_bridge_db()
                                 try:
@@ -3849,9 +3852,7 @@ for _ in range(150):
                                 ls_run_states[q_agy_cid] = "RUN_STATE_CANCELLING"
                             th_q.join(timeout=3.0)
                             dt_q_flip = time.perf_counter() - t_q_flip
-                        finally:
-                            os.environ.pop("CODEX_IPC_PIPE", None)
-                            srv._open_codex_ipc_stream = orig_ipc_opener
+
                         th_ipc_qd.join(timeout=2.0)
 
                         self.assertLess(dt_q_flip, 1.5, f"Queue tail RUN_STATE_CANCELLING abort took {dt_q_flip:.3f}s")
