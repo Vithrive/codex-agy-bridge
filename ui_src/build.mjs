@@ -359,6 +359,8 @@ const html = `<!DOCTYPE html>
     overflow-y: auto;
   }
   .turns-empty { padding: 12px; font-size: 12px; color: var(--color-text-secondary, #656d76); text-align: center; }
+  .turns-empty details { margin-top: 6px; overflow-wrap: anywhere; }
+  .turns-empty summary { cursor: pointer; }
   .turn-card {
     border: 1px solid var(--color-border-secondary, rgba(127,127,127,0.22));
     border-radius: 8px;

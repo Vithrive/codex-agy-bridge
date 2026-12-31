@@ -322,9 +322,20 @@ function renderTurnsDrawerInto(mount: HTMLElement): void {
   }
 
   if (turnViewer.status && turnViewer.status !== "ok" && turnViewer.status !== "not_modified") {
+    const message = turnViewer.message.trim();
     const warnEl = document.createElement("div");
     warnEl.className = "turns-empty";
-    warnEl.textContent = statusLabel(turnViewer.status, turnViewer.message);
+    warnEl.textContent = statusLabel(turnViewer.status, message);
+
+    if (turnViewer.status === "incomplete_rollout" && message && message !== warnEl.textContent) {
+      const details = document.createElement("details");
+      const summary = document.createElement("summary");
+
+      summary.textContent = text("errorDetails");
+      details.append(summary, message);
+      warnEl.appendChild(details);
+    }
+
     drawer.appendChild(warnEl);
     mount.appendChild(drawer);
     return;
