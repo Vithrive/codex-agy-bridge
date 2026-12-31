@@ -1,14 +1,70 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
-const uiSrcDir = path.dirname(new URL(import.meta.url).pathname).replace(/^\/([A-Za-z]:)/, "$1");
+const uiSrcDir = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.dirname(uiSrcDir);
 const outDir = path.join(rootDir, "ui");
+const localeDir = path.join(uiSrcDir, "locales");
+const languageTag = /^[a-z]{2,3}(-[A-Za-z0-9]+)*$/;
+
+function placeholders(value) {
+  return (value.match(/\{\w+\}/g) ?? []).sort().join(",");
+}
+
+function readLocales() {
+  const catalogs = Object.create(null);
+  const tags = new Set();
+
+  for (const file of fs.readdirSync(localeDir).sort()) {
+    if (!file.endsWith(".json")) continue;
+
+    const code = path.basename(file, ".json");
+    const messages = JSON.parse(fs.readFileSync(path.join(localeDir, file), "utf8"));
+
+    if (!languageTag.test(code)) {
+      throw new Error(`Invalid locale filename: ${file}`);
+    }
+
+    if (typeof messages?.tag !== "string" || tags.has(messages.tag) || !languageTag.test(messages.tag)) {
+      throw new Error(`Invalid or duplicate language tag in ${file}`);
+    }
+
+    tags.add(messages.tag);
+    catalogs[code] = messages;
+  }
+
+  const reference = catalogs.zh;
+
+  if (!reference) throw new Error("Missing locales/zh.json");
+
+  for (const [code, messages] of Object.entries(catalogs)) {
+    const keys = new Set([...Object.keys(reference), ...Object.keys(messages)]);
+
+    for (const key of keys) {
+      const value = messages[key];
+
+      if (typeof value !== "string" || !value.trim() || !Object.hasOwn(reference, key)) {
+        throw new Error(`Missing, empty or unknown translation: ${code}.${key}`);
+      }
+
+      if (placeholders(value) !== placeholders(reference[key])) {
+        throw new Error(`Placeholder mismatch: ${code}.${key}`);
+      }
+    }
+  }
+
+  return catalogs;
+}
+
+const locales = readLocales();
+
 fs.mkdirSync(outDir, { recursive: true });
 
 const res = await build({
   entryPoints: [path.join(uiSrcDir, "router.ts")],
+  define: { PANEL_LOCALES: JSON.stringify(locales) },
   bundle: true,
   minify: true,
   format: "iife",
@@ -18,11 +74,11 @@ const res = await build({
 
 const bundledJs = res.outputFiles[0].text;
 const html = `<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="${locales.zh.tag}">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>ChatGPT ⇄ Gemini 开关</title>
+<title>${locales.zh.documentTitle.replaceAll("&", "&amp;").replaceAll("<", "&lt;")}</title>
 <style>
   :root { color-scheme: light dark; }
   * { box-sizing: border-box; }
@@ -381,6 +437,18 @@ const html = `<!DOCTYPE html>
   .origin-codex-embed { background: rgba(245, 158, 11, 0.14); color: #b45309; border: 1px solid rgba(245, 158, 11, 0.35); }
   .origin-codex-append { background: rgba(16, 163, 127, 0.14); color: #0e8c6d; border: 1px solid rgba(16, 163, 127, 0.32); }
   .turn-role-agy { color: #2563eb; }
+
+  .header, .header-actions, .turns-header, .turns-header-actions, .turn-card-top, .hero-actions-split {
+    flex-wrap: wrap;
+  }
+  .turns-title-wrap { flex: 1 1 210px; }
+  .header-actions, .turns-header-actions, .row-actions { flex-shrink: 1; }
+  .hero-title, .turns-meta, .turns-drawer, .banner, .alert { overflow-wrap: anywhere; }
+  .hero-actions-split .btn-toggle { flex: 1 1 145px; }
+  @media (max-width: 430px) {
+    .row, .row-actions { flex-wrap: wrap; }
+    .row-info { flex: 1 1 100%; }
+  }
 </style>
 </head>
 <body>

@@ -305,6 +305,7 @@ _BRIDGE_MANAGED_DATA_NAMES = frozenset(
         ".lifecycle_sync.lock",
         ".codex_bootstrap_stamp.json",
         ".python_runtime.json",
+        ".router-language",
         "transcripts",
     }
 )

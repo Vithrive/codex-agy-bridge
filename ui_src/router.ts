@@ -3,6 +3,7 @@ import {
   applyDocumentTheme,
   applyHostStyleVariables,
 } from "@modelcontextprotocol/ext-apps";
+import { applyLanguage, bindLanguagePicker, text } from "./i18n";
 
 interface SessionItem {
   agy_conversation_id: string;
@@ -19,6 +20,7 @@ interface SessionItem {
 }
 
 interface RouterSnapshot {
+  language?: string;
   server_version?: string;
   updated_at?: string;
   active_conversation_id?: string;
@@ -99,7 +101,7 @@ interface TurnViewerState {
 }
 
 const rootEl = document.getElementById("app") as HTMLElement;
-const app = new App({ name: "ChatGPT 开关", version: "4.2.3" }, {});
+const app = new App({ name: text("panelTitle"), version: "4.2.3" }, {});
 
 let currentSnapshot: RouterSnapshot = {};
 let busyId: string | null = null;
@@ -152,6 +154,10 @@ function escapeHtml(raw: string): string {
     .replace(/"/g, "&quot;");
 }
 
+function htmlText(...args: Parameters<typeof text>): string {
+  return escapeHtml(text(...args));
+}
+
 function formatEpoch(sec: number): string {
   if (!sec || sec <= 0) return "";
   try {
@@ -164,33 +170,33 @@ function formatEpoch(sec: number): string {
 }
 
 function statusLabel(status: string, message: string): string {
-  if (message) return message;
   switch (status) {
     case "unbound":
-      return "该会话尚未建立精确 1:1 Codex 绑定。";
+      return text("unbound");
     case "binding_conflict":
-      return "检测到绑定冲突，已安全停止展示以防串会话。";
+      return text("bindingConflict");
     case "binding_changed":
-      return "会话绑定已变化，请先刷新列表后再打开。";
+      return text("bindingChanged");
     case "archived":
-      return "该会话已归档。";
+      return text("archived");
     case "snapshot_unstable":
-      return "数据库正在高频写入，请稍后点击刷新重试。";
+      return text("snapshotUnstable");
     case "incomplete_rollout":
-      return "Codex 历史分段不完整，已安全跳过展示。";
+      return text("incompleteRollout");
     case "unsupported_compression":
-      return "当前运行环境不支持进程内 Zstd 解压，无法读取压缩分段。";
+      return text("unsupportedCompression");
     case "bridge_uninitialized":
-      return "桥接数据库尚未初始化，无法执行只读查询。";
+      return text("bridgeUninitialized");
     case "codex_db_missing":
-      return "未找到 Codex 会话数据库。";
+      return text("databaseMissing");
     default:
-      return status || "暂无可展示的问答记录。";
+      return message || status || text("noMessages");
   }
 }
 
 function renderTurnsDrawerInto(mount: HTMLElement): void {
   mount.textContent = "";
+
   if (!turnViewer.openForAgyId) return;
 
   const drawer = document.createElement("div");
@@ -206,21 +212,35 @@ function renderTurnsDrawerInto(mount: HTMLElement): void {
   titleEl.className = "turns-title";
   titleEl.textContent =
     turnViewer.viewMode === "timeline"
-      ? "会话问答时间线 · 按时间嵌入/追加（零覆盖只读视图）"
-      : "Codex 问答视图 · 按时间排序（零写入只读）";
+      ? text("timelineTitle")
+      : text("historyTitle");
   titleWrap.appendChild(titleEl);
 
   const metaEl = document.createElement("div");
   metaEl.className = "turns-meta";
+
   const parts: string[] = [];
+
   if (turnViewer.title) parts.push(turnViewer.title);
   if (turnViewer.codexThreadId) parts.push(turnViewer.codexThreadId.slice(0, 8) + "…");
+
   if (turnViewer.totalCompleted > 0) {
+    const { antigravity, embedded, appended } = turnViewer.counts;
+
     parts.push(
-      `共 ${turnViewer.totalCompleted} 轮（原生 ${turnViewer.counts.antigravity} · Codex 嵌入 ${turnViewer.counts.embedded} · Codex 追加 ${turnViewer.counts.appended}）`
+      text("turnCounts", {
+        total: turnViewer.totalCompleted,
+        native: antigravity,
+        inserted: embedded,
+        appended,
+      })
     );
   }
-  if (turnViewer.updatedAt) parts.push(`同步 ${turnViewer.updatedAt}`);
+
+  if (turnViewer.updatedAt) {
+    parts.push(text("syncTime", { time: turnViewer.updatedAt }));
+  }
+
   metaEl.textContent = parts.join(" · ");
   titleWrap.appendChild(metaEl);
 
@@ -239,8 +259,9 @@ function renderTurnsDrawerInto(mount: HTMLElement): void {
   btnSyncDb.className = "btn-mini btn-mini-sync";
   btnSyncDb.type = "button";
   btnSyncDb.disabled = turnViewer.loading || turnViewer.loadingMore || turnViewer.syncingDb;
-  btnSyncDb.title = "仅按问答时间戳无损插入缺失的 Codex 问答，绝不覆盖或删除原有底层数据库记录";
-  btnSyncDb.textContent = turnViewer.syncingDb ? "插入中…" : "📥 无损写入会话库";
+  btnSyncDb.title = text("addHistoryHint");
+  btnSyncDb.textContent = turnViewer.syncingDb ? text("adding") : text("addHistory");
+
   btnSyncDb.addEventListener("click", () => {
     void syncSessionTurnsToDb(curSessionStub);
   });
@@ -249,7 +270,8 @@ function renderTurnsDrawerInto(mount: HTMLElement): void {
   btnRefresh.className = "btn-mini";
   btnRefresh.type = "button";
   btnRefresh.disabled = turnViewer.loading || turnViewer.loadingMore || turnViewer.syncingDb;
-  btnRefresh.textContent = turnViewer.loading ? "读取中…" : "↻ 刷新";
+  btnRefresh.textContent = turnViewer.loading ? text("loading") : text("refresh");
+
   btnRefresh.addEventListener("click", () => {
     void loadCodexTurns(curSessionStub, { mode: "refresh" });
   });
@@ -257,7 +279,8 @@ function renderTurnsDrawerInto(mount: HTMLElement): void {
   const btnClose = document.createElement("button");
   btnClose.className = "btn-mini";
   btnClose.type = "button";
-  btnClose.textContent = "✕ 收起";
+  btnClose.textContent = text("close");
+
   btnClose.addEventListener("click", () => {
     turnReqSeq += 1;
     turnViewer = emptyTurnViewer();
@@ -274,8 +297,8 @@ function renderTurnsDrawerInto(mount: HTMLElement): void {
   const viewBar = document.createElement("div");
   viewBar.className = "turns-view-bar";
   for (const opt of [
-    { key: "timeline" as const, label: "完整时间线 (嵌入+追加)" },
-    { key: "native" as const, label: "仅 Codex 问答" },
+    { key: "timeline" as const, label: text("fullTimeline") },
+    { key: "native" as const, label: text("codexOnly") },
   ]) {
     const vBtn = document.createElement("button");
     vBtn.type = "button";
@@ -312,7 +335,7 @@ function renderTurnsDrawerInto(mount: HTMLElement): void {
     moreBtn.className = "btn-load-more";
     moreBtn.type = "button";
     moreBtn.disabled = turnViewer.loading || turnViewer.loadingMore;
-    moreBtn.textContent = turnViewer.loadingMore ? "加载更早问答中…" : "↑ 加载更早的 Codex 问答";
+    moreBtn.textContent = turnViewer.loadingMore ? text("loadingEarlier") : text("loadEarlier");
     moreBtn.addEventListener("click", () => {
       void loadCodexTurns(
         {
@@ -334,12 +357,12 @@ function renderTurnsDrawerInto(mount: HTMLElement): void {
   if (turnViewer.loading && turnViewer.turns.length === 0) {
     const loadingEl = document.createElement("div");
     loadingEl.className = "turns-empty";
-    loadingEl.textContent = "正在以零写入只读模式读取 Codex 已完成问答…";
+    loadingEl.textContent = text("reading");
     listEl.appendChild(loadingEl);
   } else if (turnViewer.turns.length === 0) {
     const emptyEl = document.createElement("div");
     emptyEl.className = "turns-empty";
-    emptyEl.textContent = "暂无已完成的 Codex 原生问答（已过滤反向镜像与未完成回复）。";
+    emptyEl.textContent = text("emptyHistory");
     listEl.appendChild(emptyEl);
   } else {
     for (const t of turnViewer.turns) {
@@ -356,20 +379,22 @@ function renderTurnsDrawerInto(mount: HTMLElement): void {
 
       const label = document.createElement("span");
       label.className = "turn-index";
+
       const tsStr = formatEpoch(t.started_at || t.completed_at);
-      label.textContent = tsStr ? `Turn #${t.index} · ${tsStr}` : `Turn #${t.index}`;
+      label.textContent = `${text("turnNumber", { number: t.index })}${tsStr ? ` · ${tsStr}` : ""}`;
       leftTop.appendChild(label);
 
       const badge = document.createElement("span");
+
       if (isAgy) {
         badge.className = "origin-badge origin-agy";
-        badge.textContent = "Antigravity 原生";
+        badge.textContent = text("nativeSource");
       } else if (placement === "embedded") {
         badge.className = "origin-badge origin-codex-embed";
-        badge.textContent = "Codex · ⏱ 按时间嵌入";
+        badge.textContent = text("inserted");
       } else {
         badge.className = "origin-badge origin-codex-append";
-        badge.textContent = "Codex · ➕ 按时间追加";
+        badge.textContent = text("appended");
       }
       leftTop.appendChild(badge);
       top.appendChild(leftTop);
@@ -377,10 +402,13 @@ function renderTurnsDrawerInto(mount: HTMLElement): void {
       const copyBtn = document.createElement("button");
       copyBtn.className = "btn-mini";
       copyBtn.type = "button";
-      copyBtn.textContent = turnViewer.copiedTurnId === `${t.origin}:${t.turn_id}` ? "已复制 ✓" : "复制回答";
+
+      const copyKey = `${t.origin}:${t.turn_id}`;
+      copyBtn.textContent = turnViewer.copiedTurnId === copyKey ? text("copied") : text("copyAnswer");
+
       copyBtn.addEventListener("click", () => {
         const answerText = String(t.answer || "");
-        const copyKey = `${t.origin}:${t.turn_id}`;
+
         if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
           void navigator.clipboard
             .writeText(answerText)
@@ -395,17 +423,16 @@ function renderTurnsDrawerInto(mount: HTMLElement): void {
                 }
               }, 1600);
             })
-            .catch(() => {
-              // Clipboard permission denied — keep plain text selectable in DOM
-            });
+            .catch(() => undefined);
         }
       });
+
       top.appendChild(copyBtn);
       card.appendChild(top);
 
       const qLabel = document.createElement("div");
       qLabel.className = "turn-role turn-role-q";
-      qLabel.textContent = "你";
+      qLabel.textContent = text("you");
       card.appendChild(qLabel);
 
       const qBody = document.createElement("div");
@@ -415,8 +442,9 @@ function renderTurnsDrawerInto(mount: HTMLElement): void {
 
       const aLabel = document.createElement("div");
       aLabel.className = `turn-role ${isAgy ? "turn-role-agy" : "turn-role-a"}`;
+
       const baseRole = isAgy ? "Antigravity (Gemini)" : "Codex (ChatGPT)";
-      aLabel.textContent = t.truncated ? `${baseRole}（内容过长已截断）` : baseRole;
+      aLabel.textContent = t.truncated ? text("truncatedRole", { role: baseRole }) : baseRole;
       card.appendChild(aLabel);
 
       const aBody = document.createElement("div");
@@ -433,7 +461,7 @@ function renderTurnsDrawerInto(mount: HTMLElement): void {
   if (turnViewer.runtimeState === "running") {
     const runBar = document.createElement("div");
     runBar.className = "turn-running-bar";
-    runBar.textContent = "● Codex 端正在生成新一轮回复（仅展示已完成轮次，完成后点击刷新即可查看）";
+    runBar.textContent = text("generating");
     drawer.appendChild(runBar);
   }
 
@@ -441,38 +469,48 @@ function renderTurnsDrawerInto(mount: HTMLElement): void {
 }
 
 function render(): void {
+  applyLanguage(currentSnapshot.language);
+
   const sessions = currentSnapshot.sessions || [];
   const activeId = currentSnapshot.active_conversation_id || "";
-  const activeMatched =
-    currentSnapshot.active_matched !== undefined
-      ? Boolean(currentSnapshot.active_matched && activeId && sessions.some((s) => s.agy_conversation_id === activeId))
-      : Boolean(activeId && sessions.some((s) => s.agy_conversation_id === activeId));
-  const activeSession = activeMatched
-    ? sessions.find((s) => s.agy_conversation_id === activeId) || null
-    : null;
+
+  const activeSession = currentSnapshot.active_matched !== false && activeId
+    ? sessions.find((session) => session.agy_conversation_id === activeId)
+    : undefined;
 
   let html = "";
 
   const verHtml = currentSnapshot.server_version
-    ? `<span class="ver-badge" title="当前常驻 codex-agy-bridge MCP 进程版本">v${escapeHtml(currentSnapshot.server_version)}</span>`
-    : `<span class="upd-tag">(版本加载中…)</span>`;
+    ? `<span class="ver-badge" title="${htmlText("versionHint")}">v${escapeHtml(currentSnapshot.server_version)}</span>`
+    : `<span class="upd-tag">${htmlText("loadingVersion")}</span>`;
+
   const updHtml = currentSnapshot.updated_at
-    ? `<span class="upd-tag">更新: ${escapeHtml(currentSnapshot.updated_at)}</span>`
+    ? `<span class="upd-tag">${htmlText("updatedTime", { time: currentSnapshot.updated_at })}</span>`
     : "";
 
   html += `
     <div class="header">
       <div>
         <div class="title-row">
-          <span class="title">ChatGPT ⇄ Gemini 会话直通开关</span>
+          <span class="title">${htmlText("heading")}</span>
           ${verHtml}
           ${updHtml}
         </div>
-        <div class="sub">开启后直接提问即由 Codex + 原预设模型作答；每条会话支持只读零写入同步展示 Codex 问答</div>
+
+        <div class="sub">${htmlText("intro")}</div>
       </div>
+
       <div class="header-actions">
-        <button class="btn-ghost" id="btn-sync" ${busyId ? "disabled" : ""} title="工作区级双向同步新增/改名/归档/删除会话">⇄ 同步会话</button>
-        <button class="btn-ghost" id="btn-refresh" ${busyId ? "disabled" : ""}>↻ 刷新</button>
+        <select class="btn-ghost" id="panel-language"
+          aria-label="${htmlText("language")}" ${busyId ? "disabled" : ""}></select>
+
+        <button class="btn-ghost" id="btn-sync" title="${htmlText("syncHint")}" ${busyId ? "disabled" : ""}>
+          ${htmlText("sync")}
+        </button>
+
+        <button class="btn-ghost" id="btn-refresh" ${busyId ? "disabled" : ""}>
+          ${htmlText("refresh")}
+        </button>
       </div>
     </div>
   `;
@@ -480,6 +518,7 @@ function render(): void {
   if (errorText) {
     html += `<div class="alert">${escapeHtml(errorText)}</div>`;
   }
+
   if (currentSnapshot.status_banner) {
     html += `<div class="banner">${escapeHtml(currentSnapshot.status_banner)}</div>`;
   }
@@ -487,52 +526,57 @@ function render(): void {
   if (sessions.length === 0) {
     html += `
       <div class="card empty">
-        <div class="muted">当前工作区暂无已绑定的镜像会话。</div>
-        <div class="muted small">同一工作区目录在 Antigravity 与 ChatGPT 同时建立后会自动双向同步会话；也可点击上方 <code>⇄ 同步会话</code> 立即同步。</div>
+        <div class="muted">${htmlText("noChats")}</div>
+        <div class="muted small">${htmlText("emptyHelp")}</div>
       </div>
     `;
   } else if (!activeSession) {
     html += `
       <div class="card empty">
-        <div class="muted">未精确匹配当前打开会话窗口。</div>
-        <div class="muted small">请直接在下方「全部已同步会话」列表中对应会话行切换模式或点击「🔄 同步问答」。</div>
+        <div class="muted">${htmlText("noMatch")}</div>
+        <div class="muted small">${htmlText("selectChat")}</div>
       </div>
     `;
   } else {
     const isGpt = activeSession.route_mode === "chatgpt";
+
     const presetDesc = [
-      activeSession.preset_model || "thread_default",
-      activeSession.preset_effort ? `effort=${activeSession.preset_effort}` : "",
+      activeSession.preset_model || text("defaultModel"),
+      activeSession.preset_effort ? text("effort", { value: activeSession.preset_effort }) : "",
     ]
       .filter(Boolean)
       .join(" · ");
-    const heroCanReadTurns = activeMatched && Boolean(activeSession.codex_thread_id);
+
+    const codexId = activeSession.codex_thread_id;
+    const shortId = codexId ? escapeHtml(codexId.slice(0, 8)) + "…" : htmlText("unlinked");
+    const route = isGpt ? htmlText("switchGemini") : htmlText("switchChatGPT");
+    const isSwitching = busyId === activeSession.agy_conversation_id;
 
     html += `
       <div class="card hero ${isGpt ? "is-gpt" : "is-gem"}">
         <div class="hero-top">
           <div class="pill ${isGpt ? "pill-gpt" : "pill-gem"}">
-            ${isGpt ? "● ChatGPT (Codex) 直通中" : "● Antigravity (Gemini) 原生模式"}
+            ${isGpt ? htmlText("codexMode") : htmlText("geminiMode")}
           </div>
-          ${
-            !activeMatched
-              ? `<span class="badge">未精确匹配当前打开窗口，请从列表选择</span>`
-              : activeSession.writer_locked
-              ? `<span class="badge">Desktop 已打开 (队列直投)</span>`
-              : `<span class="badge">CLI 独立续接</span>`
-          }
+          <span class="badge">
+            ${activeSession.writer_locked ? htmlText("desktopOpen") : htmlText("resumeCLI")}
+          </span>
         </div>
+
         <div class="hero-title">${escapeHtml(activeSession.agy_title || activeSession.codex_title)}</div>
+
         <div class="meta-line">
-          <span>工作区: <b>${escapeHtml(activeSession.workspace_name)}</b></span>
+          <span>${htmlText("workspace")}: <b>${escapeHtml(activeSession.workspace_name)}</b></span>
           <span>·</span>
-          <span>预设模型: <code>${escapeHtml(presetDesc)}</code></span>
+          <span>${htmlText("model")}: <code>${escapeHtml(presetDesc)}</code></span>
         </div>
+
         <div class="meta-line">
-          <span>Codex 会话: <code>${escapeHtml((activeSession.codex_thread_id || "未绑定").slice(0, 8))}…</code></span>
+          <span>${htmlText("codexChat")}: <code>${shortId}</code></span>
           <span>·</span>
-          <span>Agy 会话: <code>${escapeHtml(activeSession.agy_conversation_id.slice(0, 8))}…</code></span>
+          <span>${htmlText("agyChat")}: <code>${escapeHtml(activeSession.agy_conversation_id.slice(0, 8))}…</code></span>
         </div>
+
         <div class="hero-actions hero-actions-split">
           <button
             class="btn-toggle ${isGpt ? "btn-active-gpt" : "btn-active-gem"}"
@@ -541,21 +585,16 @@ function render(): void {
             data-cwd="${escapeHtml(activeSession.workspace)}"
             ${busyId ? "disabled" : ""}
           >
-            ${
-              busyId === activeSession.agy_conversation_id
-                ? "正在切换…"
-                : isGpt
-                ? "✕ 取消直通 · 切回 Gemini"
-                : "⚡ 转到 ChatGPT (原预设模型)"
-            }
+            ${isSwitching ? htmlText("switching") : route}
           </button>
+
           <button
             class="btn-sync-turns"
             id="btn-hero-sync-turns"
-            ${heroCanReadTurns ? "" : "disabled"}
-            title="${heroCanReadTurns ? "只读展示该会话在 Codex 中已完成的问答（零写入底层数据库）" : "请先从下方已绑定会话列表中选择对应会话"}"
+            ${codexId ? "" : "disabled"}
+            title="${codexId ? htmlText("historyHint") : htmlText("chooseLinked")}"
           >
-            🔄 同步展示 Codex 问答
+            ${htmlText("viewHistory")}
           </button>
         </div>
       </div>
@@ -565,56 +604,71 @@ function render(): void {
   html += `<div id="codex-turns-mount"></div>`;
 
   if (sessions.length > 0) {
-    html += `<div class="section-label">全部已同步会话 (${sessions.length})</div><div class="list">`;
+    html += `<div class="section-label">${htmlText("syncedCount", { count: sessions.length })}</div><div class="list">`;
+
     for (const s of sessions) {
       const isGpt = s.route_mode === "chatgpt";
-      const isCur = activeMatched && activeSession && s.agy_conversation_id === activeSession.agy_conversation_id;
+      const isCur = s.agy_conversation_id === activeSession?.agy_conversation_id;
       const isViewing = turnViewer.openForAgyId === s.agy_conversation_id;
       const busy = busyId === s.agy_conversation_id;
       const canReadRow = Boolean(s.codex_thread_id);
+
       html += `
         <div class="row ${isCur ? "row-current" : ""} ${isViewing ? "row-viewing" : ""}">
           <div class="row-info">
             <div class="row-name">
               ${escapeHtml(s.agy_title || s.codex_title)}
-              ${isCur ? `<span class="cur-tag">当前</span>` : ""}
+              ${isCur ? `<span class="cur-tag">${htmlText("current")}</span>` : ""}
             </div>
+
             <div class="row-sub">
-              ${escapeHtml(s.workspace_name)} · <code>${escapeHtml(s.preset_model || "default")}</code>
+              ${escapeHtml(s.workspace_name)} · <code>${escapeHtml(s.preset_model || text("defaultModel"))}</code>
               ${s.preset_effort ? `(${escapeHtml(s.preset_effort)})` : ""}
             </div>
           </div>
+
           <div class="row-actions">
             <button
               class="row-btn row-btn-turns ${isViewing ? "row-btn-turns-active" : ""}"
               data-turns-id="${escapeHtml(s.agy_conversation_id)}"
               ${canReadRow ? "" : "disabled"}
-              title="${canReadRow ? "只读同步展示该会话绑定的 Codex 问答" : "未绑定 Codex 会话"}"
+              title="${canReadRow ? htmlText("rowHistoryHint") : htmlText("notLinked")}"
             >
-              ${isViewing ? "查看中" : "🔄 同步问答"}
+              ${isViewing ? htmlText("viewing") : htmlText("history")}
             </button>
+
             <button
               class="row-btn ${isGpt ? "row-btn-gpt" : "row-btn-gem"}"
               data-toggle-id="${escapeHtml(s.agy_conversation_id)}"
               data-target-mode="${isGpt ? "gemini" : "chatgpt"}"
               data-cwd="${escapeHtml(s.workspace)}"
               ${busyId ? "disabled" : ""}
-              title="${isGpt ? "点击取消并切回 Gemini" : "点击切到 ChatGPT 直通"}"
+              title="${isGpt ? htmlText("switchBack") : htmlText("switchForward")}"
             >
-              ${busy ? "…" : isGpt ? "ChatGPT ✓" : "转 ChatGPT"}
+              ${busy ? "…" : isGpt ? "ChatGPT ✓" : htmlText("useChatGPT")}
             </button>
           </div>
         </div>
       `;
     }
+
     html += `</div>`;
   }
 
   rootEl.innerHTML = html;
 
   const turnsMount = document.getElementById("codex-turns-mount");
+
   if (turnsMount) {
     renderTurnsDrawerInto(turnsMount);
+  }
+
+  const picker = rootEl.querySelector<HTMLSelectElement>("#panel-language");
+
+  if (picker) {
+    bindLanguagePicker(picker, (language) => {
+      void callAppTool({ action: "set_language", language });
+    });
   }
 
   document.getElementById("btn-refresh")?.addEventListener("click", () => {
@@ -634,7 +688,7 @@ function render(): void {
   });
 
   document.getElementById("btn-hero-sync-turns")?.addEventListener("click", () => {
-    if (activeMatched && activeSession && activeSession.codex_thread_id) {
+    if (activeSession?.codex_thread_id) {
       void loadCodexTurns(activeSession, { mode: "open" });
     }
   });
@@ -692,6 +746,7 @@ async function loadCodexTurns(
   opts: { mode: "open" | "refresh" | "more"; viewMode?: "timeline" | "native" }
 ): Promise<void> {
   const mySeq = ++turnReqSeq;
+
   const switchingSession = turnViewer.openForAgyId !== session.agy_conversation_id;
   const targetView: "timeline" | "native" =
     opts.viewMode || (switchingSession ? "timeline" : turnViewer.viewMode) || "timeline";
@@ -750,11 +805,14 @@ async function loadCodexTurns(
       arguments: args,
     });
     if (mySeq !== turnReqSeq) return;
+
     if (res?.isError) {
-      turnViewer.error = "读取问答时间线失败。";
+      turnViewer.error = text("timelineError");
       return;
     }
+
     const sc = (res?.structuredContent || {}) as CodexTurnsResponse;
+
     if (sc.kind && sc.kind !== "codex_turns") return;
 
     turnViewer.status = sc.status || "error";
@@ -781,6 +839,7 @@ async function loadCodexTurns(
       }
       return;
     }
+
     if (sc.status !== "ok") {
       turnViewer.turns = [];
       turnViewer.counts = emptyCounts();
@@ -792,6 +851,7 @@ async function loadCodexTurns(
     }
 
     const incoming = Array.isArray(sc.turns) ? sc.turns : [];
+
     if (sc.change === "prepend" && !sc.cursor_expired && sc.revision === turnViewer.revision) {
       const existingIds = new Set(turnViewer.turns.map((t) => `${t.origin}:${t.turn_id}`));
       const older = incoming.filter((t) => !existingIds.has(`${t.origin}:${t.turn_id}`));
@@ -799,52 +859,70 @@ async function loadCodexTurns(
     } else {
       turnViewer.turns = incoming;
     }
+
     turnViewer.revision = sc.revision || "";
     turnViewer.totalCompleted = Number(sc.page?.total_completed ?? turnViewer.turns.length);
     turnViewer.hasMore = Boolean(sc.page?.has_more);
     turnViewer.nextCursor = sc.page?.next_cursor || null;
   } catch (err: any) {
     if (mySeq !== turnReqSeq) return;
+
     turnViewer.error = err?.message || String(err);
   } finally {
     if (mySeq === turnReqSeq) {
       turnViewer.loading = false;
       turnViewer.loadingMore = false;
+
       render();
     }
   }
 }
 
 async function callAppTool(args: {
-  action: "refresh" | "set" | "toggle" | "sync_lifecycle" | "sync_session_turns";
+  language?: string;
+  action: "set_language" | "refresh" | "set" | "toggle" | "sync_lifecycle" | "sync_session_turns";
   agy_conversation_id?: string;
   mode?: "chatgpt" | "gemini";
   cwd?: string;
 }): Promise<void> {
   const mySeq = ++callSeq;
+
   busyId = args.agy_conversation_id || "__refresh__";
   errorText = "";
+
   render();
+
   try {
     const res = await app.callServerTool({
       name: "app_set_route_mode",
       arguments: args,
     });
+
     if (mySeq !== callSeq) return;
+
     if (res?.isError) {
-      errorText = res.content?.map((c: any) => c?.text || "").join("\n") || "操作失败";
+      errorText = res.content?.map((c: any) => c?.text || "").join("\n") || text("actionFailed");
     } else if (res?.structuredContent) {
-      const sc = res.structuredContent as any;
-      if (sc?.kind !== "codex_turns") {
+      const sc = res.structuredContent;
+
+      if (args.action === "set_language") {
+        if (sc.kind !== "panel_language" || sc.language !== args.language) {
+          throw new Error(text("actionFailed"));
+        }
+
+        currentSnapshot = { ...currentSnapshot, language: args.language, status_banner: "" };
+      } else if (sc.kind !== "codex_turns") {
         currentSnapshot = sc as RouterSnapshot;
       }
     }
   } catch (err: any) {
     if (mySeq !== callSeq) return;
+
     errorText = err?.message || String(err);
   } finally {
     if (mySeq === callSeq) {
       busyId = null;
+
       render();
     }
   }
@@ -856,9 +934,11 @@ app.ontoolinput = () => {
 
 app.ontoolresult = (result: any) => {
   const sc = result?.structuredContent as any;
-  if (sc && sc.kind !== "codex_turns") {
+
+  if (sc && sc.kind !== "codex_turns" && sc.kind !== "panel_language") {
     currentSnapshot = sc as RouterSnapshot;
     errorText = "";
+
     render();
   }
 };
@@ -869,8 +949,10 @@ app.onhostcontextchanged = (ctx: any) => {
 
 async function boot(): Promise<void> {
   render();
+
   await app.connect();
   applyThemeFromContext(app.getHostContext());
+
   if (!currentSnapshot.sessions) {
     await callAppTool({ action: "refresh" });
   }

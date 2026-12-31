@@ -11,6 +11,31 @@
 - **只读插件根目录隔离 / Read-Only Plugin Root Safe** (all SQLite/lock/transcript runtime state externalized to `~/.gemini/antigravity/codex-agy-bridge/`)
 - **首次启动无损自动配对 / Automatic Non-Destructive `~/.codex` Pairing** (`config.toml` & `hooks.json`)
 
+### 面板语言 / Panel language
+
+在 **ChatGPT 开关** 面板顶部选择 **中文** 或 **English**。切换语言不会改变当前模型或聊天记录。重启 Antigravity 后，侧边栏标题会更新。
+
+Choose **English** or **中文** beside the sync button. The panel updates immediately and remembers your choice in `.router-language` in the bridge data directory. Antigravity may cache the sidebar title until restart.
+
+<details>
+<summary>添加语言 / Add a language</summary>
+
+复制 `ui_src/locales/en.json`，以语言代码命名新文件。翻译所有文本，保留键名和花括号内的参数。重新构建面板并重启插件。
+
+1. Copy `ui_src/locales/en.json` to a new file in the same directory, such as `fr.json`. Set `nativeName` to the language name in that language and `tag` to its language tag.
+2. Translate the values. Keep the keys and named placeholders such as `{count}`. The menu and MCP server discover languages by filename.
+3. Rebuild the self-contained panel and restart the plugin. Run the following from the repository root to keep build dependencies outside the plugin.
+
+```sh
+build_dir=$(mktemp -d)
+cp -R ui_src "$build_dir/"
+npm --prefix "$build_dir/ui_src" install --no-package-lock
+npm --prefix "$build_dir/ui_src" run build
+cp "$build_dir/ui/router_app.html" ui/router_app.html
+```
+
+</details>
+
 ---
 
 ## ✨ 核心特性 | Key Capabilities
